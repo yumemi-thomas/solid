@@ -1,6 +1,6 @@
 //! The rebuilt pipeline behind the napi option and result types.
 
-use napi::{Error, Result};
+use napi::{Either, Error, Result};
 use solid_legacy::{
     DirectiveImportOption, ServerFunctionMeta, TransformDirectivesOptions,
     TransformDirectivesResult, TransformLazyOptions, TransformOptions, TransformRefreshOptions,
@@ -168,11 +168,30 @@ pub fn transform_or_reason(
         Some("jsx") => false,
         _ => filename.is_some_and(|name| name.ends_with(".tsrx")),
     };
+    let dev = options.dev.unwrap_or(false);
+    let (bindings, locations) = match &options.source_names {
+        None => (dev, dev),
+        Some(Either::A(enabled)) => (*enabled, *enabled),
+        Some(Either::B(picked)) => (
+            picked.bindings.unwrap_or(dev),
+            picked.locations.unwrap_or(dev),
+        ),
+    };
+    let location_base = filename
+        .filter(|_| locations)
+        .map(|filename| solid_compile::location::relative_path(options.root.as_deref(), filename));
+    let memo_wrapper = match &options.memo_wrapper {
+        None | Some(Either::A(true)) => Some("memo"),
+        Some(Either::A(false)) => None,
+        Some(Either::B(name)) if name.is_empty() => None,
+        Some(Either::B(name)) => Some(name.as_str()),
+    };
     let transform_options = solid_compile::TransformOptions {
         filename,
         require_import_source: options.require_import_source.as_deref(),
         tsrx,
         source_map: options.source_map.unwrap_or(false),
+        static_marker: options.static_marker.as_deref().unwrap_or("@static"),
         dom: solid_compile::DomOptions {
             module_name: options.module_name.as_deref().unwrap_or("@solidjs/web"),
             hydratable: options.hydratable.unwrap_or(false),
@@ -183,6 +202,10 @@ pub fn transform_or_reason(
             omit_nested_closing_tags: options.omit_nested_closing_tags.unwrap_or(false),
             omit_last_closing_tag: options.omit_last_closing_tag.unwrap_or(true),
             validate: options.validate.unwrap_or(true),
+            wrap_conditionals: options.wrap_conditionals.unwrap_or(true),
+            memo_wrapper,
+            binding_names: bindings,
+            location_base: location_base.as_deref(),
         },
     };
     match solid_compile::transform(code, &transform_options) {

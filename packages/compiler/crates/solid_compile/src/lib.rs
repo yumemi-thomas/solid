@@ -5,6 +5,7 @@
 
 use oxc_allocator::Allocator;
 pub use solid_emit_dom::DomOptions;
+pub use solid_kernel::location;
 pub use solid_kernel::{Diagnostic, Severity};
 use solid_kernel::{Diagnostics, Document, SourceType};
 pub use solid_passes::Bundler;
@@ -298,6 +299,8 @@ pub struct TransformOptions<'o> {
     /// Route the file through the TSRX frontend (the `syntax` option, or a `.tsrx` name).
     pub tsrx: bool,
     pub source_map: bool,
+    /// The comment that marks an expression static (`@static`).
+    pub static_marker: &'o str,
     pub dom: DomOptions<'o>,
 }
 
@@ -339,11 +342,18 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
         dom: DomOptions { ..options.dom },
     };
     let analysis = Options {
+        static_marker: options.static_marker,
         collect_at: CollectAt::StatementEnd,
         ..Options::default()
     };
     let facts = solid_semantic::analyze(&module, jsx.needs(), &analysis);
-    let plans = match solid_plan::build(&module, &facts, &PlanOptions::default()) {
+    let plans = match solid_plan::build(
+        &module,
+        &facts,
+        &PlanOptions {
+            wrap_conditionals: options.dom.wrap_conditionals,
+        },
+    ) {
         Ok(plans) => plans,
         Err(unsupported) => return Ok(Transformed::Unsupported(unsupported)),
     };

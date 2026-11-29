@@ -24,7 +24,10 @@ pub use order::{EmitOrder, NestedOrder, Phase, emit_order};
 
 /// Options that change what a root means (not how a mode prints it).
 #[derive(Clone, Debug, Default)]
-pub struct PlanOptions {}
+pub struct PlanOptions {
+    /// Memoize the tests of conditional holes (`wrapConditionals`).
+    pub wrap_conditionals: bool,
+}
 
 /// Why a module is outside what the rebuild handles: the first construct met that it does not
 /// implement yet. The caller compiles the module some other way.
@@ -154,6 +157,9 @@ pub struct ElementFlags {
     pub expression_attrs: bool,
     /// The element has JSX children at all, whitespace-only text and empty containers included.
     pub has_jsx_children: bool,
+    /// More than one child renders content (Babel's `checkLength`): whitespace-only text that
+    /// starts with a line break does not count, a run of spaces does.
+    pub several_children: bool,
 }
 
 /// Where an element's children come from.
@@ -283,8 +289,27 @@ pub enum ComponentChildren {
 
 #[derive(Debug)]
 pub struct Insert {
+    /// The child's expression.
     pub value: PlanExpr,
     pub kind: InsertKind,
+    /// The expression container's (or spread child's) span.
+    pub span: Span,
+    /// What the expression folds to with the bindings visible at the root: the markup it is
+    /// inlined as when the children are lowered one by one.
+    pub folded: Option<StaticValue>,
+    /// It folds without any binding (literals and the global number constants): what ends a
+    /// run of adjacent holes, and what counts as text around one.
+    pub literal: bool,
+    /// The raw sibling before it is a non-empty expression container, so it can continue a run
+    /// of holes.
+    pub follows_expression: bool,
+    /// A `{...value}` spread child.
+    pub spread: bool,
+    /// The value is a function (`{() => x}`, TypeScript wrappers looked through): read later,
+    /// like a dynamic hole, though nothing in it is dynamic now.
+    pub function: bool,
+    /// How the value is inserted when it is a hole.
+    pub hole: Hole,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,8 +318,53 @@ pub enum InsertKind {
     Static,
     /// Read once.
     Once,
-    /// Re-read reactively; `condition` when the test is memoized.
-    Dynamic { condition: bool },
+    /// Re-read reactively.
+    Dynamic,
+}
+
+/// How a hole's value reaches `insert`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hole {
+    /// As written (it reads nothing reactive).
+    Raw,
+    /// Behind `() => { return value; }`.
+    Thunk,
+    /// A zero-argument call of a plain callee: the callee itself.
+    Callee,
+    /// A conditional or logical expression, its test memoized where that pays
+    /// (`wrapConditionals`).
+    Condition(Condition),
+}
+
+/// What Babel's `transformCondition` does to a `?:` / logical expression, node by node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Condition {
+    /// Left as written (a static test, or no dynamic branch).
+    Unchanged,
+    /// `test ? a : b` with a dynamic test and branch: the test (`!!`-coerced unless it is a
+    /// boolean expression) is memoized; a branch that is itself a condition is transformed
+    /// inline.
+    Ternary {
+        booleanize: bool,
+        consequent: Option<Box<Condition>>,
+        alternate: Option<Box<Condition>>,
+    },
+    /// `l || r` / `l ?? r` whose left is logical: the left spine is transformed.
+    Chain(Box<Condition>),
+    /// `l && r` with a dynamic `l` and `r`: `_c$() ? r : l`, or `_c$() && r` when `l` is a
+    /// boolean expression.
+    And { bool_left: bool },
+}
+
+impl Condition {
+    /// Whether the outermost transformation memoizes a test (and so hoists `_c$`).
+    pub fn memoizes(&self) -> bool {
+        match self {
+            Condition::Unchanged => false,
+            Condition::Ternary { .. } | Condition::And { .. } => true,
+            Condition::Chain(inner) => inner.memoizes(),
+        }
+    }
 }
 
 /// What an output expression comes from. A source expression may be used more than once

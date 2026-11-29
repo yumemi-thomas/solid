@@ -1,0 +1,24 @@
+// Hole values: thunks, callees, raw reads, spread children, functions, folded neighbours.
+declare const sig: () => number, obj: { get(): number; v: number }, list: number[], ns: any;
+const label = "const";
+export const callee = <p>{sig()}</p>;
+export const memberCall = <p>{obj.get()}</p>;
+export const callWithArgs = <p>{Math.max(1, 2)}</p>;
+export const chainedCall = <p>{sig()()}</p>;
+export const member = <p>{obj.v}</p>;
+export const identifier = <p>{list}</p>;
+export const arrow = <p>{() => sig()}</p>;
+export const functionValue = <p>{function () { return 1; }}</p>;
+export const spreadDynamic = <p>{...list.map(String)}</p>;
+export const spreadStatic = <p>{...list}</p>;
+export const marked = <p>{/*@static*/ sig()}</p>;
+export const markedOnce = <p>{/*@once*/ sig()}</p>;
+export const template = <p>{`a ${sig()}`}</p>;
+export const constThenHole = <p>{label}{sig()}</p>;
+export const holeThenConst = <p>{sig()}{label}</p>;
+export const literalBreaksRun = <p>{sig()}{"lit"}{sig()}</p>;
+export const asCast = <p>{(sig as any)()}</p>;
+export const nonNull = <p>{obj!.v}</p>;
+export const sequence = <p>{(sig(), obj.v)}</p>;
+export const awaitless = <p>{new Date().getTime()}</p>;
+export const nsMember = <p>{ns.value}</p>;

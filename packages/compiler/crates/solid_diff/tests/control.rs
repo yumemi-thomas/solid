@@ -406,12 +406,17 @@ fn rebuilt_transform_falls_back_per_module() {
     assert_eq!(coverage("dom-static-invalid.tsx"), Coverage::NoTemplates);
     assert_eq!(
         coverage("dom-static-mixed.tsx"),
-        Coverage::Fallback("dynamic child")
+        Coverage::Fallback("component")
     );
-    assert_eq!(
-        coverage("dom-static-fallback-reassigned.tsx"),
-        Coverage::Fallback("dynamic child")
-    );
+    // A reassigned name never folds: it is inserted as a hole.
+    assert_eq!(coverage("dom-holes-reassigned.tsx"), Coverage::Templates);
+    for probe in [
+        "dom-holes-markers.tsx",
+        "dom-holes-values.tsx",
+        "dom-holes-conditions.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
+    }
     for probe in [
         "dom-static-fallback-split.tsx",
         "dom-static-fallback-namespace.tsx",

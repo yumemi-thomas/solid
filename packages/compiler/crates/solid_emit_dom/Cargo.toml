@@ -11,6 +11,7 @@ html5ever = "0.39.0"
 markup5ever_rcdom = "0.39.0"
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
 oxc_span.workspace = true
 oxc_str.workspace = true
 oxc_syntax.workspace = true

@@ -11,28 +11,32 @@ use std::cell::Cell;
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_span::GetSpan;
+use oxc_span::Span;
 use oxc_syntax::node::NodeId;
 use rustc_hash::FxHashMap;
-use solid_semantic::static_value::{Resolve, StaticValue, static_jsx_expression};
-use solid_semantic::{Facts, StaticValues, Visible};
+use solid_semantic::static_value::{Resolve, StaticValue, Unbound, static_jsx_expression};
+use solid_semantic::{Dynamic, Facts, JsxFacts, StaticValues, Visible};
 use solid_syntax::Module;
 
 use crate::confident::{ConfidentValue, evaluate_confident};
 use crate::text::{decode_jsx_attribute_entities, trim_jsx_text};
 use crate::{
-    AttrSlot, ChildrenSource, Confident, Element, ElementFlags, InlineValue, Insert, InsertKind,
-    PlanExpr, PlanNode, PlanOptions, Plans, Root, RootKey, RootSite, Unsupported,
+    AttrSlot, ChildrenSource, Condition, Confident, Element, ElementFlags, ExprRef, Hole,
+    InlineValue, Insert, InsertKind, PlanExpr, PlanNode, PlanOptions, Plans, Root, RootKey,
+    RootSite, Unsupported,
 };
 
 /// The plans of every JSX root of `module`, or the first construct outside what is implemented.
-/// Reads `Facts::static_values`.
+/// Reads `Facts::static_values` and `Facts::jsx`.
 pub fn build(
     module: &Module<'_>,
     facts: &Facts,
-    _options: &PlanOptions,
+    options: &PlanOptions,
 ) -> Result<Plans, Unsupported> {
     let mut builder = Builder {
         values: facts.static_values(),
+        jsx: facts.jsx(),
+        options,
         sites: FxHashMap::default(),
         plans: Plans::default(),
         error: None,
@@ -46,6 +50,8 @@ pub fn build(
 
 struct Builder<'f> {
     values: &'f StaticValues,
+    jsx: &'f JsxFacts,
+    options: &'f PlanOptions,
     /// Roots in statement positions, found before their statement is walked.
     sites: FxHashMap<NodeId, RootSite>,
     plans: Plans,
@@ -220,8 +226,9 @@ impl Builder<'_> {
             flags.custom_element = true;
         }
         flags.has_jsx_children = !element.children.is_empty();
+        flags.several_children = significant_children(&element.children) > 1;
         let mut children = Vec::with_capacity(element.children.len());
-        for child in &element.children {
+        for (index, child) in element.children.iter().enumerate() {
             match child {
                 JSXChild::Text(text) => {
                     let text = trim_jsx_text(&text.value);
@@ -230,25 +237,38 @@ impl Builder<'_> {
                     }
                 }
                 JSXChild::ExpressionContainer(container) => {
-                    if matches!(container.expression, JSXExpression::EmptyExpression(_)) {
+                    let Some(expression) = container.expression.as_expression() else {
                         continue;
-                    }
-                    let lookup = Lookup::new(self.values);
-                    let value = static_jsx_expression(&container.expression, &lookup);
-                    lookup.check(container.span)?;
-                    let value =
-                        value.ok_or_else(|| Unsupported::new(container.span, "dynamic child"))?;
-                    children.push(PlanNode::Insert(Insert {
-                        value: PlanExpr::Folded(value),
-                        kind: InsertKind::Static,
-                    }));
+                    };
+                    let follows_expression = follows_expression(&element.children, index);
+                    children.push(PlanNode::Insert(self.hole(
+                        container,
+                        expression,
+                        follows_expression,
+                    )?));
                 }
                 JSXChild::Element(child) => children.push(PlanNode::Element(self.element(child)?)),
                 JSXChild::Fragment(fragment) => {
                     return Err(Unsupported::new(fragment.span, "fragment child"));
                 }
                 JSXChild::Spread(spread) => {
-                    return Err(Unsupported::new(spread.span, "spread child"));
+                    self.check_expression(&spread.expression, spread.span)?;
+                    let dynamic = self.dynamic(&spread.expression)?.is_dynamic(false, false);
+                    children.push(PlanNode::Insert(Insert {
+                        value: PlanExpr::Source(ExprRef(spread.expression.node_id())),
+                        kind: if dynamic {
+                            InsertKind::Dynamic
+                        } else {
+                            InsertKind::Once
+                        },
+                        span: spread.span,
+                        folded: None,
+                        literal: false,
+                        follows_expression: false,
+                        spread: true,
+                        function: false,
+                        hole: if dynamic { Hole::Thunk } else { Hole::Raw },
+                    }));
                 }
             }
         }
@@ -263,6 +283,131 @@ impl Builder<'_> {
             flags,
             xmlns,
         })
+    }
+
+    /// A child expression: inlined when it folds, a hole otherwise.
+    fn hole(
+        &self,
+        container: &JSXExpressionContainer<'_>,
+        expression: &Expression<'_>,
+        follows_expression: bool,
+    ) -> Result<Insert, Unsupported> {
+        self.check_expression(expression, container.span)?;
+        let lookup = Lookup::new(self.values);
+        let folded = static_jsx_expression(&container.expression, &lookup);
+        lookup.check(container.span)?;
+        let literal = static_jsx_expression(&container.expression, &Unbound).is_some();
+        // Babel's `isDynamic(expr, { checkMember: true })` for a child: tags do not count.
+        let dynamic = self.dynamic(expression)?.is_dynamic(false, true);
+        let hole = if !dynamic {
+            Hole::Raw
+        } else if self.options.wrap_conditionals && is_condition_shape(expression) {
+            Hole::Condition(self.condition(expression)?)
+        } else if is_plain_zero_arg_call(expression) {
+            Hole::Callee
+        } else {
+            Hole::Thunk
+        };
+        Ok(Insert {
+            value: PlanExpr::Source(ExprRef(expression.node_id())),
+            kind: if folded.is_some() {
+                InsertKind::Static
+            } else if dynamic {
+                InsertKind::Dynamic
+            } else {
+                InsertKind::Once
+            },
+            span: container.span,
+            folded,
+            literal,
+            follows_expression,
+            spread: false,
+            function: is_function_shaped(expression),
+            hole,
+        })
+    }
+
+    /// Babel's `transformCondition` decisions for a conditional or logical hole.
+    fn condition(&self, expression: &Expression<'_>) -> Result<Condition, Unsupported> {
+        match expression {
+            Expression::ConditionalExpression(conditional) => {
+                let branch_dynamic = self
+                    .dynamic(&conditional.consequent)?
+                    .is_dynamic(true, true)
+                    || self.dynamic(&conditional.alternate)?.is_dynamic(true, true);
+                if !branch_dynamic || !self.dynamic(&conditional.test)?.is_dynamic(false, false) {
+                    return Ok(Condition::Unchanged);
+                }
+                Ok(Condition::Ternary {
+                    booleanize: !is_boolean_expression(&conditional.test),
+                    consequent: self.branch(&conditional.consequent)?,
+                    alternate: self.branch(&conditional.alternate)?,
+                })
+            }
+            Expression::LogicalExpression(logical) => {
+                if logical.operator != LogicalOperator::And {
+                    return Ok(match &logical.left {
+                        left @ Expression::LogicalExpression(_) => {
+                            Condition::Chain(Box::new(self.logical_chain(left)?))
+                        }
+                        _ => Condition::Unchanged,
+                    });
+                }
+                self.logical_chain(expression)
+            }
+            _ => Ok(Condition::Unchanged),
+        }
+    }
+
+    /// The left-spine walk of a logical chain, down to the `&&` it memoizes.
+    fn logical_chain(&self, expression: &Expression<'_>) -> Result<Condition, Unsupported> {
+        let Expression::LogicalExpression(logical) = expression else {
+            return Ok(Condition::Unchanged);
+        };
+        if logical.operator != LogicalOperator::And {
+            return Ok(match &logical.left {
+                left @ Expression::LogicalExpression(_) => {
+                    Condition::Chain(Box::new(self.logical_chain(left)?))
+                }
+                _ => Condition::Unchanged,
+            });
+        }
+        if !self.dynamic(&logical.right)?.is_dynamic(true, true)
+            || !self.dynamic(&logical.left)?.is_dynamic(false, false)
+        {
+            return Ok(Condition::Unchanged);
+        }
+        Ok(Condition::And {
+            bool_left: is_boolean_expression(&logical.left),
+        })
+    }
+
+    fn branch(&self, branch: &Expression<'_>) -> Result<Option<Box<Condition>>, Unsupported> {
+        Ok(if is_condition_shape(branch) {
+            Some(Box::new(self.condition(branch)?))
+        } else {
+            None
+        })
+    }
+
+    fn dynamic(&self, expression: &Expression<'_>) -> Result<Dynamic, Unsupported> {
+        self.jsx
+            .get(expression.node_id())
+            .ok_or_else(|| Unsupported::new(expression.span(), "unclassified expression"))
+    }
+
+    /// Expressions the plan can carry as they are: no JSX inside (a nested root) and no
+    /// `this` of the root's function (captured as `_self$`).
+    fn check_expression(&self, expression: &Expression<'_>, span: Span) -> Result<(), Unsupported> {
+        if contains_jsx(|find| find.visit_expression(expression)) {
+            return Err(Unsupported::new(span, "nested root"));
+        }
+        let mut this = FindThis(false);
+        this.visit_expression(expression);
+        if this.0 {
+            return Err(Unsupported::new(span, "this in a root"));
+        }
+        Ok(())
     }
 
     /// An attribute expression's compile-time value (Babel's `evaluateAndInline`).
@@ -382,6 +527,104 @@ fn contains_jsx(visit: impl FnOnce(&mut FindJsx)) -> bool {
 }
 
 struct FindJsx(bool);
+
+/// A `this` that belongs to the root's function: outside nested non-arrow functions and classes.
+struct FindThis(bool);
+
+impl<'a> Visit<'a> for FindThis {
+    fn visit_this_expression(&mut self, _: &ThisExpression) {
+        self.0 = true;
+    }
+    fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
+    fn visit_class(&mut self, _: &Class<'a>) {}
+}
+
+/// Whether the raw sibling before `index` is a non-empty expression container.
+fn follows_expression(children: &[JSXChild<'_>], index: usize) -> bool {
+    index > 0
+        && matches!(&children[index - 1], JSXChild::ExpressionContainer(container)
+            if !matches!(container.expression, JSXExpression::EmptyExpression(_)))
+}
+
+/// Babel's `filterChildren` + `checkLength` count: children that render content.
+fn significant_children(children: &[JSXChild<'_>]) -> usize {
+    children
+        .iter()
+        .filter(|child| match child {
+            JSXChild::Text(text) => {
+                let raw = text.value.as_str();
+                let filtered = matches!(raw.chars().next(), Some('\r' | '\n'))
+                    && raw.chars().all(char::is_whitespace);
+                !filtered
+                    && (raw.chars().any(|c| !c.is_whitespace()) || raw.chars().all(|c| c == ' '))
+            }
+            JSXChild::ExpressionContainer(container) => {
+                !matches!(container.expression, JSXExpression::EmptyExpression(_))
+            }
+            _ => true,
+        })
+        .count()
+}
+
+/// A function expression, through TypeScript wrappers and parentheses.
+fn is_function_shaped(mut expression: &Expression<'_>) -> bool {
+    loop {
+        expression = match expression {
+            Expression::TSAsExpression(cast) => &cast.expression,
+            Expression::TSNonNullExpression(cast) => &cast.expression,
+            Expression::TSSatisfiesExpression(cast) => &cast.expression,
+            Expression::ParenthesizedExpression(paren) => &paren.expression,
+            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => {
+                return true;
+            }
+            _ => return false,
+        };
+    }
+}
+
+fn is_condition_shape(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression,
+        Expression::ConditionalExpression(_) | Expression::LogicalExpression(_)
+    )
+}
+
+/// `{f()}` inserts `f` itself when the callee is neither a call nor a member access.
+fn is_plain_zero_arg_call(expression: &Expression<'_>) -> bool {
+    let Expression::CallExpression(call) = expression else {
+        return false;
+    };
+    call.arguments.is_empty()
+        && !matches!(
+            call.callee,
+            Expression::CallExpression(_)
+                | Expression::StaticMemberExpression(_)
+                | Expression::ComputedMemberExpression(_)
+                | Expression::PrivateFieldExpression(_)
+        )
+}
+
+/// Statically a boolean: comparisons, `in`, `instanceof` and `!` (Babel's
+/// `isBooleanExpression`).
+fn is_boolean_expression(expression: &Expression<'_>) -> bool {
+    match expression {
+        Expression::BinaryExpression(binary) => matches!(
+            binary.operator,
+            BinaryOperator::Equality
+                | BinaryOperator::Inequality
+                | BinaryOperator::StrictEquality
+                | BinaryOperator::StrictInequality
+                | BinaryOperator::LessThan
+                | BinaryOperator::LessEqualThan
+                | BinaryOperator::GreaterThan
+                | BinaryOperator::GreaterEqualThan
+                | BinaryOperator::Instanceof
+                | BinaryOperator::In
+        ),
+        Expression::UnaryExpression(unary) => unary.operator == UnaryOperator::LogicalNot,
+        _ => false,
+    }
+}
 
 impl<'a> Visit<'a> for FindJsx {
     fn visit_jsx_element(&mut self, _: &JSXElement<'a>) {

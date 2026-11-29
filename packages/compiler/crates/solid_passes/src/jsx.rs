@@ -14,13 +14,12 @@ use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_span::Span;
-use oxc_syntax::node::NodeId;
-use rustc_hash::FxHashMap;
 use solid_emit_dom::{
-    DomEmitter, DomOptions, Refusal, build_prelude, build_root, iife, return_body,
+    DomEmitter, DomOptions, Layout, Refusal, build_prelude, build_root, iife, return_body,
+    take_sources,
 };
 use solid_kernel::{Imports, Names};
-use solid_plan::{RootKey, RootSite, emit_order};
+use solid_plan::{Plans, RootKey, RootSite, emit_order};
 use solid_semantic::Needs;
 use solid_syntax::Module;
 
@@ -36,7 +35,7 @@ impl Pass for Jsx<'_> {
     }
 
     fn needs(&self) -> Needs {
-        Needs::STATIC_VALUES | Needs::TAKEN_NAMES | Needs::PLANS
+        Needs::JSX | Needs::STATIC_VALUES | Needs::TAKEN_NAMES | Needs::PLANS
     }
 
     fn run<'a>(&self, module: &mut Module<'a>, cx: &mut PassCx<'a, '_>) {
@@ -60,29 +59,16 @@ impl Pass for Jsx<'_> {
             }
         };
 
-        let mut built = FxHashMap::default();
-        for key in &order.0 {
-            let root = plans.root(*key);
-            let RootKey::Jsx(node) = root.key else {
-                unreachable!("only source roots are planned");
-            };
-            let (value, setup) = build_root(&cx.ast, root, &layout.roots[key]);
-            built.insert(
-                node,
-                Built {
-                    site: root.site,
-                    span: root.span,
-                    value,
-                    setup,
-                },
-            );
-        }
+        let memo = self.dom.memo_wrapper.map(|memo| format!("_${memo}"));
         let mut splicer = Splicer {
             ast: &cx.ast,
-            built,
+            plans,
+            layout: &layout,
+            memo: memo.as_deref(),
+            spliced: 0,
         };
         splicer.visit_program(&mut module.program);
-        debug_assert!(splicer.built.is_empty(), "every root is spliced");
+        debug_assert_eq!(splicer.spliced, plans.roots.len(), "every root is spliced");
 
         let prelude = build_prelude(&cx.ast, &imports, &layout);
         if !prelude.is_empty() {
@@ -96,7 +82,7 @@ impl Pass for Jsx<'_> {
     }
 }
 
-/// A root's nodes, waiting for their site.
+/// A root's nodes, built at its site.
 struct Built<'a> {
     site: RootSite,
     span: Span,
@@ -106,15 +92,30 @@ struct Built<'a> {
 
 struct Splicer<'a, 'f> {
     ast: &'f AstBuilder<'a>,
-    built: FxHashMap<NodeId, Built<'a>>,
+    plans: &'f Plans,
+    layout: &'f Layout,
+    memo: Option<&'f str>,
+    spliced: usize,
 }
 
 impl<'a> Splicer<'a, '_> {
-    fn take(&mut self, expression: &Expression<'a>) -> Option<Built<'a>> {
+    /// Builds the root `expression` is, moving its hole expressions out of it.
+    fn take(&mut self, expression: &mut Expression<'a>) -> Option<Built<'a>> {
         let Expression::JSXElement(element) = expression else {
             return None;
         };
-        self.built.remove(&element.node_id())
+        let key = RootKey::Jsx(element.node_id());
+        let layout = self.layout.roots.get(&key)?;
+        let root = self.plans.root(key);
+        let mut sources = take_sources(element, self.ast);
+        let (value, setup) = build_root(self.ast, root, layout, self.memo, &mut sources);
+        self.spliced += 1;
+        Some(Built {
+            site: root.site,
+            span: root.span,
+            value,
+            setup,
+        })
     }
 
     /// The value of a root lowered in place: its setup in an arrow called at once, spanned
@@ -138,7 +139,7 @@ impl<'a> Splicer<'a, '_> {
         let mut before = Vec::new();
         let mut index = 0;
         while index < declaration.declarations.len() {
-            let built = match &declaration.declarations[index].init {
+            let built = match &mut declaration.declarations[index].init {
                 Some(init) => self.take(init),
                 None => None,
             };
@@ -188,7 +189,7 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                     }
                 }
                 Statement::ReturnStatement(statement) => {
-                    if let Some(argument) = &statement.argument
+                    if let Some(argument) = &mut statement.argument
                         && let Some(built) = self.take(argument)
                     {
                         debug_assert!(matches!(built.site, RootSite::Return { .. }));
@@ -224,12 +225,7 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                 }
             }
             Some(Expression::ArrowFunctionExpression(arrow)) => {
-                let body = arrow.get_expression().and_then(|body| {
-                    let Expression::JSXElement(element) = body else {
-                        return None;
-                    };
-                    self.built.remove(&element.node_id())
-                });
+                let body = arrow.get_expression_mut().and_then(|body| self.take(body));
                 if let Some(built) = body {
                     debug_assert!(matches!(built.site, RootSite::ArrowClassField { .. }));
                     arrow.body = ArrowFunctionBody::FunctionBody(return_body(

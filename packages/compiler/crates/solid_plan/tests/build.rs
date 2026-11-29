@@ -9,7 +9,11 @@ use solid_semantic::{Needs, Options, StaticValue, analyze};
 fn plans(source: &str) -> Result<Plans, Unsupported> {
     let allocator = Allocator::default();
     let module = solid_syntax::parse(&allocator, &Document::new(source, "t.tsx")).unwrap();
-    let facts = analyze(&module, Needs::STATIC_VALUES, &Options::default());
+    let facts = analyze(
+        &module,
+        Needs::STATIC_VALUES | Needs::JSX,
+        &Options::default(),
+    );
     build(&module, &facts, &PlanOptions::default())
 }
 
@@ -84,10 +88,8 @@ fn values_fold_into_the_plan() {
         .iter()
         .map(|child| match child {
             PlanNode::Text(text) => format!("text {text:?}"),
-            PlanNode::Insert(insert) => match &insert.value {
-                solid_plan::PlanExpr::Folded(StaticValue::String(value)) => {
-                    format!("value {value:?}")
-                }
+            PlanNode::Insert(insert) => match &insert.folded {
+                Some(StaticValue::String(value)) => format!("value {value:?}"),
                 _ => unreachable!(),
             },
             _ => unreachable!(),
@@ -103,7 +105,11 @@ fn values_fold_into_the_plan() {
 fn anything_dynamic_is_unsupported() {
     assert_eq!(reason("const a = <A />;"), "component");
     assert_eq!(reason("const a = <></>;"), "fragment");
-    assert_eq!(reason("const a = <p>{f()}</p>;"), "dynamic child");
+    assert_eq!(reason("const a = <p>{f() && <b />}</p>;"), "nested root");
+    assert_eq!(
+        reason("function f() { return <p>{this.x}</p>; }"),
+        "this in a root"
+    );
     assert_eq!(reason("const a = <p title={f()} />;"), "dynamic attribute");
     assert_eq!(reason("const a = <p {...x} />;"), "spread attribute");
     assert_eq!(
