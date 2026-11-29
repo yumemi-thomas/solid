@@ -30,7 +30,7 @@ pub use order::{
     Body, Capture, CapturePlacement, EmitOrder, Lower, Mode, Out, Placement, Shape, Step, Stmt,
     traverse,
 };
-pub use precheck::{Prechecked, precheck};
+pub use precheck::precheck;
 
 /// Options that change what a root means (not how a mode prints it).
 #[derive(Clone, Debug, Default)]
@@ -149,8 +149,11 @@ pub enum RootSite {
 pub enum PlanNode {
     Element(Element),
     Component(Component),
-    /// JSX text, whitespace-trimmed as JSX trims it, entities as written.
-    Text(String),
+    /// JSX text, whitespace-trimmed as JSX trims it, entities as written; `span` is the text's.
+    Text {
+        value: String,
+        span: Span,
+    },
     Insert(Insert),
     Fragment(Fragment),
     /// Another renderer's element, left for it to lower.
@@ -451,6 +454,9 @@ pub struct RefShape {
     pub value: PlanExpr,
     pub kind: RefKind,
     pub span: Span,
+    /// Evaluating the value calls something (a call, `new`, a tagged template or `import()`
+    /// outside any function in it): it can run setup.
+    pub calls: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -464,7 +470,7 @@ pub enum RefKind {
 }
 
 /// The attributes of a native element with a spread, in source order: one props value the
-/// runtime's `spread` applies. `ref` stays an attribute slot, `$key` is dropped.
+/// runtime's `spread` applies. `ref` stays an attribute slot.
 #[derive(Debug)]
 pub struct Spread {
     pub entries: Vec<SpreadEntry>,
@@ -479,6 +485,11 @@ pub enum SpreadEntry {
         value: ExprRef,
         span: Span,
         form: SpreadForm,
+        /// The value reads something reactive (tags do not count), a static marker before it
+        /// or not.
+        dynamic: bool,
+        /// The value is a zero-argument call of a plain callee (not a call or a member access).
+        plain_call: bool,
     },
     /// An attribute, as the prop `name` (as written: `prop:x`, `ns:x`).
     Prop {
@@ -486,6 +497,8 @@ pub enum SpreadEntry {
         span: Span,
         value: SpreadValue,
     },
+    /// `$key`, the element's identity among keyed siblings.
+    Key { span: Span, value: SpreadValue },
 }
 
 /// How a spread's source is passed.
@@ -508,7 +521,17 @@ pub enum SpreadValue {
     /// A string, entities decoded.
     Text(String),
     /// An expression; a getter when it reads something reactive.
-    Expression { value: ExprRef, dynamic: bool },
+    Expression {
+        value: ExprRef,
+        /// It reads something reactive (tags do not count), unless a static marker precedes it.
+        dynamic: bool,
+        /// It reads something reactive or holds JSX, unless a static marker precedes it.
+        dynamic_with_tags: bool,
+        /// A `true`, `false`, number or string literal (with text) as written, unfolded.
+        literal: Option<Confident>,
+        /// The container's expression is a JSX element or fragment as written.
+        jsx: bool,
+    },
 }
 
 #[derive(Debug)]

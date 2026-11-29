@@ -14,10 +14,10 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
     /// A node lowered in place: an element as its own template, a component, a fragment.
     pub(crate) fn node(&mut self, node: &'p PlanNode) -> Result<NodeLayout<'p>, Refusal> {
         match node {
-            PlanNode::Element(element) => self.in_place(element).map(NodeLayout::Template),
+            PlanNode::Element(element) => self.in_place(element, true, false),
             PlanNode::Component(component) => self.component(component).map(NodeLayout::Component),
             PlanNode::Fragment(fragment) => self.fragment(fragment).map(NodeLayout::Fragment),
-            PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => {
+            PlanNode::Text { .. } | PlanNode::Insert(_) | PlanNode::Foreign(_) => {
                 unreachable!("not lowered in place")
             }
         }

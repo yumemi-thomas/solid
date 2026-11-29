@@ -19,7 +19,7 @@ use crate::condition::{hoisted_condition_value, memo_thunk};
 use crate::escape::{Escaper, Literals};
 use crate::{
     Attribute, AttributeForm, ChildForm, ChildValue, Init, Layout, LinkEntry, NodeLayout,
-    RootLayout, TemplateLayout, Value, build_component, helper_rank,
+    RootLayout, TemplateLayout, Value, build_component, build_spread, helper_rank,
 };
 
 /// A root's value, and the temps it assigns first (`name = init`), in order: declared before
@@ -162,6 +162,7 @@ pub fn build_node<'a>(
         if builder.wont_escape.contains(&element.node_id()));
     let (value, temps) = match &layout.node {
         NodeLayout::Template(template) => build_template(&mut cx, template, wont_escape),
+        NodeLayout::Spread(spread) => (build_spread::spread_element(&mut cx, spread), Vec::new()),
         NodeLayout::Component(component) => {
             (build_component::component(&mut cx, component), Vec::new())
         }
@@ -393,59 +394,7 @@ fn build_template<'a>(
         .temps
         .iter()
         .map(|temp| {
-            let init = match &temp.init {
-                Init::Child {
-                    value,
-                    span,
-                    form,
-                    escape,
-                    scope,
-                } => {
-                    let value = match value {
-                        ChildValue::Source(value) => cx.sources.take(*value),
-                        ChildValue::Show(ternary) => show_ternary(cx, ternary),
-                    };
-                    let mut value = child_form(cx, *span, value, form);
-                    if *escape {
-                        cx.escaper.escape(&mut value, false, Literals::Top);
-                    }
-                    if *scope {
-                        value = call_with(ast, *span, "_$scope", [value]);
-                    }
-                    value
-                }
-                Init::HydrationKey => call(ast, span, "_$ssrHydrationKey", ArenaVec::new_in(ast)),
-                Init::Attribute(attribute) => {
-                    let value = attribute_value(cx, attribute);
-                    attribute_thunk(ast, attribute, value)
-                }
-                Init::Ref(value) => cx.sources.take(*value),
-                Init::Group(members) => {
-                    let bodies = ArenaVec::from_iter_in(
-                        members.iter().map(|attribute| {
-                            ArrayExpressionElement::from(attribute_value(cx, attribute))
-                        }),
-                        ast,
-                    );
-                    let array = Expression::new_array_expression(SPAN, bodies, ast);
-                    let mut arguments = ArenaVec::with_capacity_in(2, ast);
-                    arguments.push(Argument::from(thunk_of(ast, SPAN, array)));
-                    arguments.push(Argument::from(Expression::new_numeric_literal(
-                        SPAN,
-                        members.len() as f64,
-                        None,
-                        ast,
-                    )));
-                    call(ast, SPAN, "_$ssrGroup", arguments)
-                }
-                Init::Component { layout, escape } => {
-                    let mut value = build_component::component(cx, layout);
-                    if *escape {
-                        cx.escaper.escape(&mut value, false, Literals::Top);
-                    }
-                    value
-                }
-            };
+            let init = init(cx, &temp.init, span);
             (Ident::from_str_in(&temp.name, ast).as_str(), init)
         })
         .collect();
@@ -464,6 +413,65 @@ fn build_template<'a>(
         }
     }
     (call(ast, span, "_$ssr", arguments), temps)
+}
+
+/// A temp's value; `span` is its template's.
+pub(crate) fn init<'a>(cx: &mut Cx<'_, 'a>, init: &Init<'_>, span: Span) -> Expression<'a> {
+    let ast = cx.ast;
+    match init {
+        Init::Child {
+            value,
+            span,
+            form,
+            escape,
+            scope,
+        } => {
+            let value = match value {
+                ChildValue::Source(value) => cx.sources.take(*value),
+                ChildValue::Show(ternary) => show_ternary(cx, ternary),
+            };
+            let mut value = child_form(cx, *span, value, form);
+            if *escape {
+                cx.escaper.escape(&mut value, false, Literals::Top);
+            }
+            if *scope {
+                value = call_with(ast, *span, "_$scope", [value]);
+            }
+            value
+        }
+        Init::HydrationKey => call(ast, span, "_$ssrHydrationKey", ArenaVec::new_in(ast)),
+        Init::Attribute(attribute) => {
+            let value = attribute_value(cx, attribute);
+            attribute_thunk(ast, attribute, value)
+        }
+        Init::Ref(value) => cx.sources.take(*value),
+        Init::Group(members) => {
+            let bodies = ArenaVec::from_iter_in(
+                members
+                    .iter()
+                    .map(|attribute| ArrayExpressionElement::from(attribute_value(cx, attribute))),
+                ast,
+            );
+            let array = Expression::new_array_expression(SPAN, bodies, ast);
+            let mut arguments = ArenaVec::with_capacity_in(2, ast);
+            arguments.push(Argument::from(thunk_of(ast, SPAN, array)));
+            arguments.push(Argument::from(Expression::new_numeric_literal(
+                SPAN,
+                members.len() as f64,
+                None,
+                ast,
+            )));
+            call(ast, SPAN, "_$ssrGroup", arguments)
+        }
+        Init::Spread(layout) => build_spread::spread_element(cx, layout),
+        Init::Component { layout, escape } => {
+            let mut value = build_component::component(cx, layout);
+            if *escape {
+                cx.escaper.escape(&mut value, false, Literals::Top);
+            }
+            value
+        }
+    }
 }
 
 /// A child hole's value as its form writes it.
@@ -1209,7 +1217,7 @@ pub fn build_prelude<'a>(
     shapes: Vec<Statement<'a>>,
 ) -> Vec<Statement<'a>> {
     let span = SPAN;
-    let mut statements = Vec::with_capacity(layout.templates.len() + shapes.len() + 4);
+    let mut statements = Vec::with_capacity(layout.prelude.templates.len() + shapes.len() + 4);
     for import in imports.sorted() {
         let specifier = ImportDeclarationSpecifier::new_import_specifier(
             span,
@@ -1233,7 +1241,7 @@ pub fn build_prelude<'a>(
         )));
     }
     statements.extend(bare_vars(ast, program_vars));
-    for template in &layout.templates {
+    for template in &layout.prelude.templates {
         // One part is a string, several an array of strings.
         let init = match template.parts.as_slice() {
             [part] => string(ast, span, part),
@@ -1251,7 +1259,7 @@ pub fn build_prelude<'a>(
         let name = Ident::from_str_in(&template.name, ast).as_str();
         statements.push(var_declaration(ast, span, [(name, Some(init))]));
     }
-    for (name, entries) in &layout.link_objects {
+    for (name, entries) in &layout.prelude.link_objects {
         let object = Expression::new_object_expression(
             span,
             ArenaVec::from_iter_in(
@@ -1264,6 +1272,27 @@ pub fn build_prelude<'a>(
         );
         let name = Ident::from_str_in(name, ast).as_str();
         statements.push(var_declaration(ast, span, [(name, Some(object))]));
+    }
+    for (name, keys) in &layout.prelude.skips {
+        // `k => k === "a" || k === "b"`.
+        let test = keys
+            .iter()
+            .map(|key| {
+                Expression::new_binary_expression(
+                    span,
+                    identifier(ast, span, "k"),
+                    BinaryOperator::StrictEquality,
+                    string(ast, span, key),
+                    ast,
+                )
+            })
+            .reduce(|left, right| {
+                Expression::new_logical_expression(span, left, LogicalOperator::Or, right, ast)
+            })
+            .expect("a skip has a key");
+        let predicate = concise_arrow(ast, span, "k", test);
+        let name = Ident::from_str_in(name, ast).as_str();
+        statements.push(var_declaration(ast, span, [(name, Some(predicate))]));
     }
     statements.extend(shapes);
     statements

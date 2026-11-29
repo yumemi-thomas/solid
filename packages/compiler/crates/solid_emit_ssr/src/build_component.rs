@@ -24,9 +24,10 @@ use crate::condition::{condition_value, not_not};
 use crate::{ComponentLayout, FragmentLayout, Label, NodeLayout};
 
 /// A node lowered in place, as the value its parent holds.
-fn node<'a>(cx: &mut Cx<'_, 'a>, layout: &NodeLayout<'_>) -> Expression<'a> {
+pub(crate) fn node<'a>(cx: &mut Cx<'_, 'a>, layout: &NodeLayout<'_>) -> Expression<'a> {
     match layout {
         NodeLayout::Template(template) => template_in_place(cx, template),
+        NodeLayout::Spread(spread) => crate::build_spread::spread_element(cx, spread),
         NodeLayout::Component(component) => self::component(cx, component),
         NodeLayout::Fragment(fragment) => self::fragment(cx, fragment),
     }
@@ -744,7 +745,7 @@ pub(crate) fn property<'a>(
     init_property(ast, span, name, value)
 }
 
-fn init_property<'a>(
+pub(crate) fn init_property<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     name: &str,
@@ -797,7 +798,7 @@ fn function<'a>(
 }
 
 /// `get name() { return value; }`.
-fn getter<'a>(
+pub(crate) fn getter<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     name: &str,

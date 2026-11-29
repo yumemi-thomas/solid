@@ -1996,7 +1996,9 @@ fn spread_statement<'a>(
     let mut keys = spread.keys.iter();
     for entry in &spread.spread.entries {
         match entry {
-            SpreadEntry::Source { value, span, form } => {
+            SpreadEntry::Source {
+                value, span, form, ..
+            } => {
                 let span = *span;
                 if !running.is_empty() {
                     let properties = std::mem::replace(&mut running, ArenaVec::new_in(ast));
@@ -2073,6 +2075,7 @@ fn spread_statement<'a>(
                     SpreadValue::Expression {
                         value,
                         dynamic: true,
+                        ..
                     } => {
                         let (setup, value) = sources.take_returned(*value);
                         getter(ast, span, key, setup, value)
@@ -2080,9 +2083,12 @@ fn spread_statement<'a>(
                     SpreadValue::Expression {
                         value,
                         dynamic: false,
+                        ..
                     } => init_property(ast, span, key, take(sources, *value)),
                 });
             }
+            // The DOM keys nothing by `$key`.
+            SpreadEntry::Key { .. } => {}
         }
     }
     if !running.is_empty() {

@@ -428,11 +428,12 @@ impl Builder<'_, '_> {
                         .jsx
                         .get(item.node_id())
                         .is_some_and(|spread| spread.opens_marked);
+                    let plain_call = is_plain_zero_arg_call(&item.argument);
                     let form = if opens_marked {
                         SpreadForm::Marked
                     } else if !facts.is_dynamic(false, true) {
                         SpreadForm::Raw
-                    } else if is_plain_zero_arg_call(&item.argument) {
+                    } else if plain_call {
                         SpreadForm::Callee
                     } else {
                         SpreadForm::Thunk
@@ -445,6 +446,8 @@ impl Builder<'_, '_> {
                             value: ExprRef(item.argument.node_id()),
                             span: item.span,
                             form,
+                            dynamic: facts.is_dynamic(false, false),
+                            plain_call,
                         });
                     continue;
                 }
@@ -617,9 +620,10 @@ impl Builder<'_, '_> {
         for (index, child) in element.children.iter().enumerate() {
             match child {
                 JSXChild::Text(text) => {
+                    let span = text.span;
                     let text = trim_jsx_text(&text.value);
                     if !text.is_empty() {
-                        children.push(PlanNode::Text(text));
+                        children.push(PlanNode::Text { value: text, span });
                     }
                 }
                 JSXChild::ExpressionContainer(container) => {
@@ -716,7 +720,7 @@ impl Builder<'_, '_> {
     }
 
     /// An attribute of an element with a spread: a prop of the spread's value, or a `ref` slot
-    /// (written after the spread). `$key` is dropped, a `ref` without an expression too.
+    /// (written after the spread). A `ref` without an expression is dropped.
     fn spread_attribute(
         &self,
         attribute: &JSXAttribute<'_>,
@@ -739,9 +743,6 @@ impl Builder<'_, '_> {
                 _ => Ok(None),
             };
         }
-        if name == "$key" {
-            return Ok(None);
-        }
         let value = match &attribute.value {
             None => SpreadValue::Bare,
             Some(JSXAttributeValue::StringLiteral(literal)) => {
@@ -755,16 +756,36 @@ impl Builder<'_, '_> {
                 let Some(expression) = container.expression.as_expression() else {
                     return Err(Unsupported::new(container.span, "empty spread prop"));
                 };
+                let dynamic = self.dynamic(expression)?;
+                let literal = match &container.expression {
+                    JSXExpression::BooleanLiteral(literal) => Some(Confident::Bool(literal.value)),
+                    JSXExpression::NumericLiteral(literal) => Some(Confident::Num(literal.value)),
+                    JSXExpression::StringLiteral(literal) => literal
+                        .value
+                        .as_str()
+                        .map(|text| Confident::Str(text.to_owned())),
+                    _ => None,
+                };
                 SpreadValue::Expression {
                     value: ExprRef(expression.node_id()),
-                    dynamic: self.dynamic(expression)?.is_dynamic(false, true),
+                    dynamic: dynamic.is_dynamic(false, true),
+                    dynamic_with_tags: dynamic.is_dynamic(true, true),
+                    literal,
+                    jsx: matches!(
+                        container.expression,
+                        JSXExpression::JSXElement(_) | JSXExpression::JSXFragment(_)
+                    ),
                 }
             }
             Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
                 return Err(Unsupported::new(span, "JSX attribute value"));
             }
         };
-        spread.entries.push(SpreadEntry::Prop { name, span, value });
+        spread.entries.push(if name == "$key" {
+            SpreadEntry::Key { span, value }
+        } else {
+            SpreadEntry::Prop { name, span, value }
+        });
         Ok(None)
     }
 
@@ -955,7 +976,12 @@ impl Builder<'_, '_> {
             {
                 return Err(Unsupported::new(span, "JSX in a ref"));
             }
-            return Ok(AttrSlot::Ref(RefShape { value, kind, span }));
+            return Ok(AttrSlot::Ref(RefShape {
+                value,
+                kind,
+                span,
+                calls: calls_outside_functions(expression),
+            }));
         }
         if is_event_name(&name) {
             let resolvable = match expression {
@@ -1397,6 +1423,32 @@ impl<'a> Visit<'a> for ThisSites<'_> {
 }
 
 /// An event handler that reads nothing when it is bound (dev mode wraps the others).
+/// Whether evaluating `expression` calls anything (Babel's `callsOutsideFunctions`): a call,
+/// `new`, a tagged template or `import()`, outside the functions in it.
+fn calls_outside_functions(expression: &Expression<'_>) -> bool {
+    #[derive(Default)]
+    struct Calls(bool);
+    impl<'a> Visit<'a> for Calls {
+        fn visit_call_expression(&mut self, _: &CallExpression<'a>) {
+            self.0 = true;
+        }
+        fn visit_import_expression(&mut self, _: &ImportExpression<'a>) {
+            self.0 = true;
+        }
+        fn visit_new_expression(&mut self, _: &NewExpression<'a>) {
+            self.0 = true;
+        }
+        fn visit_tagged_template_expression(&mut self, _: &TaggedTemplateExpression<'a>) {
+            self.0 = true;
+        }
+        fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
+        fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+    }
+    let mut calls = Calls::default();
+    calls.visit_expression(expression);
+    calls.0
+}
+
 fn is_plain_handler(expression: &Expression<'_>) -> bool {
     matches!(
         expression,

@@ -89,7 +89,7 @@ pub(crate) fn plan(element: &Element) -> Result<(Vec<Planned<'_>>, bool), Refusa
 }
 
 /// Whether the attribute is one a link claim reads.
-fn is_link_attribute(key: &str) -> bool {
+pub(crate) fn is_link_attribute(key: &str) -> bool {
     matches!(
         key,
         "href" | "target" | "rel" | "download" | "link" | "aria-current"

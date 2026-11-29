@@ -8,12 +8,13 @@
 
 use solid_plan::{
     Body, ComponentChild, ComponentRef, Condition, ExprRef, FragmentChild, Hole, Out, PropEntry,
-    PropForm, Shape, ShowTernary, Step, Stmt,
+    PropForm, Shape, ShowTernary, SpreadValue, Step, Stmt,
 };
 
 use crate::{
     Attribute, AttributeForm, ChildForm, ChildValue, ComponentLayout, FragmentLayout, Init,
-    NodeLayout, TemplateLayout, Value,
+    NodeLayout, SourceForm, SpreadChild, SpreadLayout, SpreadSource, TailPart, TemplateLayout,
+    Value,
 };
 
 /// The output of a root: a template's temps as its setup (assigned in a sequence when it is
@@ -23,6 +24,7 @@ pub(crate) fn node(layout: &NodeLayout<'_>) -> Shape {
         NodeLayout::Template(layout) => template(layout),
         NodeLayout::Component(layout) => value(component(layout)),
         NodeLayout::Fragment(layout) => value(fragment(layout)),
+        NodeLayout::Spread(layout) => value(spread(layout)),
     }
 }
 
@@ -50,6 +52,7 @@ fn in_place(layout: &NodeLayout<'_>) -> Out {
         }
         NodeLayout::Component(layout) => component(layout),
         NodeLayout::Fragment(layout) => fragment(layout),
+        NodeLayout::Spread(layout) => spread(layout),
     }
 }
 
@@ -84,7 +87,67 @@ fn init(init: &Init<'_>) -> Out {
             Out::concise(Out::Seq(members.iter().map(attribute_value).collect()))
         }
         Init::Component { layout, .. } => component(layout),
+        Init::Spread(layout) => spread(layout),
     }
+}
+
+/// `build_spread::spread_element`: the props sources, the children, then the markup thunk
+/// (the tail's expressions, then the refs).
+fn spread(layout: &SpreadLayout<'_>) -> Out {
+    let mut items = Vec::with_capacity(layout.sources.len() + 2);
+    for source in &layout.sources {
+        items.push(match source {
+            SpreadSource::Value { value, form } => match form {
+                SourceForm::Raw => Out::source(*value),
+                SourceForm::Thunk => Out::returning(Out::source(*value)),
+                SourceForm::Callee => Out::part(*value, vec![Step::Callee]),
+            },
+            SpreadSource::Object { props, .. } => Out::Seq(
+                props
+                    .iter()
+                    .map(|prop| match prop.value {
+                        SpreadValue::Bare | SpreadValue::Text(_) => Out::none(),
+                        SpreadValue::Expression { value, .. } if prop.getter => {
+                            Out::returning(Out::source(*value))
+                        }
+                        SpreadValue::Expression { value, .. } => Out::source(*value),
+                    })
+                    .collect(),
+            ),
+        });
+    }
+    let children = Out::Seq(
+        layout
+            .children
+            .iter()
+            .map(|child| match child {
+                SpreadChild::Text { .. }
+                | SpreadChild::Template { .. }
+                | SpreadChild::Marker { .. } => Out::none(),
+                SpreadChild::Value(value) => init(value),
+                SpreadChild::Node(node) => in_place(node),
+            })
+            .collect(),
+    );
+    items.push(if layout.children_thunk {
+        Out::returning(children)
+    } else {
+        children
+    });
+    let mut markup: Vec<Out> = layout
+        .tail
+        .iter()
+        .flat_map(|(_, parts)| parts)
+        .filter_map(|part| match part {
+            TailPart::Attribute { value, .. } => Some(Out::source(*value)),
+            TailPart::Text(_) => None,
+        })
+        .collect();
+    markup.extend(layout.refs.iter().map(|value| Out::source(*value)));
+    if !markup.is_empty() {
+        items.push(Out::concise(Out::Seq(markup)));
+    }
+    Out::Seq(items)
 }
 
 /// `child_form` on a child hole's value.
@@ -360,7 +423,9 @@ fn split(layout: &NodeLayout<'_>) -> (Vec<Stmt>, Out) {
         {
             split(&fragment.children[0])
         }
-        NodeLayout::Template(_) | NodeLayout::Fragment(_) => (Vec::new(), in_place(layout)),
+        NodeLayout::Template(_) | NodeLayout::Fragment(_) | NodeLayout::Spread(_) => {
+            (Vec::new(), in_place(layout))
+        }
     }
 }
 

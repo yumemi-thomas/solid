@@ -627,7 +627,9 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                         _ => name.clone(),
                     })
                 }
-                solid_plan::SpreadEntry::Source { .. } => None,
+                solid_plan::SpreadEntry::Source { .. } | solid_plan::SpreadEntry::Key { .. } => {
+                    None
+                }
             })
             .collect();
         let label = options.binding_names.then(|| Label {

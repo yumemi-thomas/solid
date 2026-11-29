@@ -159,7 +159,7 @@ fn values_fold_into_the_plan() {
         .children
         .iter()
         .map(|child| match child {
-            PlanNode::Text(text) => format!("text {text:?}"),
+            PlanNode::Text { value: text, .. } => format!("text {text:?}"),
             PlanNode::Insert(insert) => match &insert.folded {
                 Some(StaticValue::String(value)) => format!("value {value:?}"),
                 _ => unreachable!(),

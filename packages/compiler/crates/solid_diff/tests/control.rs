@@ -584,72 +584,6 @@ fn precheck_refuses_only_what_the_builder_refuses() {
     assert!(refused > 5, "only {refused} refused");
 }
 
-/// The SSR precheck only refuses what the SSR emitter refuses: every module it rejects either
-/// has no plan or plans a native element with a spread, which the emitter refuses wherever it
-/// is laid out.
-#[test]
-fn ssr_precheck_refuses_only_what_the_emitter_refuses() {
-    use solid_plan::{ComponentChild, FragmentChild, PlanNode};
-    use solid_semantic::{CollectAt, Needs, Options};
-    fn spread(node: &PlanNode) -> bool {
-        match node {
-            PlanNode::Element(element) => {
-                element.spread.is_some() || element.children.iter().any(spread)
-            }
-            PlanNode::Component(component) => component
-                .children
-                .iter()
-                .any(|child| matches!(child, ComponentChild::Node(node) if spread(node))),
-            PlanNode::Fragment(fragment) => fragment
-                .children
-                .iter()
-                .any(|child| matches!(child, FragmentChild::Node(node) if spread(node))),
-            PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => false,
-        }
-    }
-    let inputs = solid_diff::inputs::discover();
-    let built_ins = solid_compile::default_built_ins();
-    let options = solid_plan::PlanOptions {
-        wrap_conditionals: true,
-        built_ins: &built_ins,
-        lower_show: Some("@solidjs/web"),
-    };
-    let mut refused = 0;
-    for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
-        let allocator = oxc_allocator::Allocator::default();
-        let document = solid_kernel::Document::new(&input.source, &input.filename);
-        let Ok(module) = solid_syntax::parse(&allocator, &document) else {
-            continue;
-        };
-        let Ok(prechecked) = solid_plan::precheck(&module, &options) else {
-            continue;
-        };
-        if solid_emit_ssr::precheck(&prechecked).is_ok() {
-            continue;
-        }
-        refused += 1;
-        let built_ins = solid_compile::DEFAULT_BUILT_INS;
-        let facts = solid_semantic::analyze(
-            &module,
-            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
-            &Options {
-                built_ins: &built_ins,
-                lower_show: Some("@solidjs/web"),
-                collect_at: CollectAt::StatementStart,
-                ..Options::default()
-            },
-        );
-        if let Ok(plans) = solid_plan::build(&module, &facts, &options) {
-            assert!(
-                plans.roots.values().any(|root| spread(&root.node)),
-                "the SSR precheck refused {:?}, which plans no spread element",
-                input.path
-            );
-        }
-    }
-    assert!(refused > 50, "only {refused} refused");
-}
-
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their
 /// expressions (the `rebuilt_transform_compiles_real_inputs` control checks they agree).
 #[test]
@@ -804,6 +738,7 @@ fn rebuilt_ssr_transform_probes() {
         assert_eq!(coverage(probe), Coverage::NoTemplates, "{probe}");
     }
     assert_eq!(coverage("ssr-static-link-claim.tsx"), Coverage::Templates);
+    assert_eq!(coverage("ssr-spreads.tsx"), Coverage::Templates);
     // Hydratable output compiles too.
     let hydratable = all_tasks()
         .into_iter()
@@ -813,6 +748,7 @@ fn rebuilt_ssr_transform_probes() {
         "ssr-hydratable.tsx",
         "ssr-hoist-props.tsx",
         "ssr-static-link-claim.tsx",
+        "ssr-spreads.tsx",
     ] {
         let input = inputs
             .iter()

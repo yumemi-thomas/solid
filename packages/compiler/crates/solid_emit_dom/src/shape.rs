@@ -380,13 +380,16 @@ fn spread_out(spread: &crate::SpreadCall<'_>) -> Out {
                     SpreadValue::Expression {
                         value,
                         dynamic: true,
+                        ..
                     } => Out::returning(Out::source(*value)),
                     SpreadValue::Expression {
                         value,
                         dynamic: false,
+                        ..
                     } => Out::source(*value),
                 }
             }
+            SpreadEntry::Key { .. } => Out::none(),
         });
     }
     Out::Seq(parts)

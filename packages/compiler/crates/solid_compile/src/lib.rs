@@ -379,13 +379,7 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
             .then_some(module_name),
     };
     // Refuse before analysis what the plan would refuse on syntax alone.
-    let prechecked = match solid_plan::precheck(&module, &plan_options) {
-        Ok(prechecked) => prechecked,
-        Err(unsupported) => return Ok(Transformed::Unsupported(unsupported)),
-    };
-    if let Generate::Ssr(_) = &options.generate
-        && let Err(unsupported) = solid_emit_ssr::precheck(&prechecked)
-    {
+    if let Err(unsupported) = solid_plan::precheck(&module, &plan_options) {
         return Ok(Transformed::Unsupported(unsupported));
     }
     let jsx = Jsx {

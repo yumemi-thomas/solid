@@ -18,8 +18,8 @@
 //! Implemented: native roots at every site (static attributes, text, folded expressions, nested
 //! elements, child holes and runtime attributes; `prop:` and event handlers dropped), templates
 //! deduplicated after the ASCII conversion, component calls and fragments with the elements they
-//! lower in place, `validate` as each template is finished, the removed-attribute and
-//! fragment-child errors.
+//! lower in place, native elements with a spread (`ssrElement`), `validate` as each template is
+//! finished, the removed-attribute and fragment-child errors.
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
@@ -34,12 +34,14 @@ use solid_plan::{
 mod attrs;
 pub mod build;
 mod build_component;
+mod build_spread;
 mod component;
 mod condition;
 mod escape;
 pub mod hoist;
 mod lower;
 mod shape;
+mod spread;
 mod template;
 
 pub use build::{Builder, Built, build_node, build_prelude, const_this, iife};
@@ -121,6 +123,7 @@ pub enum NodeLayout<'p> {
     Template(TemplateLayout<'p>),
     Component(ComponentLayout<'p>),
     Fragment(FragmentLayout<'p>),
+    Spread(SpreadLayout<'p>),
 }
 
 /// A root's output, and where the temps it assigns are declared.
@@ -166,6 +169,85 @@ pub struct ComponentLayout<'p> {
     pub merge: bool,
     /// A dynamic child of several is behind `memo` (the helper is on).
     pub memo: bool,
+}
+
+/// A native element with a spread (Babel's SSR `createElement`):
+/// `_$ssrElement("tag", props, children, hydrating[, skip, markup])`.
+#[derive(Debug)]
+pub struct SpreadLayout<'p> {
+    pub element: &'p solid_plan::Element,
+    /// The props: one source as it is, several as an array.
+    pub sources: Vec<SpreadSource<'p>>,
+    /// The children, in order: one alone, several as an array, none `undefined`.
+    pub children: Vec<SpreadChild<'p>>,
+    /// The children are behind `() => { return children; }` (hydratable output, a select).
+    pub children_thunk: bool,
+    /// Hydratable output lowers it as a template of its own: `ssrElement` allocates its key.
+    pub hydrating: bool,
+    /// The static attributes after the last spread, baked into markup: the `_sk$` predicate
+    /// that skips their keys on every source, and the parts of the markup.
+    pub tail: Option<(String, Vec<TailPart>)>,
+    /// The refs that call something, evaluated (not applied) after the markup.
+    pub refs: Vec<ExprRef>,
+}
+
+/// One props source of a spread element.
+#[derive(Debug)]
+pub enum SpreadSource<'p> {
+    /// `{...value}`: as written, behind `() => { return value; }` when it reads something
+    /// reactive, or the callee of a plain zero-argument call.
+    Value { value: ExprRef, form: SourceForm },
+    /// The attributes written since the last spread, as an object (`span` is the spread's
+    /// after them, or the element's).
+    Object {
+        span: Span,
+        props: Vec<SpreadProp<'p>>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceForm {
+    Raw,
+    Thunk,
+    Callee,
+}
+
+/// One attribute of a spread element's props object.
+#[derive(Debug)]
+pub struct SpreadProp<'p> {
+    /// The key: the attribute's name as written, `$key` as `_key`.
+    pub key: &'p str,
+    pub span: Span,
+    pub value: &'p solid_plan::SpreadValue,
+    /// `get key() { return value; }`.
+    pub getter: bool,
+}
+
+/// A part of a spread element's baked markup.
+#[derive(Debug)]
+pub enum TailPart {
+    Text(String),
+    /// `_$ssrElementAttribute("key", value)` (`span` is the attribute's).
+    Attribute {
+        key: String,
+        value: ExprRef,
+        span: Span,
+    },
+}
+
+/// One child of a spread element.
+#[derive(Debug)]
+pub enum SpreadChild<'p> {
+    /// Text, decoded and escaped: a string literal.
+    Text { text: String, span: Span },
+    /// A static expression's text, as a template of one part: `_$ssr(_tmpl$N)`.
+    Template { name: String, span: Span },
+    /// A hydration marker around a hole.
+    Marker { text: &'static str, span: Span },
+    /// A hole's value (a child expression or a component call), escaped as a template's is.
+    Value(Init<'p>),
+    /// A native element, lowered in place.
+    Node(NodeLayout<'p>),
 }
 
 #[derive(Debug)]
@@ -223,6 +305,8 @@ pub enum Init<'p> {
         layout: Box<ComponentLayout<'p>>,
         escape: bool,
     },
+    /// A native child with a spread: its `_$ssrElement` call, neither escaped nor boxed.
+    Spread(Box<SpreadLayout<'p>>),
 }
 
 /// What a child hole holds.
@@ -341,7 +425,16 @@ pub(crate) fn register(
     names: &mut Names<'_>,
     parts: Vec<String>,
 ) -> (String, usize) {
-    let parts = template::ascii_parts(parts);
+    register_as_written(templates, names, template::ascii_parts(parts))
+}
+
+/// Registers a template's parts as written (a raw-text spread element's child), deduplicated
+/// on them.
+pub(crate) fn register_as_written(
+    templates: &mut Vec<Template>,
+    names: &mut Names<'_>,
+    parts: Vec<String>,
+) -> (String, usize) {
     let count = parts.len();
     if let Some(existing) = templates.iter().find(|t| t.parts == parts) {
         return (existing.name.clone(), count);
@@ -354,13 +447,22 @@ pub(crate) fn register(
     (name, count)
 }
 
+/// What the module declares once, after its imports and bare temps, in this order.
+#[derive(Debug, Default)]
+pub struct Prelude {
+    pub templates: Vec<Template>,
+    /// The link-attribute objects of static link-claim anchors, deduplicated on their entries:
+    /// `var _lk$N = { href: "/a" };`.
+    pub link_objects: Vec<(String, Vec<(String, String)>)>,
+    /// The skip predicates of spread elements' baked attributes, deduplicated on their keys:
+    /// `var _sk$N = k => k === "a" || k === "b";`.
+    pub skips: Vec<(String, Vec<String>)>,
+}
+
 #[derive(Debug, Default)]
 pub struct Layout<'p> {
     pub roots: FxHashMap<RootKey, RootLayout<'p>>,
-    pub templates: Vec<Template>,
-    /// The link-attribute objects of static link-claim anchors, deduplicated on their entries:
-    /// `var _lk$N = { href: "/a" };` after the templates.
-    pub link_objects: Vec<(String, Vec<(String, String)>)>,
+    pub prelude: Prelude,
     /// Each `const _self$ = this;` and where it goes.
     pub captures: Vec<solid_plan::Capture>,
     /// The `_self$` each captured `this` is written as, by node.
@@ -448,12 +550,14 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
             self.emitter,
             self.names,
             self.imports,
-            &mut self.layout.templates,
-            &mut self.layout.link_objects,
+            &mut self.layout.prelude,
             &mut bare,
             self.source,
         );
         let node = match &root.node {
+            PlanNode::Element(element) if element.spread.is_some() => {
+                NodeLayout::Spread(lowering.spread_element(element, true)?)
+            }
             PlanNode::Element(element) => {
                 let template = lowering.root(element, root.site, placement)?;
                 // Where escaping leaves a nested element as it is, legacy writes a template of one
@@ -465,7 +569,7 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
             }
             PlanNode::Component(component) => NodeLayout::Component(lowering.component(component)?),
             PlanNode::Fragment(fragment) => NodeLayout::Fragment(lowering.fragment(fragment)?),
-            PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => {
+            PlanNode::Text { .. } | PlanNode::Insert(_) | PlanNode::Foreign(_) => {
                 unreachable!("not a root")
             }
         };
@@ -477,9 +581,10 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
                 NodeLayout::Template(template) if !template.temps.is_empty() => {
                     vec![solid_plan::Stmt::Var(solid_plan::Out::none())]
                 }
-                NodeLayout::Template(_) | NodeLayout::Component(_) | NodeLayout::Fragment(_) => {
-                    Vec::new()
-                }
+                NodeLayout::Template(_)
+                | NodeLayout::Component(_)
+                | NodeLayout::Fragment(_)
+                | NodeLayout::Spread(_) => Vec::new(),
             };
             solid_plan::Shape {
                 setup,
@@ -490,16 +595,5 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
             .roots
             .insert(key, RootLayout { node, order, bare });
         Ok(shape)
-    }
-}
-
-/// Refuses, before any analysis, what the SSR emitter refuses on syntax alone: a native element
-/// with a spread attribute (`ssrElement` is not ported), which the plan's precheck saw. Every
-/// JSX element belongs to a planned root, so this changes no outcome, only how fast the refusal
-/// comes.
-pub fn precheck(prechecked: &solid_plan::Prechecked) -> Result<(), Unsupported> {
-    match prechecked.native_spread {
-        Some(span) => Err(Unsupported::new(span, "SSR spread element")),
-        None => Ok(()),
     }
 }

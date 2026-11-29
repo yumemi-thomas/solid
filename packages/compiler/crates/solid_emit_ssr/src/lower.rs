@@ -11,8 +11,8 @@ use solid_plan::{
 
 use crate::template::Parts;
 use crate::{
-    Attribute, ChildForm, ChildValue, Init, Refusal, SsrEmitter, Temp, Template, TemplateLayout,
-    Value, attrs, helper_rank, register,
+    Attribute, ChildForm, ChildValue, Init, NodeLayout, Prelude, Refusal, SsrEmitter, Temp,
+    TemplateLayout, Value, attrs, helper_rank, register, register_as_written,
 };
 
 /// The state of laying out one template, and the state every template of the module shares.
@@ -20,9 +20,8 @@ pub(crate) struct Lowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) emitter: &'e SsrEmitter<'o>,
     pub(crate) names: &'n mut Names<'t>,
     pub(crate) imports: &'n mut Imports,
-    templates: &'n mut Vec<Template>,
-    /// The link-attribute objects of static link-claim anchors, and their names.
-    link_objects: &'n mut Vec<(String, Vec<(String, String)>)>,
+    /// The templates, link objects and skip predicates registered so far.
+    prelude: &'n mut Prelude,
     /// The temps of the root's templates lowered in place, in the order legacy pushes them.
     bare: &'n mut Vec<String>,
     pub(crate) source: &'e str,
@@ -52,8 +51,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         emitter: &'e SsrEmitter<'o>,
         names: &'n mut Names<'t>,
         imports: &'n mut Imports,
-        templates: &'n mut Vec<Template>,
-        link_objects: &'n mut Vec<(String, Vec<(String, String)>)>,
+        prelude: &'n mut Prelude,
         bare: &'n mut Vec<String>,
         source: &'e str,
     ) -> Self {
@@ -61,8 +59,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             emitter,
             names,
             imports,
-            templates,
-            link_objects,
+            prelude,
             bare,
             source,
             values: Vec::new(),
@@ -85,8 +82,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             self.emitter,
             self.names,
             self.imports,
-            self.templates,
-            self.link_objects,
+            self.prelude,
             self.bare,
             self.source,
         )
@@ -100,12 +96,33 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
 
     /// The name of a static anchor's link-attribute object, registered once per set of entries.
     pub(crate) fn link_object(&mut self, entries: Vec<(String, String)>) -> String {
-        if let Some((name, _)) = self.link_objects.iter().find(|(_, e)| *e == entries) {
+        let objects = &mut self.prelude.link_objects;
+        if let Some((name, _)) = objects.iter().find(|(_, e)| *e == entries) {
             return name.clone();
         }
         let name = self.names.fresh("_lk$");
-        self.link_objects.push((name.clone(), entries));
+        objects.push((name.clone(), entries));
         name
+    }
+
+    /// The name of a spread element's skip predicate, registered once per set of keys.
+    pub(crate) fn skip(&mut self, keys: Vec<String>) -> String {
+        let skips = &mut self.prelude.skips;
+        if let Some((name, _)) = skips.iter().find(|(_, k)| *k == keys) {
+            return name.clone();
+        }
+        let name = self.names.fresh("_sk$");
+        skips.push((name.clone(), keys));
+        name
+    }
+
+    /// Registers a template's parts (see [`register`]), or as written.
+    pub(crate) fn register(&mut self, parts: Vec<String>, as_written: bool) -> (String, usize) {
+        if as_written {
+            register_as_written(&mut self.prelude.templates, self.names, parts)
+        } else {
+            register(&mut self.prelude.templates, self.names, parts)
+        }
     }
 
     /// Imports the memo helper (when `memoWrapper` is on).
@@ -150,7 +167,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             | RootSite::ArrowClassField { .. } => (false, false, false),
         };
         let mut inline_function = false;
-        let layout = self.template_with(element, &mut inline_function)?;
+        let layout = self.template_with(element, true, false, &mut inline_function)?;
         let setup = !layout.temps.is_empty();
         if setup && (function_follows || inline_function) {
             return Err(Unsupported::new(element.span, "SSR setup a function body takes").into());
@@ -163,40 +180,65 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         Ok(layout)
     }
 
-    /// A template lowered in place (a component's or a fragment's element): its temps are
-    /// assigned before its value and declared bare in the scope around the root.
-    pub(crate) fn in_place(&mut self, element: &'p Element) -> Result<TemplateLayout<'p>, Refusal> {
-        let layout = self.fresh().template(element)?;
+    /// A native element lowered in place (a component's, a fragment's or a spread element's
+    /// child): a template whose temps are assigned before its value and declared bare in the
+    /// scope around the root, or a spread element. `top_level` lays it out as a template of
+    /// its own (Babel's `topLevel`: a hydration key, attribute groups), which a spread
+    /// element's child is not; `as_written` registers its markup unconverted (a raw-text
+    /// spread element's child).
+    pub(crate) fn in_place(
+        &mut self,
+        element: &'p Element,
+        top_level: bool,
+        as_written: bool,
+    ) -> Result<NodeLayout<'p>, Refusal> {
+        if element.spread.is_some() {
+            return self
+                .spread_element(element, top_level)
+                .map(NodeLayout::Spread);
+        }
+        let layout = self
+            .fresh()
+            .template_with(element, top_level, as_written, &mut false)?;
         self.bare
             .extend(layout.temps.iter().map(|temp| temp.name.clone()));
-        Ok(layout)
+        Ok(NodeLayout::Template(layout))
     }
 
     fn template(self, element: &'p Element) -> Result<TemplateLayout<'p>, Refusal> {
-        self.template_with(element, &mut false)
+        self.template_with(element, true, false, &mut false)
     }
 
-    /// Lays out a template: its markup and holes, the groups of its attribute thunks, then
-    /// `validate` on its markup, then its template's registration. `inline_function` learns
-    /// whether a value written in place holds a function with a statement body.
+    /// Lays out a template: its markup and holes, the groups of its attribute thunks (in a
+    /// template of its own), then `validate` on its markup, then its template's registration.
+    /// `inline_function` learns whether a value written in place holds a function with a
+    /// statement body.
     fn template_with(
         mut self,
         element: &'p Element,
+        top_level: bool,
+        as_written: bool,
         inline_function: &mut bool,
     ) -> Result<TemplateLayout<'p>, Refusal> {
         let mut parts = Parts::open(&element.tag);
         // A hydratable template's key is its first temp, read right after its tag.
-        if self.emitter.options.hydratable {
+        if top_level && self.emitter.options.hydratable {
             self.request("ssrHydrationKey");
             self.hoist(&mut parts, element.span, Init::HydrationKey, false, false);
         }
         self.element(element, &mut parts, Select::None)?;
-        self.group();
+        if top_level {
+            self.group();
+        }
         *inline_function = self.inline_function;
         if self.emitter.options.validate {
             self.validate(element, &parts)?;
         }
-        let (template, count) = register(self.templates, self.names, parts.parts);
+        let (template, count) = if as_written {
+            register_as_written(&mut self.prelude.templates, self.names, parts.parts)
+        } else {
+            register(&mut self.prelude.templates, self.names, parts.parts)
+        };
         let mut temps: Vec<Temp<'p>> = self.temps.into_iter().flatten().collect();
         temps.extend(self.post);
         Ok(TemplateLayout {
@@ -332,9 +374,6 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         if let Some(error) = removed_attribute(element, self.source) {
             return Err(Refusal::Error(error));
         }
-        if element.spread.is_some() {
-            return Err(Unsupported::new(element.span, "SSR spread element").into());
-        }
         let tag = element.tag.as_str();
         // A bound `<select value>` hands its state to its options; an option outside a select
         // asks its owner.
@@ -396,7 +435,18 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         }
         for child in &element.children {
             match child {
-                PlanNode::Text(text) => parts.push_str(text),
+                PlanNode::Text { value: text, .. } => parts.push_str(text),
+                // A spread element is a hole of its own, lowered before the hole takes its name.
+                PlanNode::Element(child) if child.spread.is_some() => {
+                    let layout = self.spread_element(child, false)?;
+                    self.hoist(
+                        parts,
+                        child.span,
+                        Init::Spread(Box::new(layout)),
+                        false,
+                        false,
+                    );
+                }
                 PlanNode::Element(child) => {
                     parts.push_str("<");
                     parts.push_str(&child.tag);
@@ -451,9 +501,17 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         Ok(())
     }
 
-    /// A child hole: its value behind a thunk when it reads something reactive (no callee
-    /// unwrap), its tests memoized for a condition, escaped unless the text is raw, in a temp.
+    /// A child hole, in a temp.
     fn hole(&mut self, insert: &'p Insert, parts: &mut Parts, raw: bool) -> Result<(), Refusal> {
+        let init = self.child(insert, raw);
+        self.hoist(parts, insert.span, init, false, false);
+        Ok(())
+    }
+
+    /// A child hole's value: behind a thunk when it reads something reactive (no callee
+    /// unwrap), its tests memoized for a condition, escaped unless the text is raw, in
+    /// `_$scope(...)` when hydratable output reserves its ids.
+    pub(crate) fn child(&mut self, insert: &'p Insert, raw: bool) -> Init<'p> {
         let value = match &insert.value {
             PlanExpr::Source(value) => ChildValue::Source(*value),
             PlanExpr::Show(ternary) => ChildValue::Show(ternary),
@@ -477,20 +535,13 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 ChildForm::Condition { condition, memo }
             }
         };
-        self.hoist(
-            parts,
-            insert.span,
-            Init::Child {
-                value,
-                span: insert.span,
-                form,
-                escape: !raw,
-                scope,
-            },
-            false,
-            false,
-        );
-        Ok(())
+        Init::Child {
+            value,
+            span: insert.span,
+            form,
+            escape: !raw,
+            scope,
+        }
     }
 
     /// An attribute that reads nothing reactive, written in place.
@@ -500,7 +551,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
 }
 
 /// The compile error for the element's first removed 1.x attribute, at its `line:column`.
-fn removed_attribute(element: &Element, source: &str) -> Option<Diagnostic> {
+pub(crate) fn removed_attribute(element: &Element, source: &str) -> Option<Diagnostic> {
     let removed = element.removed.as_ref()?;
     let (line, column) = solid_kernel::location::line_column(source, removed.span.start);
     Some(Diagnostic::error(

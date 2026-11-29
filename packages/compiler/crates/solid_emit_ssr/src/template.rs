@@ -150,7 +150,24 @@ pub(crate) fn ascii_parts(parts: Vec<String>) -> Vec<String> {
     if parts.iter().all(|part| is_one_byte(part)) {
         return parts;
     }
-    let mut state = Ascii::Text;
+    convert(&parts, Ascii::Text)
+}
+
+/// A spread element's baked attributes (` key="value"`), converted as inside a tag.
+pub(crate) fn ascii_attributes(markup: String) -> String {
+    if is_one_byte(&markup) {
+        return markup;
+    }
+    let state = Ascii::Tag {
+        raw: None,
+        value: false,
+    };
+    convert(std::slice::from_ref(&markup), state)
+        .pop()
+        .unwrap_or_default()
+}
+
+fn convert(parts: &[String], mut state: Ascii) -> Vec<String> {
     parts
         .iter()
         .map(|part| {
@@ -278,7 +295,7 @@ enum Ascii {
 }
 
 /// Browsers do not decode references in raw-text bodies, so those keep their characters.
-fn raw_text_close(name: &str) -> Option<&'static str> {
+pub(crate) fn raw_text_close(name: &str) -> Option<&'static str> {
     match name {
         "script" => Some("</script"),
         "style" => Some("</style"),

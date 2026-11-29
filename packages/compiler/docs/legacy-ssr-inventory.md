@@ -412,6 +412,16 @@ these steps:
   - hydratable output with more than one significant child wraps holes in marker strings;
   - a single node passes alone, several pass as an array;
   - **the children are a thunk when hydratable or when the tag is `select`**.
+- **As built** (DESIGN.md, SSR output): the plan's `Spread` with the mode-neutral bits §9.2 asked
+  for (a source's `dynamic` without the marker and `plain_call`, a prop value's
+  `dynamic_with_tags`, its `literal` as written and `jsx`, `$key` as `SpreadEntry::Key`,
+  `RefShape::calls`, text spans). Two details the list above leaves out: a native child of a
+  spread element is lowered with `top_level = false` (no hydration key, no `ssrGroup`), and under
+  a raw-text element (`raw_text_close`: `script`, `style`, `noscript`, `iframe`, …) a static
+  child's template and a native child's are registered without the ASCII conversion. The
+  `_sk$` predicates print after the link objects. `JSX in a ref` stays refused by the plan; a
+  calling ref is moved, not copied, into the markup thunk (legacy's clone is the only copy left
+  in the output).
 
 ### 5.4 Components
 
@@ -621,9 +631,9 @@ answered `Unknown` (refusals); 5,806 of the agreed reads are SSR's.
 | Today                                                                                | SSR needs                                                                                                                           | Proposed shape                                                                                                                                                                   |
 | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AttrSlot::Write.dynamic` is without tags                                            | with tags (2367)                                                                                                                    | Store `solid_semantic::Dynamic` (both bits plus `marked`) instead of `dynamic: bool`; DOM reads `without_tags`.                                                                     |
-| `SpreadEntry::Source.form` (`Marked` hides dynamic)                                  | dynamic without tags, marker ignored (1721, 1752)                                                                                   | Add `dynamic: bool` beside `form`.                                                                                                                                                  |
-| `SpreadValue::Expression { dynamic }` is without tags                                | with tags plus marker (1869-1871), and the literal **as written** for tail baking                                                   | `Expression { value, dynamic: Dynamic, written: Option<Confident> }`, where `written` is set only for a `{true}`/`{false}`/string/number literal container.                         |
-| `$key` dropped in `spread_attribute`                                                 | `_key` source or tail (1832-1837)                                                                                                   | Keep `SpreadEntry::Prop { name: "$key" }`; the DOM emitter drops it.                                                                                                                |
+| `SpreadEntry::Source.form` (`Marked` hides dynamic)                                  | dynamic without tags, marker ignored (1721, 1752)                                                                                   | Add `dynamic: bool` beside `form`. Built, with `plain_call`.                                                                                                                         |
+| `SpreadValue::Expression { dynamic }` is without tags                                | with tags plus marker (1869-1871), and the literal **as written** for tail baking                                                   | `Expression { value, dynamic: Dynamic, written: Option<Confident> }`, where `written` is set only for a `{true}`/`{false}`/string/number literal container. Built as `dynamic_with_tags`, `literal` and `jsx` beside `dynamic`. |
+| `$key` dropped in `spread_attribute`                                                 | `_key` source or tail (1832-1837)                                                                                                   | Built as `SpreadEntry::Key { span, value }`, which the DOM emitter drops.                                                                                                           |
 | `children` attribute pulled out by DOM's rule (`ChildrenSource::ChildrenAttribute`, later `textContent` resets it) | the last of `innerHTML`/`textContent`/`innerText`/`children` in plan order wins, even if `children` comes first (2352-2365) | Keep every `children` attribute as an attribute slot as well, with `ChildrenSource` still DOM's answer, or record `ChildrenAttribute { slot: u32 }`.                                  |
 | textarea default value refused (plan and `precheck`)                                 | always moved into the content, any value (attr_plan.rs:481-490)                                                                     | Plan the slot as it is and let each emitter decide (DOM refuses or folds a literal; SSR moves it). Drop the precheck refusal for SSR.                                                |
 | `Lower::lower(key, shape)`                                                           | the placement                                                                                                                       | `Lower::lower(key, placement: Placement, shape)`, with `order::Placement` made public; DOM's emitter does the `in_place` IIFE wrap itself.                                         |
@@ -834,7 +844,9 @@ Until slice 6, `hydratable` was refused, as DOM did then.
 5. **Spreads and the SSR-only elements.**
    - Built so far: link claims (after slice 3b): 4390 of 4683 inputs on `ssr` (was 4320), the
      static anchors' `_lk$` objects in the prelude, the dynamic ones' `_lv$` temps declared bare
-     with the root's in-place temps.
+     with the root's in-place temps. Spreads (after slice 6): the whole `ssrElement` path,
+     hydratable forms included; 4509 of 4685 inputs on `ssr` (was 4391). The plan's syntactic
+     spread refusal (`Prechecked`, `solid_emit_ssr::precheck`) is gone with it.
    - Not taken yet, each needing more than the emitter: the child properties (`innerHTML`,
      `textContent`, `innerText`) and the `children` attribute need the plan to keep every one of
      the four with its position (SSR's last one wins, where the DOM promotes `children` alone) and

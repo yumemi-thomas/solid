@@ -145,7 +145,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 .component(component)
                 .map(|component| NodeLayout::Component(Box::new(component))),
             PlanNode::Fragment(fragment) => self.fragment(fragment).map(NodeLayout::Fragment),
-            PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => {
+            PlanNode::Text { .. } | PlanNode::Insert(_) | PlanNode::Foreign(_) => {
                 unreachable!("not lowered on its own")
             }
         }
@@ -276,7 +276,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         let mut index = dropped;
         while index < children.len() {
             match &children[index] {
-                PlanNode::Text(text) => {
+                PlanNode::Text { value: text, .. } => {
                     template.push_both(&escape_text(text));
                     if !in_text_run {
                         self.text_walk(children, index, element, element_id, &mut node_index);
@@ -587,7 +587,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
     fn claim_following_walk(&mut self, children: &[PlanNode], start: usize) -> Option<String> {
         let (position, child) = children.iter().enumerate().nth(start)?;
         let template_node = match child {
-            PlanNode::Text(_) | PlanNode::Element(_) => true,
+            PlanNode::Text { .. } | PlanNode::Element(_) => true,
             PlanNode::Insert(insert) => !insert.spread && insert.folded.is_some(),
             PlanNode::Component(_) | PlanNode::Fragment(_) | PlanNode::Foreign(_) => false,
         };
@@ -752,7 +752,7 @@ fn removed_attribute(element: &Element, source: &str) -> Option<Diagnostic> {
     }
     element.children.iter().find_map(|child| match child {
         PlanNode::Element(child) => removed_attribute(child, source),
-        PlanNode::Text(_)
+        PlanNode::Text { .. }
         | PlanNode::Insert(_)
         | PlanNode::Component(_)
         | PlanNode::Fragment(_)
@@ -767,7 +767,7 @@ fn slot_count(children: &[PlanNode]) -> usize {
         .filter(|child| match child {
             PlanNode::Insert(insert) => insert.spread || insert.folded.is_none(),
             PlanNode::Component(_) => true,
-            PlanNode::Text(_)
+            PlanNode::Text { .. }
             | PlanNode::Element(_)
             | PlanNode::Fragment(_)
             | PlanNode::Foreign(_) => false,
@@ -785,7 +785,7 @@ fn find_last_element(children: &[PlanNode], hydratable: bool) -> Option<usize> {
     let per_slot = slot_count(children) > 1;
     for (index, child) in children.iter().enumerate().rev() {
         let qualifies = match child {
-            PlanNode::Text(_) | PlanNode::Element(_) => true,
+            PlanNode::Text { .. } | PlanNode::Element(_) => true,
             PlanNode::Insert(insert) => !insert.spread && insert.folded.is_some(),
             PlanNode::Component(_) | PlanNode::Fragment(_) | PlanNode::Foreign(_) => false,
         };
@@ -815,7 +815,7 @@ fn run_end(children: &[PlanNode], start: usize) -> usize {
 /// Text or a literal anywhere in `children`.
 fn has_static_text(children: &[PlanNode]) -> bool {
     children.iter().any(|child| match child {
-        PlanNode::Text(_) => true,
+        PlanNode::Text { .. } => true,
         PlanNode::Insert(insert) => !insert.spread && insert.literal,
         PlanNode::Element(_)
         | PlanNode::Component(_)
@@ -827,7 +827,7 @@ fn has_static_text(children: &[PlanNode]) -> bool {
 fn nearest_is_text<'p>(children: impl Iterator<Item = &'p PlanNode>) -> bool {
     for child in children {
         match child {
-            PlanNode::Text(_) => return true,
+            PlanNode::Text { .. } => return true,
             PlanNode::Insert(insert) if !insert.spread && insert.folded.is_some() => return true,
             PlanNode::Element(_) => return false,
             PlanNode::Insert(_)
@@ -848,7 +848,7 @@ fn detect_expressions(emitter: &DomEmitter<'_>, children: &[PlanNode], index: us
             PlanNode::Insert(insert) if !insert.spread && insert.folded.is_none() => return true,
             PlanNode::Component(_) => return true,
             PlanNode::Insert(_)
-            | PlanNode::Text(_)
+            | PlanNode::Text { .. }
             | PlanNode::Element(_)
             | PlanNode::Fragment(_)
             | PlanNode::Foreign(_) => {}
@@ -866,7 +866,7 @@ fn detect_expressions(emitter: &DomEmitter<'_>, children: &[PlanNode], index: us
                 || (!element.children.is_empty()
                     && detect_expressions(emitter, &element.children, 0))
         }
-        PlanNode::Text(_) | PlanNode::Fragment(_) | PlanNode::Foreign(_) => false,
+        PlanNode::Text { .. } | PlanNode::Fragment(_) | PlanNode::Foreign(_) => false,
     })
 }
 
@@ -958,7 +958,7 @@ impl DomEmitter<'_> {
             }
             for (index, child) in children.iter().enumerate().skip(dropped) {
                 match child {
-                    PlanNode::Text(text) => template.push_both(&escape_text(text)),
+                    PlanNode::Text { value: text, .. } => template.push_both(&escape_text(text)),
                     PlanNode::Insert(insert) if !insert.spread => {
                         let Some(value) = &insert.folded else {
                             return Ok(None);
@@ -1067,7 +1067,7 @@ fn leading_line_break(tag: &str, children: &[PlanNode]) -> usize {
     let mut count = 0;
     for child in children {
         match child {
-            PlanNode::Text(text) => html.push_str(text),
+            PlanNode::Text { value: text, .. } => html.push_str(text),
             PlanNode::Insert(insert) if !insert.spread && insert.folded.is_some() => {
                 let text = insert
                     .folded
@@ -1101,7 +1101,7 @@ pub(crate) fn needs_import_node(element: &Element) -> bool {
         || element.flags.lazy_media
         || element.children.iter().any(|child| match child {
             PlanNode::Element(child) => needs_import_node(child),
-            PlanNode::Text(_)
+            PlanNode::Text { .. }
             | PlanNode::Insert(_)
             | PlanNode::Component(_)
             | PlanNode::Fragment(_)

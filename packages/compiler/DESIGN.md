@@ -330,9 +330,16 @@ template root holding it, over the root's native subtree in document order, so e
 emit order as legacy's do.
 
 **Spreads on native elements** (as built) make every attribute but `ref` a prop of one value
-(`Spread`: sources in a `SpreadForm`, props with their values as written); the DOM emitter
-writes it as `spread(el, props, skipChildren)`, renames stateful `prop:` keys and wraps a
-`style` prop when styles are not inlined, and applies the refs after it.
+(`Spread`: sources in a `SpreadForm`, props with their values as written, `$key` as its own
+`SpreadEntry::Key`); the DOM emitter writes it as `spread(el, props, skipChildren)`, renames
+stateful `prop:` keys and wraps a `style` prop when styles are not inlined, drops `$key`, and
+applies the refs after it. What SSR reads beside that is mode-neutral too: whether a source reads
+something reactive with the static marker ignored and whether it is a plain zero-argument call
+(`Source::{dynamic, plain_call}`, which `SpreadForm` folds together with the marker), a prop
+value's dynamic bit with tags counted (`SpreadValue::Expression::dynamic_with_tags`), the literal
+it is as written (`literal`: `{true}`, `{1}`, `{"s"}`, unfolded) and whether it is JSX as written
+(`jsx`), and whether a ref calls something outside its functions (`RefShape::calls`, Babel's
+`callsOutsideFunctions`). JSX text keeps its span (`PlanNode::Text { value, span }`).
 
 **Hydratable output** (as built) is the DOM emitter's alone; the plan only records three
 facts SSR shares: an element's `$ServerOnly` attribute (`ElementFlags::server_only`), whether a
@@ -477,6 +484,31 @@ before its template's temps), and the hole is `_$ssrLinkClaim({ href: _lv$, … 
 groupable thunk when one of them reads something reactive. A link attribute's template literal is
 escaped whole, as the value it assigns.
 
+A native element with a spread is one call, Babel's SSR `createElement`:
+`_$ssrElement("tag", props, children, hydrating[, skip, markup])` (`spread.rs` lays it out,
+`build_spread.rs` builds it). The props are its sources in order, one as it is and several as an
+array: a spread as written, behind a thunk when it reads something reactive (the marker ignored),
+or the callee of a plain zero-argument call; the attributes written since the previous spread as
+an object spanned like the spread after them (the element's after the last), a value with tags
+counted a getter; `ref`, `prop:`, handlers and a `children` prop beside JSX children dropped,
+`$key` as `_key`. The attributes after the last spread that are markup (not a child property,
+`$ServerOnly`, a textarea's value, an anchor's link attribute or JSX) are baked into the markup
+argument as the template path writes them, from the literal as written (each attribute's markup
+ASCII-converted as inside a tag), any other expression `_$ssrElementAttribute("key", value)`; their
+keys are skipped on every source by a `_sk$N` predicate declared once per set of keys after the
+link objects. A ref that calls something is evaluated in the markup thunk, after it:
+`() => (ref, "markup")`, `() => markup + (ref, "")`, or `undefined, () => (ref, "")` without a
+tail. The children are text decoded and escaped, a static expression as a template of one part
+(`_$ssr(_tmpl$N)`, registered as written under a raw-text element), a hole's value or a
+component's call escaped and, in hydratable output with several children, between marker
+strings; a native child lowered in place but not as a template of its own (Babel's `topLevel`:
+no hydration key, no attribute groups) and a spread child as its own call; one child alone,
+several as an array, none `undefined`, behind a thunk in hydratable output or under a `select`.
+`hydrating` is `true` for a hydratable element lowered as a template of its own (a root, a
+component's or a fragment's element), and a spread element in a template is a hole of its own,
+neither escaped nor boxed. Its source objects are props sites for `hoistProps`, like a
+component's. Escaping leaves it as it is (a native element), and it has no temps.
+
 The props object builders (`build_component.rs`) mirror `solid_emit_dom`'s rather than share a
 crate with it: a crate below both emitters would turn the DOM's small builders into cross-crate
 calls on its hot path (the workspace builds without LTO), and the universal emitter, the third
@@ -528,11 +560,8 @@ Also refused: a nested template of one part with temps (a ref) where escaping ma
 which legacy writes as its name and drops the temps; one dynamic component child wrapped without
 a memo helper, whose getter takes the body of any call with a function first argument; child
 properties and the `children` attribute, textarea values, bound selects and options outside
-them, and spreads; under `hoistProps`, a component ref (whose
-ref method reads `Array.isArray`) in a module with a binding named `Array`. A spread on a native element is
-refused before analysis: the plan's syntactic precheck reports the first one it walks past
-(`Prechecked::native_spread`, a fact about the syntax, not a mode decision), and the SSR pipeline
-refuses on it (`solid_emit_ssr::precheck`), so those modules cost a parse and one walk.
+them; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
+with a binding named `Array`.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
 import order and the delegated-event order follow the order legacy lowers roots in. Legacy gets

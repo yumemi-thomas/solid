@@ -556,7 +556,7 @@ fn folded_answers(
                     }
                 }
             }
-            PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => {}
+            PlanNode::Text { .. } | PlanNode::Insert(_) | PlanNode::Foreign(_) => {}
         }
     }
 }
