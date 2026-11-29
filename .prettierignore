@@ -1,0 +1,2 @@
+# Differential-harness probes: hand-written inputs whose exact bytes are the test.
+packages/compiler/crates/solid_diff/probes/
