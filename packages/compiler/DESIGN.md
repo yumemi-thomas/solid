@@ -444,7 +444,16 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
    exports switch to it one at a time.
 4. **JSX DOM**: `solid_plan` and `DomEmitter`. `transform` with `generate: "dom"` switches.
 5. **SSR, universal, dynamic.**
-6. **TSRX** lowered directly; then `crates/solid_legacy` is deleted.
+6. **TSRX** lowered directly; then `crates/solid_legacy` is deleted. Until then the rebuilt
+   `transform` refuses TSRX sources before parsing, and they compile on legacy. Legacy does not
+   project TSRX to TSX text for compiling (that projection serves type checking only): it parses
+   the tape, re-parses each embedded leaf, builds the Solid JSX tree from its typed IR straight
+   into an oxc `Program`, extracts the scoped styles (`css`, `cssHash`), and clears every span
+   (without source maps) or every generated one before the JSX transform runs. Taking that tree
+   now would mean calling legacy's private frontend from `solid_syntax` or copying it, and
+   reproducing a span-cleared tree in facts that read spans (static markers, locations, error
+   positions): a compatibility layer around code this step replaces, so the rebuild waits for
+   it instead.
 7. **Simplification.** Byte-identical replacement carries legacy's quirks over on purpose; each
    one lives in a named place so it can be removed afterwards. One quirk per change: choose the
    simpler behavior, accept its output change in its own ledger commit, delete the code that
