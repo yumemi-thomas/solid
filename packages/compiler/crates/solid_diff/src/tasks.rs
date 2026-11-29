@@ -325,6 +325,37 @@ pub fn all_tasks() -> Vec<Task> {
                 o.source_map = Some(true);
             }),
         ),
+        task(
+            "server-fn/client-dev",
+            TaskKind::Directives(|o| {
+                o.mode = Some("client".into());
+                o.env = Some("development".into());
+            }),
+        ),
+        // Dead-code removal runs on the client only, so this is where its map is compared.
+        task(
+            "server-fn/client-source-map",
+            TaskKind::Directives(|o| {
+                o.mode = Some("client".into());
+                o.source_map = Some(true);
+            }),
+        ),
+        task(
+            "server-fn/custom-runtime",
+            TaskKind::Directives(|o| {
+                o.mode = Some("server".into());
+                o.register = Some(solid_legacy::DirectiveImportOption {
+                    kind: Some("default".into()),
+                    name: None,
+                    source: "./runtime".into(),
+                });
+                o.create = Some(solid_legacy::DirectiveImportOption {
+                    kind: None,
+                    name: Some("makeReference".into()),
+                    source: "./runtime".into(),
+                });
+            }),
+        ),
         task("source-names", TaskKind::SourceNames(|_| {})),
         task(
             "source-names/source-map",

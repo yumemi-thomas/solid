@@ -195,3 +195,131 @@ fn rebuilt_source_names_rewrites_real_inputs() {
         }
     }
 }
+
+/// The rebuilt `transformDirectives` is exercised: in every option set it extracts functions
+/// from many inputs (fixtures, probes, corpus) and agrees with legacy on each, and the client
+/// build's dead-code removal takes code out of the probes written for it.
+#[test]
+fn rebuilt_directives_extract_functions_from_real_inputs() {
+    let inputs = solid_diff::inputs::discover();
+    for task in all_tasks()
+        .into_iter()
+        .filter(|t| t.name.starts_with("server-fn/"))
+    {
+        let mut extracted = 0;
+        let mut rejected = 0;
+        for input in inputs.iter().filter(|input| task.applies_to(input)) {
+            let rebuilt = solid_diff::Rebuilt.run(&task, input);
+            assert_eq!(
+                rebuilt,
+                Legacy.run(&task, input),
+                "{}: {}",
+                task.name,
+                input.path.display()
+            );
+            if rebuilt.error.is_some() {
+                rejected += 1;
+            } else if rebuilt
+                .meta
+                .as_deref()
+                .is_some_and(|meta| meta.contains('|'))
+            {
+                extracted += 1;
+            }
+        }
+        eprintln!("{}: {extracted} extracted, {rejected} rejected", task.name);
+        assert!(
+            extracted >= 80,
+            "{}: only {extracted} inputs extract",
+            task.name
+        );
+        assert!(
+            rejected >= 25,
+            "{}: only {rejected} inputs rejected",
+            task.name
+        );
+    }
+
+    let client = all_tasks()
+        .into_iter()
+        .find(|t| t.name == "server-fn/client")
+        .unwrap();
+    let probe = |name: &str| {
+        let input = inputs.iter().find(|input| input.filename == name).unwrap();
+        solid_diff::Rebuilt.run(&client, input).code
+    };
+    let removed = probe("server-fn-dce.ts");
+    for gone in [
+        "defaultSecret",
+        "class Helper",
+        "helperFunction",
+        "restObject",
+        "OnlyType",
+        "./mixed",
+    ] {
+        assert!(!removed.contains(gone), "{gone} survived:\n{removed}");
+    }
+    assert_eq!(probe("server-fn-dce-self.ts").trim(), "");
+    assert!(probe("server-fn-eval.ts").contains("./server-only"));
+}
+
+/// A custom directive (`directive: "use action"`) behaves as the default one does, on every
+/// directives probe and fixture rewritten to use it.
+#[test]
+fn rebuilt_directives_honor_a_custom_directive() {
+    let inputs: Vec<_> = solid_diff::inputs::discover()
+        .into_iter()
+        .filter(|input| {
+            input.filename.starts_with("server-fn-")
+                || input.path.to_string_lossy().contains("directives")
+        })
+        .filter(|input| input.mentions("use server"))
+        .collect();
+    assert!(inputs.len() >= 60, "only {} inputs", inputs.len());
+    let mut extracted = 0;
+    for input in &inputs {
+        let source = input.source.replace("use server", "use action");
+        for (mode, env) in [
+            ("server", None),
+            ("client", None),
+            ("client", Some("development")),
+        ] {
+            let options = || solid_legacy::TransformDirectivesOptions {
+                filename: Some(input.filename.clone()),
+                root: Some("/".into()),
+                mode: Some(mode.into()),
+                env: env.map(Into::into),
+                directive: Some("use action".into()),
+                ..Default::default()
+            };
+            let summary = |result: napi::Result<solid_legacy::TransformDirectivesResult>| {
+                result
+                    .map(|out| {
+                        let functions: Vec<_> = out
+                            .functions
+                            .iter()
+                            .map(|f| format!("{}|{}|{}", f.id, f.name, f.exports.join(",")))
+                            .collect();
+                        (out.code, out.map, out.valid, functions)
+                    })
+                    .map_err(|error| error.reason.clone())
+            };
+            let legacy = summary(solid_legacy::transform_directives(
+                source.clone(),
+                Some(options()),
+            ));
+            let rebuilt = summary(solidjs_compiler::rebuilt::transform_directives(
+                &source,
+                Some(&options()),
+            ));
+            if legacy
+                .as_ref()
+                .is_ok_and(|(_, _, _, functions)| !functions.is_empty())
+            {
+                extracted += 1;
+            }
+            assert_eq!(rebuilt, legacy, "{mode}: {}", input.path.display());
+        }
+    }
+    assert!(extracted >= 100, "only {extracted} runs extract");
+}
