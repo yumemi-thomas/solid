@@ -1548,6 +1548,7 @@ dependencies = [
  "oxc_ast 0.160.0",
  "oxc_codegen",
  "oxc_span 0.160.0",
+ "rustc-hash",
 ]
 
 [[package]]

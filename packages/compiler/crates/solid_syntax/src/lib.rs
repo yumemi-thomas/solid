@@ -48,6 +48,17 @@ impl<'a> Module<'a> {
         first.is_some_and(|span| comment_text(self.source, span) == marker)
     }
 
+    /// Whether a comment declares `@jsxImportSource <source>`: exactly one occurrence of the
+    /// pragma in the comment, followed by `source` and nothing else but whitespace.
+    pub fn has_jsx_import_source(&self, source: &str) -> bool {
+        self.comments().iter().any(|comment| {
+            let text = comment.content_span().source_text(self.source);
+            let mut pieces = text.split("@jsxImportSource");
+            pieces.next();
+            matches!((pieces.next(), pieces.next()), (Some(rest), None) if rest.trim() == source)
+        })
+    }
+
     fn gap_is_trivia(&self, start: u32, end: u32) -> bool {
         self.source[start as usize..end as usize]
             .chars()
