@@ -1,1 +1,2 @@
-/.cache/
+# The fetched sources (a directory, or a symlink to one in another checkout).
+/.cache
