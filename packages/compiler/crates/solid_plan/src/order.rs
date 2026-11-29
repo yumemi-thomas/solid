@@ -397,16 +397,9 @@ pub fn traverse<L: Lower>(
     if state.pending.is_some() {
         return Err(Unsupported::new(Span::default(), "this capture left unplaced").into());
     }
-    if state.order.len() != plans.roots.len() {
-        // A root whose source the output drops (an extra element of a `[handler, data]` array):
-        // legacy never lowers it.
-        let span = plans
-            .roots
-            .iter()
-            .filter(|(key, _)| !state.lowered.contains_key(key))
-            .map(|(_, root)| root.span)
-            .min_by_key(|span| span.start)
-            .unwrap_or_default();
+    if state.order.len() != plans.roots.len()
+        && let Some(span) = state.unreached_root()
+    {
         return Err(Unsupported::new(span, "JSX dropped from the output").into());
     }
     Ok(EmitOrder {
@@ -688,6 +681,65 @@ impl<'p, L: Lower> State<'p, L> {
         self.pending_within
             .get(&key)
             .is_some_and(|&pending| pending > 0)
+    }
+
+    /// The first root left unlowered whose parent's output still holds it (a part of an
+    /// expression the output keeps, such as an extra element of a `[handler, data]` array, or
+    /// one the traversal does not reach in legacy's order). A root in a source expression its
+    /// parent's output leaves out entirely (an SSR handler) is one legacy never lowers either.
+    fn unreached_root(&self) -> Option<Span> {
+        self.plans
+            .roots
+            .iter()
+            .filter(|(key, _)| !self.lowered.contains_key(key))
+            .filter(|(_, root)| {
+                // The outermost root left unlowered decides for the ones it holds.
+                let mut root = *root;
+                loop {
+                    let Some(parent) = root.parent else {
+                        return true;
+                    };
+                    match self.lowered.get(&parent) {
+                        Some(lowered) => {
+                            return lowered
+                                .setup
+                                .iter()
+                                .any(|statement| self.stmt_holds(statement, root.jsx))
+                                || self.out_holds(&lowered.value, root.jsx);
+                        }
+                        None => root = self.plans.root(parent),
+                    }
+                }
+            })
+            .map(|(_, root)| root.span)
+            .min_by_key(|span| span.start)
+    }
+
+    /// Whether a source expression `out` moves or copies holds the JSX node `jsx`.
+    fn out_holds(&self, out: &Out, jsx: NodeId) -> bool {
+        let holds = |expression: ExprRef| {
+            expression.0 == jsx
+                || self
+                    .extents
+                    .of(expression.0)
+                    .is_some_and(|last| expression.0 <= jsx && jsx <= last)
+        };
+        match out {
+            Out::Source(expression, _) | Out::Clone(expression, _) => holds(*expression),
+            Out::Function(Body::Expression(value)) => self.out_holds(value, jsx),
+            Out::Function(Body::Statements(statements)) => statements
+                .iter()
+                .any(|statement| self.stmt_holds(statement, jsx)),
+            Out::Function(Body::Inlined(call)) => holds(*call),
+            Out::Seq(items) => items.iter().any(|item| self.out_holds(item, jsx)),
+            Out::Root(_) => false,
+        }
+    }
+
+    fn stmt_holds(&self, statement: &Stmt, jsx: NodeId) -> bool {
+        match statement {
+            Stmt::Return(out) | Stmt::Var(out) | Stmt::Expression(out) => self.out_holds(out, jsx),
+        }
     }
 
     /// Whether a root still to lower lies within `node`'s subtree (not a JSX node's).

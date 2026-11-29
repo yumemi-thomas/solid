@@ -489,17 +489,12 @@ fn nested_roots_lower_with_their_statement_or_at_the_end_of_the_list() {
 }
 
 #[test]
-fn a_root_whose_output_drops_its_source_is_unsupported() {
-    // `Holes` places only holes: an attribute's root never reaches the output.
-    with_plans(
-        "const a = <div title={<i />} />;",
-        None,
-        |program, extents, plans| {
-            let plans = plans.unwrap();
-            let error =
-                traverse(program, &plans, extents, &mut Holes(&plans), Mode::Dom).unwrap_err();
-            assert_eq!(error.reason, "JSX dropped from the output");
-        },
+fn a_root_whose_output_drops_its_source_is_never_lowered() {
+    // `Holes` places only holes: an attribute's root never reaches the output, as an SSR
+    // handler's does not, and legacy never lowers it.
+    assert_eq!(
+        lowered_tags("const a = <div title={<i />}>{<b />}</div>;"),
+        ["div", "b"]
     );
 }
 
