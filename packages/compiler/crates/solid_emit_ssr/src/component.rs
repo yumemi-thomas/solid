@@ -28,11 +28,6 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         component: &'p Component,
     ) -> Result<ComponentLayout<'p>, Refusal> {
         let options = self.emitter.options;
-        // `hoistProps` rewrites a props object with a getter into a shared shape after the
-        // transform; that pass is not ported.
-        if options.hoist_props && has_getter(component) {
-            return Err(Unsupported::new(component.span, "SSR hoisted props").into());
-        }
         match &component.callee {
             Callee::BuiltIn(name) => {
                 // Built-ins print after every helper, in the order they are first used.
@@ -179,18 +174,6 @@ pub(crate) fn children_getter(component: &Component) -> bool {
         [ComponentChild::Node(_)] => true,
         [_, _, ..] => true,
     }
-}
-
-/// Whether a props object of the component has a getter (`hoistProps` rewrites those).
-fn has_getter(component: &Component) -> bool {
-    children_getter(component)
-        || component.props.iter().any(|prop| match prop {
-            PropEntry::Value { form, .. } => *form != PropForm::Static,
-            PropEntry::Bare { .. }
-            | PropEntry::Text { .. }
-            | PropEntry::Spread { .. }
-            | PropEntry::Ref { .. } => false,
-        })
 }
 
 /// How many objects a component's props are written as (a spread flushes the props before it

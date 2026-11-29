@@ -169,6 +169,28 @@ fn main() -> ExitCode {
             report.values_unanswered.len(),
             report.values_generated
         );
+        println!(
+            "hoisted props (ssr): {} objects considered: {} agreed ({} hoisted, {} temps moved), {} kept where no getter is written (not walked), {} disagreed, {} unanswered; {} modules the rebuild refuses",
+            report.props,
+            report.props_agreed,
+            report.props_hoisted,
+            report.props_temps,
+            report.props_unwalked,
+            report.props_disagreed.len(),
+            report.props_unanswered.len(),
+            report.props_refused
+        );
+        for (label, list) in [
+            ("props disagreed", &report.props_disagreed),
+            ("props unanswered", &report.props_unanswered),
+        ] {
+            for m in list.iter().take(show) {
+                println!(
+                    "  {label} {}:{}-{} legacy={:?} new={:?}",
+                    m.input, m.span.0, m.span.1, m.legacy, m.new
+                );
+            }
+        }
         for (label, list) in [
             ("value disagreed", &report.values_disagreed),
             ("value unanswered", &report.values_unanswered),
@@ -219,6 +241,8 @@ fn main() -> ExitCode {
             && report.planned_disagreed.is_empty()
             && report.values_disagreed.is_empty()
             && report.values_unanswered.is_empty()
+            && report.props_disagreed.is_empty()
+            && report.props_unanswered.is_empty()
         {
             ExitCode::SUCCESS
         } else {

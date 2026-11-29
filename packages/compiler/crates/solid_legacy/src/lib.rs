@@ -80,6 +80,19 @@ pub fn capture_static_values<T>(run: impl FnOnce() -> T) -> (T, Vec<((u32, u32),
     (result, lookups)
 }
 
+/// Runs `run` and returns every props literal SSR's `hoistProps` considered (inside a function,
+/// marked): its span, and the captured names and each method's moved temps when it is hoisted.
+#[cfg(feature = "trace")]
+#[allow(clippy::type_complexity)]
+pub fn capture_props_sites<T>(
+    run: impl FnOnce() -> T,
+) -> (
+    T,
+    Vec<((u32, u32), Option<(Vec<String>, Vec<Vec<String>>)>)>,
+) {
+    ssr::props::trace::capture(run)
+}
+
 /// A static value read at an identifier ([`capture_static_values`]).
 #[cfg(feature = "trace")]
 #[derive(Clone, Debug, PartialEq)]

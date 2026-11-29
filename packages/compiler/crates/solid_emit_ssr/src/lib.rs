@@ -37,6 +37,7 @@ mod build_component;
 mod component;
 mod condition;
 mod escape;
+pub mod hoist;
 mod lower;
 mod shape;
 mod template;
@@ -57,6 +58,8 @@ pub struct SsrOptions<'o> {
     pub location_base: Option<&'o str>,
     /// `hoistProps`: share the shape of component props objects.
     pub hoist_props: bool,
+    /// `dev`: a hoisted getter checks its receiver.
+    pub dev: bool,
 }
 
 /// Why the SSR emitter does not produce output for a module.
@@ -460,5 +463,16 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
             .roots
             .insert(key, RootLayout { node, order, bare });
         Ok(shape)
+    }
+}
+
+/// Refuses, before any analysis, what the SSR emitter refuses on syntax alone: a native element
+/// with a spread attribute (`ssrElement` is not ported), which the plan's precheck saw. Every
+/// JSX element belongs to a planned root, so this changes no outcome, only how fast the refusal
+/// comes.
+pub fn precheck(prechecked: &solid_plan::Prechecked) -> Result<(), Unsupported> {
+    match prechecked.native_spread {
+        Some(span) => Err(Unsupported::new(span, "SSR spread element")),
+        None => Ok(()),
     }
 }

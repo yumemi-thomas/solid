@@ -30,7 +30,7 @@ pub use order::{
     Body, Capture, CapturePlacement, EmitOrder, Lower, Mode, Out, Placement, Shape, Step, Stmt,
     traverse,
 };
-pub use precheck::precheck;
+pub use precheck::{Prechecked, precheck};
 
 /// Options that change what a root means (not how a mode prints it).
 #[derive(Clone, Debug, Default)]

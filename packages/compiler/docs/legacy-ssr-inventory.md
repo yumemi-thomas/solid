@@ -23,7 +23,9 @@ Output examples come from `__tests__/fixtures/ssr*/output.js`.
 3. **`hoistProps` (on by default) is a post-pass over the lowered program** with its own
    `oxc_semantic` (`ssr/props.rs`). It touches almost every SSR module that has components. It
    does not fit "facts once on the untouched tree". Port it first as a post-step on the spliced
-   output (§10.1).
+   output (§10.1). Built (slice 3b): a walk over the spliced output that answers every binding
+   question from the untouched tree's `Scoping` and what the emitter recorded, with no second
+   semantic analysis.
 4. **Escaping is a recursive rewrite of each hole's value** (`ssr/transform.rs:3408-3586`). It also
    decides the shape of nested roots: a native element in an escape position prints as `_tmpl$N`
    or `_$ssr(...)` with no `_$escape` around it.
@@ -687,6 +689,20 @@ Ordered by expected effort, highest first.
      exception to "never analyze after changing". Legacy pays the same semantic build, so this
      should cost no performance against legacy. Make deciding it at plan time a step-7
      simplification.
+   - As built (slice 3b, DESIGN.md "SSR output"): the post-order walk over the spliced output is
+     kept, because the order of the captures is the order the output reads them in (a template's
+     temps before its values written in place) and folded or dropped code reads nothing; the
+     semantic build is not. Source identifiers keep their references into the untouched tree's
+     `Scoping` (the builder copies them onto the tag and ref identifiers it writes, and clones
+     with them); the generated names are described by a registry the builder and the splicer
+     fill (each bare temp's root and where its `var` lands, each component's root and called
+     refs, each `this` capture's placement, the module-level capture arrows); mutation is the
+     source's writes minus those in dropped code plus the assignable refs' `el = r$`; "declared
+     before the site" reads the declarations the walk has entered. Two legacy details matter:
+     a capture arrow is transparent by span start (so an arrow called in place at the same start,
+     a component's ref setup, is too), and its cleanup runs over the program after every site is
+     rewritten, so a moved temp's `var` inside a body hoisted since stays. Checked by `--facts`
+     against legacy's planner (each considered object's verdict, captures and moved temps).
    - Corpus impact: 1777 of the 3545 cached `.tsx`/`.jsx` files have a component with an
      expression prop (crude regex), and nearly all of those are in functions. Every SSR task but
      `ssr/hoist-props-off` needs it.
@@ -792,6 +808,14 @@ Until slice 6, `hydratable` is refused, as DOM does today.
        corpus).
    - **3b.** The `hoistProps` post-pass (§10.1). The other SSR tasks should catch up to
      `ssr/hoist-props-off`.
+     - Built (after slice 4): 4320 of 4683 inputs on `ssr`, `ssr/source-names` and
+       `ssr/source-map` (2099 with templates, 1533 with component calls only; was 2250), 4330 on
+       `ssr/no-wrap-conditionals`, 4329 on the new `ssr/dev` (the hoisted getters' receiver
+       guard). `--facts`: 21,773 objects considered, 20,099 agreed (13,752 hoisted, 2,551 temps
+       moved), 1,674 kept in modules where no component writes a getter (the rebuild does not
+       walk those), 0 disagreed. Refused: a component ref under `hoistProps` in a module with a
+       binding named `Array` (its ref method reads `Array.isArray`, resolved as a global). A
+       native element with a spread is now refused before analysis, from the plan's precheck.
 4. **Nested roots, `<Show>` and `this`.**
    - The traverse deltas of §2.5.
    - `wont_escape` handed down to nested roots; group arrows and getters as `var` targets.

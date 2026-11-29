@@ -13,22 +13,34 @@ use solid_syntax::Module;
 use crate::component::{has_coverage_pragma, is_component_tag};
 use crate::{PlanOptions, Unsupported};
 
-/// The first construct the builder will reject on syntax alone.
-pub fn precheck(module: &Module<'_>, _options: &PlanOptions<'_>) -> Result<(), Unsupported> {
+/// What the walk saw that an output mode may refuse on syntax alone.
+#[derive(Debug, Default)]
+pub struct Prechecked {
+    /// The first native element with a spread attribute.
+    pub native_spread: Option<oxc_span::Span>,
+}
+
+/// The first construct the builder will reject on syntax alone, or what the walk saw.
+pub fn precheck(
+    module: &Module<'_>,
+    _options: &PlanOptions<'_>,
+) -> Result<Prechecked, Unsupported> {
     let mut check = Precheck {
         source: module.source(),
         found: None,
+        seen: Prechecked::default(),
     };
     check.visit_program(&module.program);
     match check.found {
         Some(unsupported) => Err(unsupported),
-        None => Ok(()),
+        None => Ok(check.seen),
     }
 }
 
 struct Precheck<'m> {
     source: &'m str,
     found: Option<Unsupported>,
+    seen: Prechecked,
 }
 
 impl Precheck<'_> {
@@ -50,6 +62,9 @@ impl Precheck<'_> {
             .attributes
             .iter()
             .any(|item| matches!(item, JSXAttributeItem::SpreadAttribute(_)));
+        if !component && spread && self.seen.native_spread.is_none() {
+            self.seen.native_spread = Some(element.span);
+        }
         if !component
             && !spread
             && matches!(&name, JSXElementName::Identifier(tag) if tag.name.eq_ignore_ascii_case("textarea"))

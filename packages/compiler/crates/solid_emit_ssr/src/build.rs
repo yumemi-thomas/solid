@@ -102,6 +102,8 @@ pub struct Builder<'b, 'a> {
     pub shows: &'b FxHashSet<NodeId>,
     /// The `_self$` each captured `this` is written as, by node.
     pub this_names: &'b FxHashMap<NodeId, String>,
+    /// Under `hoistProps`, what the output adds, for the pass after splicing.
+    pub props: Option<&'b mut crate::hoist::Registry<'a>>,
 }
 
 /// What building one root reads and writes.
@@ -113,6 +115,12 @@ pub(crate) struct Cx<'c, 'a> {
     /// Whether an `_$ssr` call was written.
     pub(crate) ssr: bool,
     pub(crate) this_names: &'c FxHashMap<NodeId, String>,
+    /// When the root being built was lowered.
+    pub(crate) root: usize,
+    /// Under `hoistProps`: what the output adds, and each component tag's reference, by the
+    /// element's node (the callee written for it is that reference).
+    pub(crate) props: Option<&'c mut crate::hoist::Registry<'a>>,
+    pub(crate) callees: FxHashMap<NodeId, oxc_semantic::ReferenceId>,
 }
 
 /// Builds a laid-out root, moving its hole expressions out of `root` (its JSX). `show_body`
@@ -125,8 +133,15 @@ pub fn build_node<'a>(
 ) -> Built<'a> {
     let ast = builder.ast;
     let span = root.span();
-    let (expressions, shows) =
-        take_sources(root, ast, builder.shows, builder.this_names, show_body);
+    let hoisting = builder.props.is_some();
+    let (expressions, shows, callees) = take_sources(
+        root,
+        ast,
+        builder.shows,
+        builder.this_names,
+        show_body,
+        hoisting,
+    );
     let mut cx = Cx {
         ast,
         sources: Sources { expressions, shows },
@@ -139,6 +154,9 @@ pub fn build_node<'a>(
         memo: builder.memo,
         ssr: false,
         this_names: builder.this_names,
+        root: layout.order,
+        props: builder.props.as_deref_mut(),
+        callees,
     };
     let wont_escape = matches!(root, Expression::JSXElement(element)
         if builder.wont_escape.contains(&element.node_id()));
@@ -165,6 +183,10 @@ pub fn build_node<'a>(
             .request(helper_rank("ssr"), builder.module_name, "ssr", "_$ssr");
     }
     builder.wont_escape.extend(cx.escaper.wont_escape);
+    // What the builder did not take is dropped from the output, with the writes in it.
+    if let Some(props) = cx.props {
+        props.dropped(cx.sources.expressions.into_values());
+    }
     Built {
         value,
         temps,
@@ -209,9 +231,11 @@ fn take_sources<'a>(
     lowered: &FxHashSet<NodeId>,
     this_names: &FxHashMap<NodeId, String>,
     show_body: bool,
+    record_callees: bool,
 ) -> (
     FxHashMap<NodeId, Expression<'a>>,
     FxHashMap<NodeId, Expression<'a>>,
+    FxHashMap<NodeId, oxc_semantic::ReferenceId>,
 ) {
     struct Take<'a, 'b> {
         ast: &'b AstBuilder<'a>,
@@ -219,6 +243,8 @@ fn take_sources<'a>(
         this_names: &'b FxHashMap<NodeId, String>,
         sources: FxHashMap<NodeId, Expression<'a>>,
         shows: FxHashMap<NodeId, Expression<'a>>,
+        /// Each component tag's reference (its member's object's), when recorded.
+        callees: Option<FxHashMap<NodeId, oxc_semantic::ReferenceId>>,
     }
     impl<'a> Take<'a, '_> {
         /// A lowered `<Show>`: its attributes' expressions, then the element itself.
@@ -236,6 +262,32 @@ fn take_sources<'a>(
         }
     }
     impl<'a> VisitMut<'a> for Take<'a, '_> {
+        fn visit_jsx_element(&mut self, element: &mut JSXElement<'a>) {
+            if let Some(callees) = &mut self.callees {
+                let mut name = match &element.opening_element.name {
+                    JSXElementName::IdentifierReference(tag) => tag.reference_id.get(),
+                    JSXElementName::MemberExpression(member) => {
+                        let mut object = &member.object;
+                        loop {
+                            match object {
+                                JSXMemberExpressionObject::MemberExpression(inner) => {
+                                    object = &inner.object;
+                                }
+                                JSXMemberExpressionObject::IdentifierReference(tag) => {
+                                    break tag.reference_id.get();
+                                }
+                                JSXMemberExpressionObject::ThisExpression(_) => break None,
+                            }
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(reference) = name.take() {
+                    callees.insert(element.node_id(), reference);
+                }
+            }
+            oxc_ast_visit::walk_mut::walk_jsx_element(self, element);
+        }
         fn visit_jsx_child(&mut self, child: &mut JSXChild<'a>) {
             if let JSXChild::Element(element) = child
                 && !self.lowered.is_empty()
@@ -275,6 +327,7 @@ fn take_sources<'a>(
         this_names,
         sources: FxHashMap::default(),
         shows: FxHashMap::default(),
+        callees: record_callees.then(FxHashMap::default),
     };
     match root {
         // A root that is a lowered `<Show>` (its wrapper fragment) holds its element whole.
@@ -286,7 +339,7 @@ fn take_sources<'a>(
         }
         root => take.visit_expression(root),
     }
-    (take.sources, take.shows)
+    (take.sources, take.shows, take.callees.unwrap_or_default())
 }
 
 /// Writes each `this` of `expression` that a capture replaces as the capture's name.
@@ -514,7 +567,8 @@ fn substitute_calls<'a>(
             if let Expression::CallExpression(call) = expression
                 && self.calls.contains(&call.node_id())
             {
-                let copy = self.when.clone_in(self.ast.allocator());
+                // A copy keeps the references: `hoistProps` reads what it closes over.
+                let copy = self.when.clone_in_with_semantic_ids(self.ast.allocator());
                 copy.set_node_id(call.node_id());
                 *expression = copy;
                 return;
@@ -1094,16 +1148,17 @@ pub fn bare_vars<'a>(ast: &AstBuilder<'a>, names: &[&str]) -> Option<Statement<'
     ))
 }
 
-/// The helper imports, the program's bare temps, then the template declarations: legacy's
-/// prelude (`prepend_helpers`).
+/// The helper imports, the program's bare temps, the template declarations, then the shapes
+/// `hoistProps` made: legacy's prelude (`prepend_helpers`).
 pub fn build_prelude<'a>(
     ast: &AstBuilder<'a>,
     imports: &Imports,
     layout: &Layout,
     program_vars: &[&str],
+    shapes: Vec<Statement<'a>>,
 ) -> Vec<Statement<'a>> {
     let span = SPAN;
-    let mut statements = Vec::with_capacity(layout.templates.len() + 4);
+    let mut statements = Vec::with_capacity(layout.templates.len() + shapes.len() + 4);
     for import in imports.sorted() {
         let specifier = ImportDeclarationSpecifier::new_import_specifier(
             span,
@@ -1145,5 +1200,6 @@ pub fn build_prelude<'a>(
         let name = Ident::from_str_in(&template.name, ast).as_str();
         statements.push(var_declaration(ast, span, [(name, Some(init))]));
     }
+    statements.extend(shapes);
     statements
 }

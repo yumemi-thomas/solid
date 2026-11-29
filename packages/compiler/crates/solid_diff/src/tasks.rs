@@ -260,6 +260,11 @@ pub fn all_tasks() -> Vec<Task> {
             o.generate = Some("ssr".into());
             o.source_map = Some(true);
         }),
+        // Dev output: names, `<Show>` kept, the hoisted getters' receiver guard.
+        jsx("ssr/dev", |o| {
+            o.generate = Some("ssr".into());
+            o.dev = Some(true);
+        }),
         jsx("ssr/no-wrap-conditionals", |o| {
             o.generate = Some("ssr".into());
             o.wrap_conditionals = Some(false);
@@ -268,7 +273,7 @@ pub fn all_tasks() -> Vec<Task> {
             o.generate = Some("ssr".into());
             o.hoist_props = Some(false);
         }),
-        // Until `hoistProps` is ported, the rebuild compiles props getters only without it.
+        // The props getters without `hoistProps`, with source maps and with source names.
         jsx("ssr/hoist-props-off/source-map", |o| {
             o.generate = Some("ssr".into());
             o.hoist_props = Some(false);

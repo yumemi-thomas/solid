@@ -373,7 +373,7 @@ Each emitter matches on the plan enums with no wildcard arm
 three handle it.
 
 **SSR output** (`solid_emit_ssr`, `docs/legacy-ssr-inventory.md`; as built, step 5 slices 1,
-2, 3a and 4). A native root becomes `_$ssr(_tmpl$N, ...values)`, its template the string parts legacy
+2, 3a, 3b and 4). A native root becomes `_$ssr(_tmpl$N, ...values)`, its template the string parts legacy
 writes (`ssr_template`): static attributes after SSR's planning (`$key` as `_key`, `xmlns` kept,
 every stateful default renamed to its attribute, then the dedupe), `prop:` and event handlers
 dropped with their values, text as written, folded values escaped (raw in an HTML
@@ -462,10 +462,35 @@ crate with it: a crate below both emitters would turn the DOM's small builders i
 calls on its hot path (the workspace builds without LTO), and the universal emitter, the third
 user, decides the shared shape when it comes, with a measurement.
 
-`hoistProps` (on by default) rewrites, after the transform, only props objects that have a
-getter (`ssr/props.rs`: `plan_site` returns early otherwise). Until it is ported, a component
-whose props have a getter is refused when it is on; without one the output is the same either
-way. The `ssr/hoist-props-off` tasks (with source maps and source names too) cover the getters.
+`hoistProps` (on by default; `hoist.rs`) turns each component props object with a getter, inside
+a function in the output, into a module-level constructor whose getters are shared and read what
+they close over off the instance (`new _P$(captures…, data…)`, `_m$` slots, `_d$` descriptors). It
+is the last step of the SSR `jsx` pass: one post-order walk over the spliced program, as legacy's
+pass is, so inner sites are decided and rewritten first and an outer body reads them as the `new`
+they become; names come from counters of their own (`_m$`, `_P$`, `_d$`, Babel's `_p` sequence),
+checked against the source's names only, in that walk's order. The walk runs only when a component
+wrote a getter. It does not analyze the output: what a getter closes over, and in which order, is
+what its output reads (a nested template's temps come before the values written in place, a folded
+value reads nothing), but every question about a binding is answered from facts. A source
+identifier keeps its reference into the untouched tree's `Scoping` (moved, or copied by the
+builder onto the identifiers it writes for a source binding: a component's tag, an assignable
+ref's target and its `!!a` test, every clone made with its semantic ids); whether it is
+module-level, mutated (a source write the output keeps, or a generated one: an assignable ref's
+`el = r$`; the writes in the source the builder drops, handlers and `prop:` values, are counted out
+lazily) or redeclared comes from `Scoping`, whether it is declared before the site from the
+declarations the walk has entered (a function declaration not entered yet hoists by its flags). The
+output's own names are described by the `hoist::Registry` the builder and the splicer fill while
+splicing: each bare temp with its root and where its `var` lands (the program's scope, a function's,
+an arrow's parameters), each component with its root and the `_ref$` its setup calls, each `this`
+capture with the source node it is placed in, and the span starts of the capture arrows around
+module-level roots, which legacy treats as module-level code (not a class property's). A bare temp
+of the site's own root moves into the getter (its `var` removed from the program as it stands
+after the walk, so one inside a body hoisted since stays, as legacy's cleanup never sees it); one
+declared as a parameter blocks the site; another root's temps are declared inside the body. A
+receiver use (`this`, `super`, `new.target`, `arguments`) outside a function of the body's own
+and a private name block it, as legacy's scan does. `solid-diff --facts` checks every object
+legacy's planner considers (recorded behind its `trace` feature): the verdict, the captures in
+order and each method's moved temps.
 
 Errors come as legacy raises them, in lowering order: a removed attribute when its element is
 reached, a fragment child when it is met, `validate` when the root is finished (on the markup's
@@ -483,7 +508,11 @@ Also refused: a nested template of one part with temps (a ref) where escaping ma
 which legacy writes as its name and drops the temps; one dynamic component child wrapped without
 a memo helper, whose getter takes the body of any call with a function first argument; child
 properties and the `children` attribute, textarea values, bound selects and options outside
-them, link-claim anchors, spreads, props getters under `hoistProps`, and `hydratable`.
+them, link-claim anchors, spreads, and `hydratable`; under `hoistProps`, a component ref (whose
+ref method reads `Array.isArray`) in a module with a binding named `Array`. A spread on a native element is
+refused before analysis: the plan's syntactic precheck reports the first one it walks past
+(`Prechecked::native_spread`, a fact about the syntax, not a mode decision), and the SSR pipeline
+refuses on it (`solid_emit_ssr::precheck`), so those modules cost a parse and one walk.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
 import order and the delegated-event order follow the order legacy lowers roots in. Legacy gets

@@ -584,6 +584,72 @@ fn precheck_refuses_only_what_the_builder_refuses() {
     assert!(refused > 5, "only {refused} refused");
 }
 
+/// The SSR precheck only refuses what the SSR emitter refuses: every module it rejects either
+/// has no plan or plans a native element with a spread, which the emitter refuses wherever it
+/// is laid out.
+#[test]
+fn ssr_precheck_refuses_only_what_the_emitter_refuses() {
+    use solid_plan::{ComponentChild, FragmentChild, PlanNode};
+    use solid_semantic::{CollectAt, Needs, Options};
+    fn spread(node: &PlanNode) -> bool {
+        match node {
+            PlanNode::Element(element) => {
+                element.spread.is_some() || element.children.iter().any(spread)
+            }
+            PlanNode::Component(component) => component
+                .children
+                .iter()
+                .any(|child| matches!(child, ComponentChild::Node(node) if spread(node))),
+            PlanNode::Fragment(fragment) => fragment
+                .children
+                .iter()
+                .any(|child| matches!(child, FragmentChild::Node(node) if spread(node))),
+            PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => false,
+        }
+    }
+    let inputs = solid_diff::inputs::discover();
+    let built_ins = solid_compile::default_built_ins();
+    let options = solid_plan::PlanOptions {
+        wrap_conditionals: true,
+        built_ins: &built_ins,
+        lower_show: Some("@solidjs/web"),
+    };
+    let mut refused = 0;
+    for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
+        let allocator = oxc_allocator::Allocator::default();
+        let document = solid_kernel::Document::new(&input.source, &input.filename);
+        let Ok(module) = solid_syntax::parse(&allocator, &document) else {
+            continue;
+        };
+        let Ok(prechecked) = solid_plan::precheck(&module, &options) else {
+            continue;
+        };
+        if solid_emit_ssr::precheck(&prechecked).is_ok() {
+            continue;
+        }
+        refused += 1;
+        let built_ins = solid_compile::DEFAULT_BUILT_INS;
+        let facts = solid_semantic::analyze(
+            &module,
+            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
+            &Options {
+                built_ins: &built_ins,
+                lower_show: Some("@solidjs/web"),
+                collect_at: CollectAt::StatementStart,
+                ..Options::default()
+            },
+        );
+        if let Ok(plans) = solid_plan::build(&module, &facts, &options) {
+            assert!(
+                plans.roots.values().any(|root| spread(&root.node)),
+                "the SSR precheck refused {:?}, which plans no spread element",
+                input.path
+            );
+        }
+    }
+    assert!(refused > 50, "only {refused} refused");
+}
+
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their
 /// expressions (the `rebuilt_transform_compiles_real_inputs` control checks they agree).
 #[test]
@@ -647,7 +713,7 @@ fn rebuilt_ssr_transform_compiles_real_inputs() {
         .into_iter()
         .filter(|t| t.name == "jsx/ssr" || t.name.starts_with("jsx/ssr/"))
         .collect();
-    assert_eq!(tasks.len(), 7);
+    assert_eq!(tasks.len(), 8);
     std::thread::scope(|scope| {
         for task in &tasks {
             let inputs = &inputs;
@@ -678,15 +744,7 @@ fn rebuilt_ssr_transform_compiles_real_inputs() {
                     "{}: {templates} real inputs with templates, {components} with components only",
                     task.name
                 );
-                // Props getters compile only without `hoistProps` (not ported yet).
-                let (template_floor, component_floor) = if task.name.contains("hoist-props-off") {
-                    (1_950, 1_450)
-                } else if task.name == "jsx/ssr/no-wrap-conditionals" {
-                    // `<Show>` is not lowered: its getters are `hoistProps`'.
-                    (750, 600)
-                } else {
-                    (780, 650)
-                };
+                let (template_floor, component_floor) = (1_950, 1_450);
                 assert!(
                     templates >= template_floor,
                     "{}: only {templates} real inputs compiled with templates",
@@ -767,7 +825,7 @@ fn rebuilt_ssr_transform_probes() {
         );
     }
     assert_eq!(coverage("ssr-fragments.tsx"), Coverage::Templates);
-    // Props getters are refused while `hoistProps` would rewrite them, and compile without it.
+    // Props getters compile with `hoistProps` and without it.
     let hoist_off = all_tasks()
         .into_iter()
         .find(|t| t.name == "jsx/ssr/hoist-props-off")
@@ -782,12 +840,9 @@ fn rebuilt_ssr_transform_probes() {
         ("ssr-nested-components.tsx", Coverage::Templates),
         ("ssr-nested-show.tsx", Coverage::Templates),
         ("ssr-nested-this.tsx", Coverage::Templates),
+        ("ssr-hoist-props.tsx", Coverage::Templates),
     ] {
-        assert_eq!(
-            coverage(probe),
-            Coverage::Fallback("SSR hoisted props"),
-            "{probe}"
-        );
+        assert_eq!(coverage(probe), compiled, "{probe}");
         let input = inputs
             .iter()
             .find(|input| input.path.ends_with(format!("probes/{probe}")))
@@ -798,6 +853,10 @@ fn rebuilt_ssr_transform_probes() {
             "{probe}"
         );
     }
+    assert_eq!(
+        coverage("ssr-hoist-props-array.tsx"),
+        Coverage::Fallback("SSR hoisted ref with a shadowed Array")
+    );
     let input = inputs
         .iter()
         .find(|input| input.path.ends_with("probes/ssr-nested-stolen-setup.tsx"))

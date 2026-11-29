@@ -14,6 +14,7 @@ use oxc_span::GetSpan;
 use oxc_syntax::node::NodeId;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashMap;
+use solid_emit_ssr::hoist::{self, Home, Registry};
 use solid_emit_ssr::{
     Builder, Built, Layout, Refusal, SsrEmitter, SsrOptions, build_node, build_prelude, const_this,
     iife,
@@ -44,6 +45,22 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
         }
     };
 
+    // A component ref's method reads `Array.isArray`, which `hoistProps` takes for the global: a
+    // binding of that name anywhere in the module could be what legacy reads there.
+    if options.hoist_props
+        && imports
+            .sorted()
+            .iter()
+            .any(|import| import.imported == "applyRef")
+        && cx.facts.scoping.symbol_names().any(|name| name == "Array")
+    {
+        cx.unsupported = Some(solid_plan::Unsupported::new(
+            Default::default(),
+            "SSR hoisted ref with a shadowed Array",
+        ));
+        return;
+    }
+
     let memo = options.memo_wrapper.map(|memo| format!("_${memo}"));
     let mut wont_escape = rustc_hash::FxHashSet::default();
     // The lowered `<Show>` elements whose children are a root of their own, and the callback
@@ -61,6 +78,21 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
             RootKey::Jsx(_) => {}
         }
     }
+    let mut registry = Registry::default();
+    if options.hoist_props {
+        for capture in &layout.captures {
+            let node = match capture.placement {
+                CapturePlacement::FunctionTop(node) | CapturePlacement::BeforeStatement(node) => {
+                    Some(node)
+                }
+                CapturePlacement::Wrap(_) | CapturePlacement::ArrowField(_) => None,
+            };
+            registry.capture(
+                oxc_str::Ident::from_str_in(&capture.name, &cx.ast).as_str(),
+                node,
+            );
+        }
+    }
     let mut splicer = Splicer {
         builder: Builder {
             ast: &cx.ast,
@@ -70,6 +102,7 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
             wont_escape: &mut wont_escape,
             shows: &shows,
             this_names: &layout.this_names,
+            props: options.hoist_props.then_some(&mut registry),
         },
         plans,
         layout: &layout,
@@ -80,12 +113,33 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
         callback_bodies: &callback_bodies,
         captures: Captures::of(&layout),
         spliced: 0,
+        namespaces: 0,
+        in_class_field: false,
     };
     splicer.visit_program(&mut module.program);
     debug_assert_eq!(splicer.spliced, plans.roots.len(), "every root is spliced");
-
     let program_vars = splicer.program_vars();
-    let prelude = build_prelude(&cx.ast, &imports, &layout, &program_vars);
+    drop(splicer);
+
+    // `hoistProps` reads the spliced output: what each getter closes over, in its order.
+    let shapes = if registry.has_getters() {
+        let commented = module
+            .program
+            .comments
+            .iter()
+            .map(|comment| comment.attached_to)
+            .collect();
+        let hoist_cx = hoist::Context {
+            scoping: &cx.facts.scoping,
+            taken: &is_taken,
+            commented,
+            dev: options.dev,
+        };
+        hoist::hoist_props(&cx.ast, &mut module.program, &registry, &hoist_cx)
+    } else {
+        Vec::new()
+    };
+    let prelude = build_prelude(&cx.ast, &imports, &layout, &program_vars, shapes);
     if !prelude.is_empty() {
         let body = &mut module.program.body;
         let mut statements = ArenaVec::with_capacity_in(prelude.len() + body.len(), &cx.ast);
@@ -119,6 +173,10 @@ enum Scope {
 struct Frame<'a> {
     scope: Scope,
     names: Vec<(usize, &'a str)>,
+    /// A `var` declared here is scoped to it: a function's or a class static block's.
+    var_scope: bool,
+    /// The frame is inside a namespace, whose body scopes a `var` outside any function.
+    namespace: bool,
 }
 
 struct Splicer<'a, 'f> {
@@ -136,6 +194,11 @@ struct Splicer<'a, 'f> {
     callback_bodies: &'f FxHashMap<(u32, u32), RootKey>,
     captures: Captures<'f>,
     spliced: usize,
+    /// The namespaces around the walk.
+    namespaces: usize,
+    /// The walk is in a class property's value (not an arrow's): a capture arrow there is a
+    /// function to `hoistProps`.
+    in_class_field: bool,
 }
 
 /// Where each `const _self$ = this;` goes, by place.
@@ -226,14 +289,28 @@ impl<'a, 'f> Splicer<'a, 'f> {
         let span = built.span;
         let value = built.in_place(self.builder.ast);
         match self.captures.wraps.get(&key) {
-            Some(name) => iife(
-                self.builder.ast,
-                span,
-                vec![const_this(self.builder.ast, span, name)],
-                value,
-            ),
+            Some(name) => {
+                let capture = const_this(self.builder.ast, span, name);
+                self.capture_arrow(span, vec![capture], value)
+            }
             None => value,
         }
+    }
+
+    /// `(() => { ...statements; return value; })()` around a root with no function parent:
+    /// module-level code to `hoistProps`, unless it is a class property's value.
+    fn capture_arrow(
+        &mut self,
+        span: oxc_span::Span,
+        statements: Vec<Statement<'a>>,
+        value: Expression<'a>,
+    ) -> Expression<'a> {
+        if !self.in_class_field
+            && let Some(props) = self.builder.props.as_deref_mut()
+        {
+            props.transparent(span);
+        }
+        iife(self.builder.ast, span, statements, value)
     }
 
     /// A statement root's value, and the temps to declare before its statement (walked for the
@@ -264,7 +341,7 @@ impl<'a, 'f> Splicer<'a, 'f> {
                     statements.push(temps);
                 }
                 statements.push(const_this(ast, span, name));
-                (iife(ast, span, statements, built.value), None)
+                (self.capture_arrow(span, statements, built.value), None)
             }
             None => {
                 // The roots left raw in the temps, lowered where they are declared.
@@ -334,9 +411,20 @@ impl<'a, 'f> Splicer<'a, 'f> {
     }
 
     fn enter(&mut self, scope: Scope) {
+        let var_scope = matches!(
+            scope,
+            Scope::FunctionBody | Scope::ArrowExpression | Scope::Field
+        );
+        self.enter_scoping(scope, var_scope);
+    }
+
+    /// Enters a scope, `var_scope` when a `var` declared in it is scoped to it.
+    fn enter_scoping(&mut self, scope: Scope, var_scope: bool) {
         self.frames.push(Frame {
             scope,
             names: Vec::new(),
+            var_scope,
+            namespace: self.namespaces > 0,
         });
     }
 
@@ -363,18 +451,41 @@ impl<'a, 'f> Splicer<'a, 'f> {
                         )
                     });
                     match target {
-                        Some(target) => self.frames[target].names.push((order, name)),
-                        None => self.program_vars.push((order, name)),
+                        Some(target) => self.declare_in(target, order, name),
+                        None => self.declare_in_program(order, name),
                     }
                     return;
                 }
                 Scope::FunctionBody | Scope::ArrowExpression | Scope::Block | Scope::Field => {
-                    self.frames[index].names.push((order, name));
+                    self.declare_in(index, order, name);
                     return;
                 }
             }
         }
+        self.declare_in_program(order, name);
+    }
+
+    fn declare_in(&mut self, index: usize, order: usize, name: &'a str) {
+        self.frames[index].names.push((order, name));
+        if let Some(props) = self.builder.props.as_deref_mut() {
+            // Where the `var` is scoped: a function's (a static block's, a namespace's), or the
+            // program's.
+            let home = if self.frames[..=index].iter().any(|frame| frame.var_scope)
+                || self.frames[index].namespace
+            {
+                Home::Function
+            } else {
+                Home::Program
+            };
+            props.bare_temp(name, order, home);
+        }
+    }
+
+    fn declare_in_program(&mut self, order: usize, name: &'a str) {
         self.program_vars.push((order, name));
+        if let Some(props) = self.builder.props.as_deref_mut() {
+            props.bare_temp(name, order, Home::Program);
+        }
     }
 
     fn program_vars(&mut self) -> Vec<&'a str> {
@@ -558,6 +669,9 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
             return;
         }
         if expression && self.callees.contains(&arrow.node_id()) {
+            if let Some(props) = self.builder.props.as_deref_mut() {
+                props.parameters(&names);
+            }
             let span = arrow.span;
             for name in names {
                 let pattern = BindingPattern::new_binding_identifier(
@@ -605,10 +719,16 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
     }
 
     fn visit_static_block(&mut self, block: &mut StaticBlock<'a>) {
-        self.enter(Scope::Block);
+        self.enter_scoping(Scope::Block, true);
         walk_mut::walk_static_block(self, block);
         let names = self.leave();
         self.unshift(&mut block.body, &names);
+    }
+
+    fn visit_ts_namespace_declaration(&mut self, declaration: &mut TSNamespaceDeclaration<'a>) {
+        self.namespaces += 1;
+        walk_mut::walk_ts_namespace_declaration(self, declaration);
+        self.namespaces -= 1;
     }
 
     fn visit_switch_statement(&mut self, statement: &mut SwitchStatement<'a>) {
@@ -678,7 +798,11 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                     value,
                 ));
             }
-            Some(value) => self.visit_expression(value),
+            Some(value) => {
+                let outer = std::mem::replace(&mut self.in_class_field, true);
+                self.visit_expression(value);
+                self.in_class_field = outer;
+            }
             None => {}
         }
     }

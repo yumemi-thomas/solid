@@ -92,6 +92,30 @@ pub struct FactReport {
     pub values_unanswered: Vec<ValueMismatch>,
     /// Read at an identifier legacy generated, which no source node is.
     pub values_generated: usize,
+    /// The props objects SSR's `hoistProps` considered (inside a function, a component's), in
+    /// the modules the rebuild compiles: legacy's count, how many it hoisted, the moved temps.
+    pub props: usize,
+    pub props_hoisted: usize,
+    pub props_temps: usize,
+    pub props_agreed: usize,
+    pub props_disagreed: Vec<PropsMismatch>,
+    /// Considered by one side only.
+    pub props_unanswered: Vec<PropsMismatch>,
+    /// Modules with a considered object that the rebuild refuses.
+    pub props_refused: usize,
+    /// Objects legacy kept in modules where no component writes a getter, which the rebuild
+    /// does not walk.
+    pub props_unwalked: usize,
+}
+
+type PropsSite = ((u32, u32), Option<(Vec<String>, Vec<Vec<String>>)>);
+
+#[derive(Debug, Clone)]
+pub struct PropsMismatch {
+    pub input: String,
+    pub span: (u32, u32),
+    pub legacy: Option<String>,
+    pub new: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -164,6 +188,14 @@ pub fn compare_facts(inputs: &[Input], threads: usize) -> FactReport {
         total.values_disagreed.extend(report.values_disagreed);
         total.values_unanswered.extend(report.values_unanswered);
         total.values_generated += report.values_generated;
+        total.props += report.props;
+        total.props_hoisted += report.props_hoisted;
+        total.props_temps += report.props_temps;
+        total.props_agreed += report.props_agreed;
+        total.props_disagreed.extend(report.props_disagreed);
+        total.props_unanswered.extend(report.props_unanswered);
+        total.props_refused += report.props_refused;
+        total.props_unwalked += report.props_unwalked;
     }
     total
 }
@@ -213,11 +245,16 @@ fn compare_input(
             filename: Some(input.filename.clone()),
             ..clone(options)
         };
-        let ((_, decisions), lookups) = solid_legacy::capture_static_values(|| {
-            solid_legacy::capture_classification(|| {
-                solid_legacy::transform(input.source.clone(), Some(options))
+        let (((_, decisions), lookups), props) = solid_legacy::capture_props_sites(|| {
+            solid_legacy::capture_static_values(|| {
+                solid_legacy::capture_classification(|| {
+                    solid_legacy::transform(input.source.clone(), Some(clone_with_name(&options)))
+                })
             })
         });
+        if *mode == "ssr" {
+            compare_props(input, &options, props, report);
+        }
         let collect_at = match *mode {
             "dom" | "dom-hydratable" | "dom/static-marker" => Some(CollectAt::StatementEnd),
             "ssr" | "ssr-hydratable" => Some(CollectAt::StatementStart),
@@ -521,6 +558,78 @@ fn folded_answers(
             }
             PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => {}
         }
+    }
+}
+
+fn clone_with_name(options: &TransformOptions) -> TransformOptions {
+    TransformOptions {
+        filename: options.filename.clone(),
+        ..clone(options)
+    }
+}
+
+/// Checks each props object legacy's `hoistProps` considered against the rebuild's decision, in
+/// the order both walks meet them: whether it is hoisted, what it captures, which temps move.
+fn compare_props(
+    input: &Input,
+    options: &TransformOptions,
+    legacy: Vec<PropsSite>,
+    report: &mut FactReport,
+) {
+    let (outcome, new) = solid_emit_ssr::hoist::trace::capture(|| {
+        solidjs_compiler::rebuilt::transform_or_reason(&input.source, Some(options))
+    });
+    if !matches!(outcome, Ok(Ok(_))) {
+        report.props_refused += usize::from(!legacy.is_empty());
+        return;
+    }
+    let describe = |plan: &Option<(Vec<String>, Vec<Vec<String>>)>| match plan {
+        None => "kept".to_owned(),
+        Some((captures, temps)) => format!("captures {captures:?}, temps {temps:?}"),
+    };
+    let path = input.path.display().to_string();
+    // Without a getter written the rebuild skips the walk: every object keeps its literal.
+    if new.is_empty() && legacy.iter().all(|(_, plan)| plan.is_none()) {
+        report.props += legacy.len();
+        report.props_unwalked += legacy.len();
+        return;
+    }
+    let mut new = new.into_iter().peekable();
+    for (span, plan) in legacy {
+        report.props += 1;
+        if let Some((_, temps)) = &plan {
+            report.props_hoisted += 1;
+            report.props_temps += temps.iter().map(Vec::len).sum::<usize>();
+        }
+        match new.peek() {
+            Some((new_span, _)) if *new_span == span => {
+                let (_, new_plan) = new.next().expect("peeked");
+                if new_plan == plan {
+                    report.props_agreed += 1;
+                } else {
+                    report.props_disagreed.push(PropsMismatch {
+                        input: path.clone(),
+                        span,
+                        legacy: Some(describe(&plan)),
+                        new: Some(describe(&new_plan)),
+                    });
+                }
+            }
+            _ => report.props_unanswered.push(PropsMismatch {
+                input: path.clone(),
+                span,
+                legacy: Some(describe(&plan)),
+                new: None,
+            }),
+        }
+    }
+    for (span, plan) in new {
+        report.props_unanswered.push(PropsMismatch {
+            input: path.clone(),
+            span,
+            legacy: None,
+            new: Some(describe(&plan)),
+        });
     }
 }
 

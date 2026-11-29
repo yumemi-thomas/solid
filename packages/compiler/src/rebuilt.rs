@@ -219,6 +219,7 @@ pub fn transform_or_reason(
             component_names: components,
             location_base: location_base.as_deref(),
             hoist_props: options.hoist_props.unwrap_or(true),
+            dev,
         })
     } else {
         let delegated_events = options.delegated_events.as_deref().unwrap_or_default();

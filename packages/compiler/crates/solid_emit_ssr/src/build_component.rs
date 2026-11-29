@@ -38,11 +38,19 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
     let ast = cx.ast;
     let plan = layout.plan;
     let span = plan.span;
-    let callee = build_callee(ast, &plan.callee, cx.this_names);
+    let callee = build_callee(
+        ast,
+        &plan.callee,
+        cx.this_names,
+        cx.callees.get(&plan.node).copied(),
+    );
     let mut setup = Vec::new();
     let mut objects: Vec<Expression<'a>> = Vec::new();
     let mut running = ArenaVec::new_in(ast);
     let mut ref_ids = layout.ref_ids.iter();
+    // For `hoistProps`: the refs called in the setup, and whether a getter is written.
+    let mut call_refs: Vec<&str> = Vec::new();
+    let mut getters = false;
     let flush = |running: &mut ArenaVec<'a, ObjectPropertyKind<'a>>,
                  objects: &mut Vec<Expression<'a>>| {
         if !running.is_empty() {
@@ -68,6 +76,7 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
                 form,
             } => {
                 let value = cx.sources.take(*value);
+                getters |= *form != PropForm::Static;
                 running.push(match form {
                     PropForm::Static => init_property(ast, *span, name, value),
                     PropForm::Getter => getter(ast, *span, name, value),
@@ -100,6 +109,7 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
                     ComponentRef::Direct => init_property(ast, *span, "ref", value),
                     ComponentRef::Call => {
                         let id = ref_ids.next().expect("a ref id for every call ref");
+                        call_refs.push(id);
                         setup.push(var_statement(ast, *span, id, value));
                         let test = Expression::new_logical_expression(
                             *span,
@@ -112,6 +122,12 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
                     }
                     ComponentRef::Assignable => {
                         let id = ref_ids.next().expect("a ref id for every assignable ref");
+                        if let Some(props) = cx.props.as_deref_mut()
+                            && let Expression::Identifier(target) = &value
+                        {
+                            // `target = r$` writes the binding too.
+                            props.generated_write(target.reference_id.get());
+                        }
                         let fallback =
                             assignment_fallback(ast, *span, &value, identifier(ast, *span, "r$"));
                         let declaration = var_statement(ast, *span, id, value);
@@ -129,7 +145,16 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
         }
     }
     if let Some(children) = children(cx, layout) {
+        getters |= matches!(&children, ObjectPropertyKind::ObjectProperty(property)
+            if property.kind == PropertyKind::Get);
         running.push(children);
+    }
+    if let Some(props) = cx.props.as_deref_mut() {
+        let call_refs = call_refs
+            .into_iter()
+            .map(|id| Ident::from_str_in(id, ast).as_str())
+            .collect();
+        props.site(span, cx.root, call_refs, getters);
     }
     flush(&mut running, &mut objects);
     let props = if !layout.merge && objects.len() == 1 {
@@ -461,20 +486,27 @@ fn inlined<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>) -> Vec<S
     }
 }
 
+/// The callee: `reference` is the tag's (its member's object's), which the identifier written for
+/// it keeps.
 fn build_callee<'a>(
     ast: &AstBuilder<'a>,
     callee: &Callee,
     this_names: &rustc_hash::FxHashMap<oxc_syntax::node::NodeId, String>,
+    reference: Option<oxc_semantic::ReferenceId>,
 ) -> Expression<'a> {
     match callee {
         Callee::BuiltIn(name) => identifier(ast, SPAN, &format!("_${name}")),
-        Callee::Identifier(name) => identifier(ast, SPAN, name),
+        Callee::Identifier(name) => {
+            let identifier = IdentifierReference::new(SPAN, Ident::from_str_in(name, ast), ast);
+            identifier.reference_id.set(reference);
+            Expression::Identifier(oxc_allocator::Box::new_in(identifier, ast))
+        }
         Callee::Member {
             object,
             property,
             span,
         } => {
-            let object = build_callee(ast, object, this_names);
+            let object = build_callee(ast, object, this_names, reference);
             if is_identifier_key(property) {
                 member(ast, *span, object, property)
             } else {
@@ -529,28 +561,29 @@ fn assignment_fallback<'a>(
         let Expression::Identifier(object) = &member.object else {
             unreachable!("planned only with an identifier object");
         };
-        let test = not_not(ast, span, identifier(ast, span, &object.name));
-        let mut target = member.clone_in(allocator);
+        let test = not_not(ast, span, reference_to(ast, span, object));
+        let mut target = member.clone_in_with_semantic_ids(allocator);
         target.optional = false;
         let assignment = assign(AssignmentTarget::StaticMemberExpression(target), element);
         Expression::new_logical_expression(span, test, LogicalOperator::And, assignment, ast)
     };
     match value {
         Expression::Identifier(identifier) => assign(
-            AssignmentTarget::AssignmentTargetIdentifier(IdentifierReference::boxed(
-                identifier.span,
-                identifier.name,
+            AssignmentTarget::AssignmentTargetIdentifier(oxc_allocator::Box::new_in(
+                copy_reference(ast, identifier.span, identifier),
                 ast,
             )),
             element,
         ),
         Expression::StaticMemberExpression(member) if member.optional => guarded(member, element),
         Expression::StaticMemberExpression(member) => assign(
-            AssignmentTarget::StaticMemberExpression(member.clone_in(allocator)),
+            AssignmentTarget::StaticMemberExpression(member.clone_in_with_semantic_ids(allocator)),
             element,
         ),
         Expression::ComputedMemberExpression(member) => assign(
-            AssignmentTarget::ComputedMemberExpression(member.clone_in(allocator)),
+            AssignmentTarget::ComputedMemberExpression(
+                member.clone_in_with_semantic_ids(allocator),
+            ),
             element,
         ),
         // `ref={a?.b}`: `!!a && (a.b = r$)`.
@@ -562,6 +595,29 @@ fn assignment_fallback<'a>(
         }
         _ => unreachable!("planned only for an assignable target"),
     }
+}
+
+/// Another reference to what `identifier` reads, spanned `span`: the same reference, which
+/// `hoistProps` resolves.
+fn copy_reference<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    identifier: &IdentifierReference<'a>,
+) -> IdentifierReference<'a> {
+    let copy = IdentifierReference::new(span, identifier.name, ast);
+    copy.reference_id.set(identifier.reference_id.get());
+    copy
+}
+
+fn reference_to<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    identifier: &IdentifierReference<'a>,
+) -> Expression<'a> {
+    Expression::Identifier(oxc_allocator::Box::new_in(
+        copy_reference(ast, span, identifier),
+        ast,
+    ))
 }
 
 fn statement<'a>(ast: &AstBuilder<'a>, span: Span, expression: Expression<'a>) -> Statement<'a> {

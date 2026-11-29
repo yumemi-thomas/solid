@@ -58,7 +58,7 @@ pub(crate) fn hoisted_condition_value<'a, 'n>(
                     ast,
                 )
             } else {
-                let left = logical.left.clone_in(ast.allocator());
+                let left = logical.left.clone_in_with_semantic_ids(ast.allocator());
                 let test = test_call(
                     ast,
                     span,
