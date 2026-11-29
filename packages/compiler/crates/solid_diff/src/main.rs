@@ -5,7 +5,7 @@
 //! solid-diff --record <file>                                         # snapshot this build's outputs
 //! solid-diff --against <file>                                        # compare this build with a snapshot
 //! solid-diff --dump <task> <path>                                    # print one outcome
-//! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task, and why `jsx/dom`, `jsx/ssr` and `jsx/ssr/hoist-props-off` fall back
+//! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task, and why `jsx/dom`, `jsx/ssr`, `jsx/ssr/hoist-props-off` and `jsx/universal` fall back
 //! solid-diff --bench [--task <prefix>] [--plain]                      # time rebuilt vs legacy `transform` where the rebuild compiles
 //! solid-diff --try <file> [--task <prefix>]                          # legacy's output and the rebuild's verdict, per DOM task
 //! ```
@@ -160,7 +160,7 @@ fn main() -> ExitCode {
             started.elapsed().as_secs_f64()
         );
         println!(
-            "static values (dom, ssr): {} read in JSX: {} agreed ({} in ssr), {} unknown to the fact (refused), {} disagreed, {} unanswered; {} at identifiers legacy generated",
+            "static values (dom, ssr, universal, dynamic): {} read in JSX: {} agreed ({} in ssr), {} unknown to the fact (refused), {} disagreed, {} unanswered; {} at identifiers legacy generated",
             report.values,
             report.values_agreed,
             report.values_agreed_ssr,
@@ -320,7 +320,12 @@ fn main() -> ExitCode {
         }
         // Why `jsx/dom` and `jsx/ssr` fall back: the first unported construct of each module;
         // and SSR's without `hoistProps`, which it refuses props getters under.
-        for name in ["jsx/dom", "jsx/ssr", "jsx/ssr/hoist-props-off"] {
+        for name in [
+            "jsx/dom",
+            "jsx/ssr",
+            "jsx/ssr/hoist-props-off",
+            "jsx/universal",
+        ] {
             let Some(task) = tasks.iter().find(|task| task.name == name) else {
                 continue;
             };
@@ -402,7 +407,7 @@ fn main() -> ExitCode {
     );
     for (task, total, templates, components, plain) in coverage(&inputs, &tasks, threads)
         .into_iter()
-        .filter(|(task, ..)| task == "jsx/dom" || task == "jsx/ssr")
+        .filter(|(task, ..)| task == "jsx/dom" || task == "jsx/ssr" || task == "jsx/universal")
     {
         println!(
             "rebuilt transform ({task}): {} of {total} inputs, {templates} with templates, {components} with components only (--coverage for every task)",

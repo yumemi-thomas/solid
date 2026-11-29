@@ -44,7 +44,7 @@ above it in this table, never on a sibling in its own row. `tests/structure.rs` 
 | `solid_syntax`                                             | parsing TSX/JSX and TSRX into one tree       | kernel, oxc*parser, tsrx*\*    |
 | `solid_semantic`                                           | facts about the untouched tree               | kernel, syntax, oxc_semantic   |
 | `solid_plan`                                               | the mode-neutral `RenderPlan`                | kernel, syntax, semantic       |
-| `solid_emit_dom`, `solid_emit_ssr`, `solid_emit_universal` | one output mode each                         | kernel, syntax, semantic, plan |
+| `solid_emit_dom`, `solid_emit_ssr`                         | the client modes (DOM and universal), SSR    | kernel, syntax, semantic, plan |
 | `solid_passes`                                             | lazy, refresh, server functions, DCE, jsx    | everything above               |
 | `solid_compile`                                            | the pipeline and its options                 | everything above               |
 | `solid_node`, `solid_wasm`, `solid_dev`                    | hosts: decode options, call the pipeline     | compile                        |
@@ -56,6 +56,12 @@ stateful properties and the attribute dedupe after it (generic over each mode's 
 `NamedAttribute`), and the `validate` port of `isInvalidMarkup` with its compile error. Moving
 them out of `solid_emit_dom` is what lets `solid_emit_ssr` use them without depending on a
 sibling.
+
+Universal output is the `universal` module of `solid_emit_dom`, not a crate of its own: its
+components, fragments, holes and conditions, `<Show>` ternaries, refs, `Sources`, shapes and the
+splicer are the DOM's byte for byte, so the module calls them inside the crate (no mirrored code,
+no cross-crate call on the DOM path) and keeps one lowering state, which dynamic mode needs to
+route each element to either layout in one traversal.
 
 The published npm package keeps its name and its exports; `solid_node` builds the same
 `.node` binary that `solidjs-compiler` builds today.
@@ -383,8 +389,14 @@ pub trait Lower {
     /// Lays out `key` now (allocating its names), its setup going where `placement` says
     /// (in place, hoisted before its statement, or a class property arrow's body), and
     /// describes its output as a `Shape`: where the root's source expressions end up, inside
-    /// which generated functions and statements.
-    fn lower(&mut self, key: RootKey, placement: Placement, shape: bool) -> Result<Shape, Self::Error>;
+    /// which generated functions and statements. `inline` re-enters the traversal for one of
+    /// the root's expressions while it is laid out (universal output lowers some nested roots
+    /// in the middle of their parent).
+    fn lower(&mut self, key: RootKey, placement: Placement, shape: bool,
+             inline: &mut dyn Inline<Self>) -> Result<Shape, Self::Error>;
+}
+pub trait Inline<L: Lower + ?Sized> {
+    fn walk(&mut self, lower: &mut L, expression: ExprRef, steps: &[Step]) -> Result<(), L::Error>;
 }
 pub struct Shape { pub setup: Vec<Stmt>, pub value: Out }
 pub enum Out { Source(ExprRef, Vec<Step>), Clone(ExprRef, Vec<Step>), Function(Body), Seq(Vec<Out>) }
@@ -394,8 +406,8 @@ pub fn traverse<L: Lower>(program: &Program, plans: &Plans, lower: &mut L) -> Re
 
 - `DomEmitter`: template HTML, walks, effects, delegated events.
 - `SsrEmitter`: string arrays, escaping, hydration keys (as built so far: see **SSR output**).
-- `UniversalEmitter`: renderer calls.
-- `dynamic` is not a fourth emitter: it routes each `Element` to the DOM or universal emitter by
+- `DomEmitter::universal`: renderer calls (the `universal` module of `solid_emit_dom`).
+- `dynamic` is not a fourth emitter: it routes each `Element` to the DOM or universal layout by
   tag, using the renderer table.
 
 Each emitter matches on the plan enums with no wildcard arm
@@ -565,8 +577,9 @@ component's. Escaping leaves it as it is (a native element), and it has no temps
 
 The props object builders (`build_component.rs`) mirror `solid_emit_dom`'s rather than share a
 crate with it: a crate below both emitters would turn the DOM's small builders into cross-crate
-calls on its hot path (the workspace builds without LTO), and the universal emitter, the third
-user, decides the shared shape when it comes, with a measurement.
+calls on its hot path (the workspace builds without LTO). Universal output, the third user,
+writes the DOM's text exactly, so it lives in `solid_emit_dom` and calls them there (see
+**Universal output**).
 
 `hoistProps` (on by default; `hoist.rs`) turns each component props object with a getter, inside
 a function in the output, into a module-level constructor whose getters are shared and read what
@@ -640,6 +653,44 @@ declared bare elsewhere; and a class property arrow's expression body is lowered
 whatever it is (its parameters never), while a block body waits for the deferred walk after the
 class (`Plans::block_class_arrows`, against the DOM's `deferred_class_arrows`). A JSX root in a
 generated `var` lowers in place in SSR and is refused in the DOM (no DOM shape has one).
+
+`Mode::Universal` walks as the DOM does except at a class property: legacy's universal transform
+walks any value there as an ordinary expression (an arrow's root body lowers in place, an arrow's
+parameters and block body with it), so nothing is lowered out of order and the splicer lowers a
+class property's root as any expression. It refuses a declaration with a bare JSX initializer
+beside one under TypeScript wrappers (`Plans::wrapped_beside_bare`), which legacy's universal
+transform lowers after the bare ones. Legacy's universal transform also lowers some nested roots
+in the middle of their parent (static attribute values, refs, holes, spread children): the
+traversal can be re-entered from `Lower::lower` through `Inline`, which runs the transform walk
+over one of the root's expressions with the traversal's live state. `State` does not own the
+emitter for that reason: every walk takes it as a parameter, so the emitter can hand itself back.
+The DOM and SSR ignore the hook.
+
+## Universal output
+
+`generate: "universal"` (`docs/legacy-universal-inventory.md`) is `solid_emit_dom`'s `universal`
+module behind `DomEmitter::universal`. Components, fragments, holes and conditions are laid out
+and built by the DOM's code under the options universal shares (`UniversalOptions::shared`: its
+module and wrappers, every DOM-only option off), with universal's helper ranks
+(`createTextNode`, `memo`, `effect`, `createComponent`, `mergeProps`, `spread`, `insert`,
+`insertNode`, `setProp`, `ref`, `applyRef`, `createElement`, then built-ins) and three of its
+quirks: a fragment's array is spanned like the fragment (`FragmentLayout::array_span`), a
+component ref the protocol drops (`ComponentRef::Dropped`, or written without an expression)
+still names a `_ref$` and imports `applyRef`, and a class property's root lowers as any
+expression. A native element is a `NativeLayout`: the root's subtree flattened as legacy merges
+each element's results into its parent's, the declarations (`var _el$ =
+_$createElement("tag", { props })`, text nodes) first, then the calls (`insertNode` for each text
+run and nested element, then each hole's and component's `insert` with its anchor), the bare
+`createElement` call when nothing else is needed.
+
+The plan carries what universal reads under `PlanOptions::universal`: every attribute as written
+(the removed 1.x forms and `_hk` are attributes like any other; `Element::removed` is still
+recorded), a handler's dynamism (`AttrSlot::Event::dynamic`, which the DOM never reads), a string
+attribute's literal span (`AttrSlot::Inline::text_span`), and a child hole's condition decided
+on its branches as legacy has them when it decides: already lowered, an element or component a
+call, a fragment its value (`[]`, its one child's value, or an array of them; a dynamic child is a
+`memo` call, a thunk without a memo helper, `PlanOptions::memo_wrapper`). A fragment deeper in a
+branch, or JSX inside a fragment child of one, is refused.
 
 ## Passes
 

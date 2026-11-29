@@ -127,7 +127,7 @@ impl Shape {
             return self.value;
         }
         match mode {
-            Mode::Dom => {
+            Mode::Dom | Mode::Universal => {
                 let mut statements = self.setup;
                 statements.push(Stmt::Return(self.value));
                 Out::Function(Body::Statements(statements))
@@ -154,6 +154,9 @@ pub enum Mode {
     /// A root's setup in an expression is a sequence of assignments, not an arrow called in
     /// place; a class property arrow's expression body is lowered at the field, whatever it is.
     Ssr,
+    /// The DOM's walks, except at a class property: its value is walked at the field as any
+    /// expression, an arrow's root body lowered in place.
+    Universal,
 }
 
 /// Lays out roots as the traversal reaches them.
@@ -162,17 +165,63 @@ pub trait Lower {
 
     /// Lowers `key` (allocating its names now), its setup going where `placement` says, and
     /// describes its output; when `shape` is false (the root holds no other root) only whether
-    /// it has setup matters.
+    /// it has setup matters. `inline` runs the transform walk over one of the root's container
+    /// expressions now, for an emitter that lowers the roots in it while it lays `key` out.
     fn lower(
         &mut self,
         key: RootKey,
         placement: Placement,
         shape: bool,
+        inline: &mut dyn Inline<Self>,
     ) -> Result<Shape, Self::Error>;
 
     /// Allocates the name of a new `this` capture (`_self$`), before the root that makes it
     /// is lowered.
     fn capture_name(&mut self) -> String;
+}
+
+/// The traversal, re-entered while a root is laid out (legacy's universal transform visits some
+/// of a root's expressions in the middle of lowering it, lowering the roots in them first).
+pub trait Inline<L: Lower + ?Sized> {
+    /// The transform walk, now, over `expression` (one of the root's container expressions)
+    /// at `steps`: the roots it meets are lowered in place and the functions it enters
+    /// processed, so the deferred walk later finds them done.
+    fn walk(&mut self, lower: &mut L, expression: ExprRef, steps: &[Step]) -> Result<(), L::Error>;
+}
+
+/// [`Inline`] when no root holds another: an expression of a root holds no root to lower.
+struct Flat;
+
+impl<L: Lower + ?Sized> Inline<L> for Flat {
+    fn walk(&mut self, _: &mut L, _: ExprRef, _: &[Step]) -> Result<(), L::Error> {
+        Ok(())
+    }
+}
+
+/// [`Inline`] for the root being lowered.
+struct InlineWalk<'s, 'p, 'r, 'a, L: Lower> {
+    state: &'s mut State<'p, L>,
+    /// The root's JSX; `None` for a root no source node holds.
+    jsx: Option<Jsx<'r, 'a>>,
+}
+
+impl<L: Lower> Inline<L> for InlineWalk<'_, '_, '_, '_, L> {
+    fn walk(&mut self, lower: &mut L, expression: ExprRef, steps: &[Step]) -> Result<(), L::Error> {
+        let Some(jsx) = self.jsx else {
+            return Err(
+                Unsupported::new(Span::default(), "inline walk of a synthesized root").into(),
+            );
+        };
+        let containers = jsx.containers(&self.state.plans.show_callbacks);
+        let Some(found) = containers.resolve(expression, steps) else {
+            return Err(Unsupported::new(jsx.span(), "output shape mismatch").into());
+        };
+        self.state.walk_expression(lower, found, false);
+        match self.state.error.take() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The roots in the order they were lowered, and the `this` captures they made.
@@ -228,16 +277,25 @@ pub fn traverse<L: Lower>(
     // not reach it, except a class property arrow's body, which the DOM lowers after its class
     // and SSR at the field, skipping the arrow's parameters); a `this` capture needs the walk's
     // functions.
+    if mode == Mode::Universal
+        && let Some(span) = plans.wrapped_beside_bare
+    {
+        return Err(
+            Unsupported::new(span, "JSX under TypeScript wrappers beside a bare root").into(),
+        );
+    }
     let out_of_order = match mode {
         Mode::Dom => plans.deferred_class_arrows,
         Mode::Ssr => plans.block_class_arrows,
+        Mode::Universal => false,
     };
     if plans.roots.len() == plans.top_level.len()
         && plans.this_capturers.is_empty()
         && !out_of_order
     {
         for &key in &plans.top_level {
-            lower.lower(key, Placement::of_site(plans.root(key).site, mode), false)?;
+            let placement = Placement::of_site(plans.root(key).site, mode);
+            lower.lower(key, placement, false, &mut Flat)?;
         }
         return Ok(EmitOrder {
             roots: plans.top_level.clone(),
@@ -259,7 +317,6 @@ pub fn traverse<L: Lower>(
             .map(|&key| pending_key(plans, key))
             .collect(),
         spans,
-        lower,
         lowered: FxHashMap::default(),
         arrow_bodies: FxHashMap::default(),
         marked: FxHashSet::default(),
@@ -272,6 +329,7 @@ pub fn traverse<L: Lower>(
     };
     Walker {
         state: &mut state,
+        lower,
         deferred: false,
     }
     .visit_program(program);
@@ -496,14 +554,13 @@ fn children_containers<'r, 'a>(
     }
 }
 
-struct State<'p, 'l, L: Lower> {
+struct State<'p, L: Lower> {
     plans: &'p Plans,
     mode: Mode,
     /// The spans of every root, sorted.
     spans: Vec<(u32, u32)>,
     /// The roots not lowered yet, by span (a lowered `<Show>`'s consequent has its element's).
     pending_roots: std::collections::BTreeSet<(u32, u32, u8)>,
-    lower: &'l mut L,
     lowered: FxHashMap<RootKey, Rc<Lowered>>,
     /// Class property arrows whose JSX body was lowered with its setup into the arrow's body.
     arrow_bodies: FxHashMap<NodeId, RootKey>,
@@ -534,7 +591,7 @@ enum Item<'r, 'a> {
     Setup(Jsx<'r, 'a>),
 }
 
-impl<'p, 'l, L: Lower> State<'p, 'l, L> {
+impl<'p, L: Lower> State<'p, L> {
     /// Whether a root still to lower lies within `span`.
     fn holds_pending(&self, span: Span) -> bool {
         let first = self.spans.partition_point(|&(start, _)| start < span.start);
@@ -597,11 +654,24 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
 
     /// Lowers a root, its setup in place (inside an arrow called at once), hoisted, or as the
     /// body of a class property arrow.
-    fn lower_root(&mut self, jsx: Jsx<'_, '_>, placement: Placement) -> Option<Rc<Lowered>> {
-        self.lower_key(jsx.key(), jsx.span(), placement)
+    fn lower_root(
+        &mut self,
+        lower: &mut L,
+        jsx: Jsx<'_, '_>,
+        placement: Placement,
+    ) -> Option<Rc<Lowered>> {
+        self.lower_key(lower, jsx.key(), Some(jsx), jsx.span(), placement)
     }
 
-    fn lower_key(&mut self, key: RootKey, span: Span, placement: Placement) -> Option<Rc<Lowered>> {
+    /// Lowers `key` (whose JSX is `jsx`, for a source root), as [`State::lower_root`].
+    fn lower_key(
+        &mut self,
+        lower: &mut L,
+        key: RootKey,
+        jsx: Option<Jsx<'_, '_>>,
+        span: Span,
+        placement: Placement,
+    ) -> Option<Rc<Lowered>> {
         if self.error.is_some() {
             return None;
         }
@@ -618,7 +688,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             let index = match self.pending {
                 Some(index) => index,
                 None => {
-                    let name = self.lower.capture_name();
+                    let name = lower.capture_name();
                     self.captures.push((
                         Pending {
                             name,
@@ -632,18 +702,18 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             };
             self.captures[index].0.roots.push(key);
         }
-        let shape = match self
-            .lower
-            .lower(key, placement, !self.plans.root(key).nested.is_empty())
-        {
+        // A root is lowered before the roots its emitter walks while laying it out.
+        self.order.push(key);
+        self.pending_roots.remove(&pending_key(self.plans, key));
+        let shape = !self.plans.root(key).nested.is_empty();
+        let mut inline = InlineWalk { state: self, jsx };
+        let shape = match lower.lower(key, placement, shape, &mut inline) {
             Ok(shape) => shape,
             Err(error) => {
                 self.fail(error);
                 return None;
             }
         };
-        self.order.push(key);
-        self.pending_roots.remove(&pending_key(self.plans, key));
         // A class property arrow's root takes the capture at once; any other root, with no
         // function around it, wraps its value in it.
         let wrapped = self.pending.is_some()
@@ -690,40 +760,48 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
 
     /// A root met by a walk outside a statement position: lowered in place if it is not yet,
     /// and its replacement walked by the deferred walk.
-    fn at_root(&mut self, jsx: Jsx<'_, '_>, deferred: bool) {
-        let Some(lowered) = self.lower_root(jsx, Placement::InPlace) else {
+    fn at_root(&mut self, lower: &mut L, jsx: Jsx<'_, '_>, deferred: bool) {
+        let Some(lowered) = self.lower_root(lower, jsx, Placement::InPlace) else {
             return;
         };
         if deferred && self.holds_pending(jsx.span()) {
             let containers = jsx.containers(&self.plans.show_callbacks);
-            self.walk_out(&lowered.value, &containers, true);
+            self.walk_out(lower, &lowered.value, &containers, true);
         }
     }
 
-    fn walk_expression(&mut self, expression: &Expression<'_>, deferred: bool) {
+    fn walk_expression(&mut self, lower: &mut L, expression: &Expression<'_>, deferred: bool) {
         Walker {
             state: self,
+            lower,
             deferred,
         }
         .visit_expression(expression);
     }
 
-    fn walk_statement(&mut self, statement: &Statement<'_>, deferred: bool) {
+    fn walk_statement(&mut self, lower: &mut L, statement: &Statement<'_>, deferred: bool) {
         Walker {
             state: self,
+            lower,
             deferred,
         }
         .visit_statement(statement);
     }
 
     /// Walks a generated node of a root's output.
-    fn walk_out(&mut self, out: &Out, containers: &Containers<'_, '_>, deferred: bool) {
+    fn walk_out(
+        &mut self,
+        lower: &mut L,
+        out: &Out,
+        containers: &Containers<'_, '_>,
+        deferred: bool,
+    ) {
         if self.error.is_some() {
             return;
         }
         match out {
             Out::Source(expression, steps) => match containers.resolve(*expression, steps) {
-                Some(expression) => self.walk_expression(expression, deferred),
+                Some(expression) => self.walk_expression(lower, expression, deferred),
                 None => self.unsupported(Span::default(), "output shape mismatch"),
             },
             Out::Clone(expression, steps) => {
@@ -738,46 +816,53 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
                 let key = FunctionKey::Generated(std::ptr::from_ref(body) as usize);
                 if !self.marked.contains(&key) {
                     let entry = self.enter_function(Frame::Generated);
-                    self.function_body(body, containers);
+                    self.function_body(lower, body, containers);
                     self.leave_function(entry, None, Span::default());
                     self.marked.insert(key);
                 }
             }
             Out::Seq(items) => {
                 for item in items {
-                    self.walk_out(item, containers, deferred);
+                    self.walk_out(lower, item, containers, deferred);
                 }
             }
             Out::Root(key) => {
                 let span = self.plans.root(*key).span;
-                let Some(lowered) = self.lower_key(*key, span, Placement::InPlace) else {
+                let Some(lowered) = self.lower_key(lower, *key, None, span, Placement::InPlace)
+                else {
                     return;
                 };
                 if deferred && self.holds_pending(span) {
-                    self.walk_out(&lowered.value, containers, true);
+                    self.walk_out(lower, &lowered.value, containers, true);
                 }
             }
         }
     }
 
-    fn walk_stmt(&mut self, statement: &Stmt, containers: &Containers<'_, '_>, deferred: bool) {
+    fn walk_stmt(
+        &mut self,
+        lower: &mut L,
+        statement: &Stmt,
+        containers: &Containers<'_, '_>,
+        deferred: bool,
+    ) {
         match statement {
             Stmt::Return(out) | Stmt::Var(out) | Stmt::Expression(out) => {
-                self.walk_out(out, containers, deferred);
+                self.walk_out(lower, out, containers, deferred);
             }
         }
     }
 
     /// The transform walk of a generated function.
-    fn function_body(&mut self, body: &Body, containers: &Containers<'_, '_>) {
+    fn function_body(&mut self, lower: &mut L, body: &Body, containers: &Containers<'_, '_>) {
         match body {
             Body::Statements(statements) => {
                 let items = statements.iter().map(Item::Generated).collect();
-                self.process(items, containers);
+                self.process(lower, items, containers);
             }
             Body::Expression(value) => {
-                self.walk_out(value, containers, false);
-                self.walk_out(value, containers, true);
+                self.walk_out(lower, value, containers, false);
+                self.walk_out(lower, value, containers, true);
             }
             Body::Inlined(call) => {
                 let arrow = match containers.resolve(*call, &[Step::Callee]) {
@@ -786,9 +871,9 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
                 };
                 match (arrow.get_expression(), arrow.get_function_body()) {
                     (Some(expression), _) => {
-                        self.process(vec![Item::ReturnSource(expression)], containers);
+                        self.process(lower, vec![Item::ReturnSource(expression)], containers);
                     }
-                    (None, Some(body)) => self.process_source(&body.statements),
+                    (None, Some(body)) => self.process_source(lower, &body.statements),
                     (None, None) => {}
                 }
             }
@@ -796,26 +881,33 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
     }
 
     /// `process_statements` over a source statement list.
-    fn process_source<'r, 'a>(&mut self, statements: &'r [Statement<'a>]) {
+    fn process_source<'r, 'a>(&mut self, lower: &mut L, statements: &'r [Statement<'a>]) {
         let items = statements.iter().map(|s| Item::Statement(s, 0)).collect();
-        self.process(items, &Containers(Vec::new()));
+        self.process(lower, items, &Containers(Vec::new()));
     }
 
     /// `process_statements`: each statement lowered by the transform walk and followed by the
     /// deferred walk, then the deferred walk over the whole list with the hoisted setup.
-    fn process<'r, 'a>(&mut self, statements: Vec<Item<'r, 'a>>, containers: &Containers<'r, 'a>) {
+    fn process<'r, 'a>(
+        &mut self,
+        lower: &mut L,
+        statements: Vec<Item<'r, 'a>>,
+        containers: &Containers<'r, 'a>,
+    ) {
         let mut list: Vec<Item<'r, 'a>> = Vec::with_capacity(statements.len());
         for item in statements {
             if self.error.is_some() {
                 return;
             }
             match item {
-                Item::Statement(statement, _) => self.source_statement(statement, &mut list),
+                Item::Statement(statement, _) => self.source_statement(lower, statement, &mut list),
                 Item::Generated(statement) => {
-                    self.generated_statement(statement, containers, &mut list);
+                    self.generated_statement(lower, statement, containers, &mut list);
                 }
                 Item::ReturnSource(expression) => {
-                    self.returned(expression, &mut list, || Item::ReturnSource(expression));
+                    self.returned(lower, expression, &mut list, || {
+                        Item::ReturnSource(expression)
+                    });
                 }
                 Item::Declarators(..) | Item::Setup(_) => unreachable!("not a list entry"),
             }
@@ -827,15 +919,15 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             }
             match item {
                 Item::Statement(statement, first) => {
-                    self.deferred_statement(statement, *first);
+                    self.deferred_statement(lower, statement, *first);
                 }
                 Item::Declarators(declaration, range) => {
                     for declarator in &declaration.declarations[range.clone()] {
-                        self.deferred_declarator(declarator);
+                        self.deferred_declarator(lower, declarator);
                     }
                 }
-                Item::Generated(statement) => self.deferred_generated(statement, containers),
-                Item::ReturnSource(expression) => self.deferred_returned(expression),
+                Item::Generated(statement) => self.deferred_generated(lower, statement, containers),
+                Item::ReturnSource(expression) => self.deferred_returned(lower, expression),
                 Item::Setup(jsx) => {
                     if !self.holds_pending(jsx.span()) {
                         continue;
@@ -843,7 +935,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
                     let lowered = self.lowered[&jsx.key()].clone();
                     let root_containers = jsx.containers(&self.plans.show_callbacks);
                     for statement in &lowered.setup {
-                        self.walk_stmt(statement, &root_containers, true);
+                        self.walk_stmt(lower, statement, &root_containers, true);
                     }
                 }
             }
@@ -861,6 +953,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
     /// hoisted; anything else is walked.
     fn source_statement<'r, 'a>(
         &mut self,
+        lower: &mut L,
         statement: &'r Statement<'a>,
         list: &mut Vec<Item<'r, 'a>>,
     ) {
@@ -872,7 +965,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
                 };
                 match Jsx::of(init) {
                     Some(jsx) => {
-                        let Some(lowered) = self.lower_root(jsx, Placement::Hoisted) else {
+                        let Some(lowered) = self.lower_root(lower, jsx, Placement::Hoisted) else {
                             return;
                         };
                         if !lowered.setup.is_empty() {
@@ -884,10 +977,10 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
                             list.push(Item::Setup(jsx));
                         }
                     }
-                    None => self.walk_expression(init, false),
+                    None => self.walk_expression(lower, init, false),
                 }
             }
-            self.deferred_statement(statement, first);
+            self.deferred_statement(lower, statement, first);
             self.after_statement(statement);
             list.push(Item::Statement(statement, first));
             return;
@@ -896,12 +989,12 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             && let Some(argument) = &ret.argument
             && Jsx::of(argument).is_some()
         {
-            self.returned(argument, list, || Item::Statement(statement, 0));
+            self.returned(lower, argument, list, || Item::Statement(statement, 0));
             self.after_statement(statement);
             return;
         }
-        self.walk_statement(statement, false);
-        self.deferred_statement(statement, 0);
+        self.walk_statement(lower, statement, false);
+        self.deferred_statement(lower, statement, 0);
         self.after_statement(statement);
         list.push(Item::Statement(statement, 0));
     }
@@ -909,48 +1002,49 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
     /// `return value`: a root lowers with its setup hoisted, anything else is walked.
     fn returned<'r, 'a>(
         &mut self,
+        lower: &mut L,
         value: &'r Expression<'a>,
         list: &mut Vec<Item<'r, 'a>>,
         item: impl FnOnce() -> Item<'r, 'a>,
     ) {
         match Jsx::of(value) {
             Some(jsx) => {
-                let Some(lowered) = self.lower_root(jsx, Placement::Hoisted) else {
+                let Some(lowered) = self.lower_root(lower, jsx, Placement::Hoisted) else {
                     return;
                 };
                 if !lowered.setup.is_empty() {
                     list.push(Item::Setup(jsx));
                 }
             }
-            None => self.walk_expression(value, false),
+            None => self.walk_expression(lower, value, false),
         }
-        self.deferred_returned(value);
+        self.deferred_returned(lower, value);
         list.push(item());
     }
 
-    fn deferred_returned(&mut self, value: &Expression<'_>) {
+    fn deferred_returned(&mut self, lower: &mut L, value: &Expression<'_>) {
         match Jsx::of(value) {
-            Some(jsx) => self.deferred_root_value(jsx),
-            None => self.walk_expression(value, true),
+            Some(jsx) => self.deferred_root_value(lower, jsx),
+            None => self.walk_expression(lower, value, true),
         }
     }
 
     /// The deferred walk over a root lowered with its setup hoisted: its value.
-    fn deferred_root_value(&mut self, jsx: Jsx<'_, '_>) {
+    fn deferred_root_value(&mut self, lower: &mut L, jsx: Jsx<'_, '_>) {
         if !self.holds_pending(jsx.span()) {
             return;
         }
         let lowered = self.lowered[&jsx.key()].clone();
         let containers = jsx.containers(&self.plans.show_callbacks);
-        self.walk_out(&lowered.value, &containers, true);
+        self.walk_out(lower, &lowered.value, &containers, true);
     }
 
     /// The deferred walk over a source statement (of a declaration lowered with roots, the
     /// declarators from `first` on).
-    fn deferred_statement(&mut self, statement: &Statement<'_>, first: usize) {
+    fn deferred_statement(&mut self, lower: &mut L, statement: &Statement<'_>, first: usize) {
         if let Some(declaration) = jsx_declaration(statement) {
             for declarator in &declaration.declarations[first..] {
-                self.deferred_declarator(declarator);
+                self.deferred_declarator(lower, declarator);
             }
             return;
         }
@@ -958,21 +1052,22 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             && let Some(argument) = &ret.argument
             && let Some(jsx) = Jsx::of(argument)
         {
-            return self.deferred_root_value(jsx);
+            return self.deferred_root_value(lower, jsx);
         }
-        self.walk_statement(statement, true);
+        self.walk_statement(lower, statement, true);
     }
 
-    fn deferred_declarator(&mut self, declarator: &VariableDeclarator<'_>) {
+    fn deferred_declarator(&mut self, lower: &mut L, declarator: &VariableDeclarator<'_>) {
         Walker {
             state: self,
+            lower,
             deferred: true,
         }
         .visit_binding_pattern(&declarator.id);
         if let Some(init) = &declarator.init {
             match Jsx::of(init) {
-                Some(jsx) => self.deferred_root_value(jsx),
-                None => self.walk_expression(init, true),
+                Some(jsx) => self.deferred_root_value(lower, jsx),
+                None => self.walk_expression(lower, init, true),
             }
         }
     }
@@ -981,6 +1076,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
     /// hoisted into the body.
     fn generated_statement<'r, 'a>(
         &mut self,
+        lower: &mut L,
         statement: &'r Stmt,
         containers: &Containers<'r, 'a>,
         list: &mut Vec<Item<'r, 'a>>,
@@ -988,7 +1084,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
         match statement {
             Stmt::Return(out) => {
                 if let Some(value) = direct_source(out, containers) {
-                    return self.returned(value, list, || Item::Generated(statement));
+                    return self.returned(lower, value, list, || Item::Generated(statement));
                 }
             }
             // SSR walks a generated declaration (a hole's temp) as an expression: its JSX
@@ -1003,28 +1099,38 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             Stmt::Var(_) => {}
             Stmt::Expression(_) => {}
         }
-        self.walk_stmt(statement, containers, false);
-        self.deferred_generated(statement, containers);
+        self.walk_stmt(lower, statement, containers, false);
+        self.deferred_generated(lower, statement, containers);
         list.push(Item::Generated(statement));
     }
 
-    fn deferred_generated(&mut self, statement: &Stmt, containers: &Containers<'_, '_>) {
+    fn deferred_generated(
+        &mut self,
+        lower: &mut L,
+        statement: &Stmt,
+        containers: &Containers<'_, '_>,
+    ) {
         if let Stmt::Return(out) = statement
             && let Some(value) = direct_source(out, containers)
         {
-            return self.deferred_returned(value);
+            return self.deferred_returned(lower, value);
         }
-        self.walk_stmt(statement, containers, true);
+        self.walk_stmt(lower, statement, containers, true);
     }
 
     /// A class property's value (`lower_class_field_value`): a root lowers in place, an arrow's
-    /// root body with its setup in the arrow's body; anything else is walked. SSR walks any
+    /// root body with its setup in the arrow's body (in place in universal output); anything
+    /// else is walked. SSR walks any
     /// expression body of an arrow there, as the arrow's body, and never its parameters; a
     /// block body it leaves for the deferred walk.
-    fn class_field(&mut self, value: &Expression<'_>) {
+    fn class_field(&mut self, lower: &mut L, value: &Expression<'_>) {
         if let Some(jsx) = Jsx::of(value) {
-            self.lower_root(jsx, Placement::InPlace);
+            self.lower_root(lower, jsx, Placement::InPlace);
             return;
+        }
+        // The universal transform walks any other value at the field, an arrow as any arrow.
+        if self.mode == Mode::Universal {
+            return self.walk_expression(lower, value, false);
         }
         if let Expression::ArrowFunctionExpression(arrow) = value
             && self.mode == Mode::Ssr
@@ -1032,7 +1138,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             // A block body waits for the deferred walk after the class.
             if let Some(body) = arrow.get_expression() {
                 let entry = self.enter_function(Frame::Function);
-                self.walk_expression(body, false);
+                self.walk_expression(lower, body, false);
                 self.leave_function(entry, Some(arrow.node_id()), arrow.span);
                 self.marked.insert(FunctionKey::Source(arrow.node_id()));
             }
@@ -1043,25 +1149,25 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
         {
             if let Expression::JSXElement(element) = body {
                 let jsx = Jsx::Element(element);
-                if self.lower_root(jsx, Placement::ArrowBody).is_some() {
+                if self.lower_root(lower, jsx, Placement::ArrowBody).is_some() {
                     self.arrow_bodies.insert(arrow.node_id(), jsx.key());
                 }
             }
             // Any other expression body waits for the deferred walk after the class.
             return;
         }
-        self.walk_expression(value, false);
+        self.walk_expression(lower, value, false);
     }
 
     /// The transform walk of a class property arrow whose body is a root and its setup.
-    fn arrow_body(&mut self, key: RootKey, arrow: &ArrowFunctionExpression<'_>) {
+    fn arrow_body(&mut self, lower: &mut L, key: RootKey, arrow: &ArrowFunctionExpression<'_>) {
         let lowered = self.lowered[&key].clone();
         let Some(Expression::JSXElement(element)) = arrow.get_expression() else {
             unreachable!("recorded for a JSX body");
         };
         let containers = Jsx::Element(element).containers(&self.plans.show_callbacks);
         let items = lowered.setup.iter().map(Item::Generated).collect();
-        self.process(items, &containers);
+        self.process(lower, items, &containers);
     }
 }
 
@@ -1140,13 +1246,14 @@ fn contains_jsx(expression: &Expression<'_>) -> bool {
 }
 
 /// One of the two walks over source code.
-struct Walker<'s, 'p, 'l, L: Lower> {
-    state: &'s mut State<'p, 'l, L>,
+struct Walker<'s, 'p, L: Lower> {
+    state: &'s mut State<'p, L>,
+    lower: &'s mut L,
     /// The deferred walk (else the transform walk).
     deferred: bool,
 }
 
-impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, '_, L> {
+impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, L> {
     fn visit_statement(&mut self, statement: &Statement<'a>) {
         if self.state.holds_pending(statement.span()) {
             walk::walk_statement(self, statement);
@@ -1157,7 +1264,7 @@ impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, '_, L> {
         if self.deferred {
             walk::walk_statements(self, statements);
         } else {
-            self.state.process_source(statements);
+            self.state.process_source(self.lower, statements);
         }
     }
 
@@ -1166,7 +1273,7 @@ impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, '_, L> {
             return;
         }
         if let Some(jsx) = Jsx::of(expression) {
-            return self.state.at_root(jsx, self.deferred);
+            return self.state.at_root(self.lower, jsx, self.deferred);
         }
         if self.deferred {
             let key = match expression {
@@ -1176,7 +1283,7 @@ impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, '_, L> {
             };
             // A function the transform walk has processed holds nothing raw.
             if !self.state.marked.contains(&FunctionKey::Source(key)) {
-                self.state.walk_expression(expression, false);
+                self.state.walk_expression(self.lower, expression, false);
             }
             return;
         }
@@ -1223,11 +1330,11 @@ impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, '_, L> {
         let entry = self.state.enter_function(Frame::Function);
         if let Some(&key) = self.state.arrow_bodies.get(&arrow.node_id()) {
             self.visit_formal_parameters(&arrow.params);
-            self.state.arrow_body(key, arrow);
+            self.state.arrow_body(self.lower, key, arrow);
         } else {
             walk::walk_arrow_function_expression(self, arrow);
             if let Some(body) = arrow.get_expression() {
-                self.state.walk_expression(body, true);
+                self.state.walk_expression(self.lower, body, true);
             }
         }
         self.state
@@ -1244,7 +1351,7 @@ impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, '_, L> {
         // The transform lowers the value on its own; the key and decorators wait for the
         // deferred walk.
         if let Some(value) = &property.value {
-            self.state.class_field(value);
+            self.state.class_field(self.lower, value);
         }
     }
 }

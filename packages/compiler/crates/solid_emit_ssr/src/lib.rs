@@ -576,6 +576,7 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
         key: RootKey,
         placement: solid_plan::Placement,
         shape: bool,
+        _inline: &mut dyn solid_plan::Inline<Self>,
     ) -> Result<solid_plan::Shape, Refusal> {
         let root = self.plans.root(key);
         let order = self.layout.roots.len();

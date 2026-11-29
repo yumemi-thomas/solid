@@ -39,6 +39,8 @@ fn with_plans<T>(
         wrap_conditionals: true,
         built_ins: &built_ins,
         lower_show,
+        universal: false,
+        memo_wrapper: true,
     };
     then(&module.program, build(&module, &facts, &options))
 }
@@ -60,6 +62,7 @@ impl Lower for Holes<'_> {
         key: RootKey,
         _placement: solid_plan::Placement,
         _shape: bool,
+        _inline: &mut dyn solid_plan::Inline<Self>,
     ) -> Result<Shape, Unsupported> {
         let setup = match &self.0.root(key).node {
             PlanNode::Element(element) => element

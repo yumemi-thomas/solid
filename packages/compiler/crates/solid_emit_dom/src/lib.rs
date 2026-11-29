@@ -40,12 +40,14 @@ mod component;
 mod html;
 mod lower;
 mod shape;
+pub mod universal;
 
 pub use build::{
     Built, Nested, Sources, build_delegate_events, build_node, build_prelude, const_this, iife,
     return_body,
 };
 use lower::Lowering;
+pub use universal::{NativeLayout, UniversalOptions};
 
 pub struct DomOptions<'o> {
     pub module_name: &'o str,
@@ -469,6 +471,8 @@ pub enum NodeLayout<'p> {
     Template(RootLayout<'p>),
     Component(Box<ComponentLayout<'p>>),
     Fragment(FragmentLayout<'p>),
+    /// A universal root: renderer calls instead of a template.
+    Native(Box<NativeLayout<'p>>),
 }
 
 /// A component call: what its plan says, and the names and nested layouts decided for it.
@@ -490,6 +494,9 @@ pub struct ComponentLayout<'p> {
 pub struct FragmentLayout<'p> {
     pub plan: &'p Fragment,
     pub children: Vec<NodeLayout<'p>>,
+    /// What an array of several children is spanned like: the first child (the DOM), or the
+    /// fragment (universal output).
+    pub array_span: oxc_span::Span,
 }
 
 impl RootLayout<'_> {
@@ -513,11 +520,49 @@ pub struct Layout<'p> {
 
 pub struct DomEmitter<'o> {
     pub options: &'o DomOptions<'o>,
+    /// Native elements become universal renderer calls ([`universal`]); components,
+    /// fragments and holes lower as in the DOM, under the options universal output shares
+    /// ([`UniversalOptions::shared`]).
+    pub(crate) universal: bool,
 }
 
 impl<'o> DomEmitter<'o> {
     pub fn new(options: &'o DomOptions<'o>) -> Self {
-        Self { options }
+        Self {
+            options,
+            universal: false,
+        }
+    }
+
+    /// The universal output mode, its options as [`UniversalOptions::shared`] gives them.
+    pub fn universal(options: &'o DomOptions<'o>) -> Self {
+        Self {
+            options,
+            universal: true,
+        }
+    }
+
+    /// Whether this is the universal output mode.
+    pub fn is_universal(&self) -> bool {
+        self.universal
+    }
+
+    /// Where `helper`'s import prints, in the mode's fixed order.
+    pub(crate) fn helper_rank(&self, helper: &str) -> u32 {
+        if self.universal {
+            universal::helper_rank(helper)
+        } else {
+            helper_rank(helper)
+        }
+    }
+
+    /// Where built-ins print: after every helper, in the order they are first used.
+    pub(crate) fn built_in_rank(&self) -> u32 {
+        if self.universal {
+            universal::HELPERS.len() as u32
+        } else {
+            HELPERS.len() as u32
+        }
     }
 
     /// Lays out every root of `program` in the order legacy lowers them
@@ -538,7 +583,12 @@ impl<'o> DomEmitter<'o> {
             source,
             layout: Layout::default(),
         };
-        let order = solid_plan::traverse(program, plans, &mut lowering, solid_plan::Mode::Dom)?;
+        let mode = if self.universal {
+            solid_plan::Mode::Universal
+        } else {
+            solid_plan::Mode::Dom
+        };
+        let order = solid_plan::traverse(program, plans, &mut lowering, mode)?;
         let mut layout = lowering.layout;
         if !order.captures.is_empty() {
             let names: FxHashMap<RootKey, &str> = order
@@ -593,8 +643,12 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
         key: RootKey,
         _placement: solid_plan::Placement,
         shape: bool,
+        _inline: &mut dyn solid_plan::Inline<Self>,
     ) -> Result<solid_plan::Shape, Refusal> {
         let root = self.plans.root(key);
+        if self.emitter.universal {
+            return Err(Unsupported::new(root.span, "universal root").into());
+        }
         let laid_out = Lowering::new(
             self.emitter,
             self.names,

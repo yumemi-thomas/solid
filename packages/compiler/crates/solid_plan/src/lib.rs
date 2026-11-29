@@ -27,8 +27,8 @@ pub mod text;
 pub use build::build;
 pub use component::is_component_tag;
 pub use order::{
-    Body, Capture, CapturePlacement, EmitOrder, Lower, Mode, Out, Placement, Shape, Step, Stmt,
-    traverse,
+    Body, Capture, CapturePlacement, EmitOrder, Inline, Lower, Mode, Out, Placement, Shape, Step,
+    Stmt, traverse,
 };
 pub use precheck::{Prechecked, precheck};
 
@@ -42,6 +42,13 @@ pub struct PlanOptions<'o> {
     /// `<Show>` is rewritten to the ternary it renders before the transform (`lowerShow`, with
     /// `wrapConditionals` and a memo wrapper): the module the runtime is imported from.
     pub lower_show: Option<&'o str>,
+    /// Plan what the universal emitter reads beyond the rest: every attribute as written (the
+    /// removed 1.x forms and `_hk` too), and a child hole's conditions decided on the branches
+    /// as they are once their JSX is lowered (the universal transform lowers it first).
+    pub universal: bool,
+    /// A memo helper is configured (`memoWrapper`): with [`PlanOptions::universal`], what a
+    /// lowered fragment's dynamic child reads as.
+    pub memo_wrapper: bool,
 }
 
 /// Why a module is outside what the rebuild handles: the first construct met that it does not
@@ -78,6 +85,10 @@ pub struct Plans {
     /// A class property arrow's block body holds JSX, which the SSR transform lowers after the
     /// class statement, out of document order.
     pub block_class_arrows: bool,
+    /// A declaration whose initializers include a bare JSX root and JSX under TypeScript
+    /// wrappers (the latter's span): the universal transform lowers the wrapped one after the
+    /// statement's bare ones, out of document order.
+    pub wrapped_beside_bare: Option<Span>,
 }
 
 impl Plans {
@@ -165,9 +176,9 @@ pub struct Element {
     pub node: NodeId,
     pub span: Span,
     pub tag: String,
-    /// In source order, empty containers and `_hk` dropped, values decoded or folded. The
-    /// per-mode normalization (dedupe, special-case properties, style merging) is the
-    /// emitter's.
+    /// In source order, empty containers and `_hk` dropped (kept with
+    /// [`PlanOptions::universal`]), values decoded or folded. The per-mode normalization
+    /// (dedupe, special-case properties, style merging) is the emitter's.
     pub attrs: Vec<AttrSlot>,
     pub spread: Option<Spread>,
     pub children: Vec<PlanNode>,
@@ -176,7 +187,8 @@ pub struct Element {
     /// The first `xmlns` attribute's string value, which decides the namespace a root is
     /// parsed in.
     pub xmlns: Option<String>,
-    /// The first of its attributes that is a form Solid 2.0 removed (left out of `attrs`).
+    /// The first of its attributes that is a form Solid 2.0 removed (left out of `attrs`, unless
+    /// [`PlanOptions::universal`] plans them as written).
     pub removed: Option<RemovedAttribute>,
     /// A `<select>`'s or an `<option>`'s selection as its attributes and text write it, on an
     /// element without a spread.
@@ -330,6 +342,8 @@ pub enum AttrSlot {
         name: String,
         value: InlineValue,
         span: Span,
+        /// A string attribute's literal span; the attribute's for any other value.
+        text_span: Span,
         /// The container expression it came from, and whether that was a literal as written
         /// (a mode that writes the value at runtime moves it; a folded value is rebuilt).
         expression: Option<(ExprRef, bool)>,
@@ -380,6 +394,9 @@ pub enum AttrSlot {
         handler: Handler,
         delegated: bool,
         span: Span,
+        /// The handler reads something reactive (tags do not count), and no static marker
+        /// precedes it.
+        dynamic: bool,
     },
     Ref(RefShape),
 }
@@ -677,6 +694,17 @@ pub enum PropEntry {
 }
 
 impl PropEntry {
+    /// A `ref` whose target the protocol drops: nothing is written for it.
+    pub fn is_dropped_ref(&self) -> bool {
+        matches!(
+            self,
+            PropEntry::Ref {
+                kind: ComponentRef::Dropped,
+                ..
+            }
+        )
+    }
+
     /// A `ref` written without an expression (`ref`, `ref="x"`): no ref target.
     pub fn is_literal_ref(&self) -> bool {
         match self {
@@ -708,6 +736,9 @@ pub enum ComponentRef {
     Call,
     /// An assignable target: `ref(r$) { var _ref$ = v; … ? applyRef : v = r$ }`.
     Assignable,
+    /// Anything else (`a ? b : c`): no assignment fallback exists, so the protocol drops the
+    /// prop (universal output still names a `_ref$` for it).
+    Dropped,
 }
 
 /// One child of a component.

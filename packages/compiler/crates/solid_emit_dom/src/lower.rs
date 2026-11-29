@@ -9,7 +9,7 @@ use solid_plan::{Element, Hole, Insert, InsertKind, PlanNode, Unsupported};
 use crate::html::*;
 use crate::{
     Declaration, DeclarationInit, DomEmitter, EffectSlot, InsertCall, Label, Marker, NodeInsert,
-    NodeLayout, Operation, Refusal, RootLayout, Shape, Template, Walk, helper_rank, register,
+    NodeLayout, Operation, Refusal, RootLayout, Shape, Template, Walk, register,
 };
 
 /// Where an element sits, for closing-tag omission.
@@ -108,8 +108,12 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
 
     pub(crate) fn request(&mut self, helper: &str) {
         let module = self.emitter.options.module_name;
-        self.imports
-            .request(helper_rank(helper), module, helper, &format!("_${helper}"));
+        self.imports.request(
+            self.emitter.helper_rank(helper),
+            module,
+            helper,
+            &format!("_${helper}"),
+        );
     }
 
     /// The memo helper, when `memoWrapper` is on.
@@ -117,7 +121,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         let options = self.emitter.options;
         if let Some(memo) = options.memo_wrapper {
             self.imports.request(
-                helper_rank("memo"),
+                self.emitter.helper_rank("memo"),
                 options.module_name,
                 memo,
                 &format!("_${memo}"),
@@ -140,6 +144,9 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
     /// Lays out a node lowered in place: a template root, a component call or a fragment.
     pub(crate) fn node(&mut self, node: &'p PlanNode) -> Result<NodeLayout<'p>, Refusal> {
         match node {
+            PlanNode::Element(element) if self.emitter.universal => self
+                .native_root(element)
+                .map(|native| NodeLayout::Native(Box::new(native))),
             PlanNode::Element(element) => self.fresh().root(element).map(NodeLayout::Template),
             PlanNode::Component(component) => self
                 .component(component)

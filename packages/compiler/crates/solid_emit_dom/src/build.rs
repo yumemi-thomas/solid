@@ -456,6 +456,7 @@ pub fn build_node<'a>(
 ) -> Built<'a> {
     match node {
         NodeLayout::Template(layout) => build_template(ast, layout, memo, sources),
+        NodeLayout::Native(layout) => crate::universal::build(ast, layout, memo, sources),
         NodeLayout::Component(layout) => build_component(ast, layout, memo, sources),
         NodeLayout::Fragment(layout) => {
             let value = build_fragment(ast, layout, memo, sources).in_place(ast);
@@ -695,7 +696,7 @@ fn push_marker<'a>(
 }
 
 /// `_$insert(parent, value, marker)` for a component child.
-fn node_insert_statement<'a>(
+pub(crate) fn node_insert_statement<'a>(
     ast: &AstBuilder<'a>,
     insert: &NodeInsert<'_>,
     memo: Option<&str>,
@@ -711,7 +712,7 @@ fn node_insert_statement<'a>(
     Statement::new_expression_statement(span, call, ast)
 }
 
-fn insert_statement<'a>(
+pub(crate) fn insert_statement<'a>(
     ast: &AstBuilder<'a>,
     insert: &InsertCall,
     memo: Option<&str>,
@@ -1198,7 +1199,7 @@ pub(crate) fn take<'a>(sources: &mut Sources<'a, '_>, value: ExprRef) -> Express
 }
 
 /// The expression an attribute writes.
-fn attr_value<'a>(
+pub(crate) fn attr_value<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     value: &AttrValue,

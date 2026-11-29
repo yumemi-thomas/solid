@@ -259,8 +259,8 @@ impl Builder<'_, '_> {
             {
                 ComponentRef::Assignable
             }
-            // No assignment fallback exists: the transform drops the prop.
-            _ => return Ok(None),
+            // No assignment fallback exists: the protocol drops the prop.
+            _ => ComponentRef::Dropped,
         };
         Ok(Some(PropEntry::Ref {
             span,

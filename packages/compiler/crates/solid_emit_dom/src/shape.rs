@@ -21,6 +21,7 @@ use crate::{
 pub(crate) fn node(node: &NodeLayout<'_>) -> Shape {
     match node {
         NodeLayout::Template(layout) => template(layout),
+        NodeLayout::Native(_) => unreachable!("a universal root holding another is refused"),
         NodeLayout::Component(layout) => component(layout),
         NodeLayout::Fragment(layout) => Shape {
             setup: Vec::new(),
@@ -33,6 +34,7 @@ pub(crate) fn node(node: &NodeLayout<'_>) -> Shape {
 pub(crate) fn setup_only(node: &NodeLayout<'_>) -> Shape {
     let has_setup = match node {
         NodeLayout::Template(layout) => layout.has_setup(),
+        NodeLayout::Native(layout) => layout.has_setup(),
         NodeLayout::Component(layout) => layout.plan.props.iter().any(|prop| {
             matches!(
                 prop,
@@ -443,6 +445,8 @@ fn component(layout: &ComponentLayout<'_>) -> Shape {
             }),
             PropEntry::Ref { value, kind, .. } => match kind {
                 ComponentRef::Direct => values.push(Out::source(*value)),
+                // Not written: its expression is not in the output.
+                ComponentRef::Dropped => {}
                 ComponentRef::Call => setup.push(Stmt::Var(Out::source(*value))),
                 ComponentRef::Assignable => {
                     values.push(Out::Function(Body::Statements(vec![Stmt::Var(
@@ -529,7 +533,7 @@ fn children(layout: &ComponentLayout<'_>) -> Out {
 fn split_node(layout: &NodeLayout<'_>) -> Shape {
     match layout {
         NodeLayout::Fragment(layout) => fragment(layout),
-        NodeLayout::Template(_) | NodeLayout::Component(_) => node(layout),
+        NodeLayout::Template(_) | NodeLayout::Component(_) | NodeLayout::Native(_) => node(layout),
     }
 }
 

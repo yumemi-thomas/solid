@@ -22,8 +22,17 @@ use solid_syntax::Module;
 use crate::PassCx;
 
 pub(super) fn run<'a>(options: &DomOptions<'_>, module: &mut Module<'a>, cx: &mut PassCx<'a, '_>) {
+    splice(&DomEmitter::new(options), module, cx);
+}
+
+/// Lays out every root with `emitter` (the DOM's or the universal mode's), then splices them.
+pub(super) fn splice<'a>(
+    emitter: &DomEmitter<'_>,
+    module: &mut Module<'a>,
+    cx: &mut PassCx<'a, '_>,
+) {
+    let options = emitter.options;
     let plans = cx.plans.expect("the jsx pass reads the plans");
-    let emitter = DomEmitter::new(options);
     let taken = cx.facts.taken_names();
     let is_taken = |name: &str| taken.contains(name);
     let mut names = Names::new(&is_taken);
@@ -49,6 +58,7 @@ pub(super) fn run<'a>(options: &DomOptions<'_>, module: &mut Module<'a>, cx: &mu
         memo: memo.as_deref(),
         spliced: 0,
         captures: Captures::of(&layout),
+        universal: emitter.is_universal(),
     };
     splicer.visit_program(&mut module.program);
     debug_assert_eq!(splicer.spliced, plans.roots.len(), "every root is spliced");
@@ -116,6 +126,10 @@ struct Splicer<'a, 'f> {
     memo: Option<&'f str>,
     spliced: usize,
     captures: Captures<'f>,
+    /// Universal output: a class property's value is lowered as any expression (the DOM's walk
+    /// lowers a root there in place spanned like the property, and an arrow's root body into
+    /// the arrow's block).
+    universal: bool,
 }
 
 impl<'a> Splicer<'a, '_> {
@@ -179,17 +193,27 @@ impl<'a> Splicer<'a, '_> {
         exported: bool,
     ) -> Vec<Statement<'a>> {
         let mut before = Vec::new();
+        // Whether each declarator still in `declaration` was a root built here.
+        let mut roots = Vec::with_capacity(declaration.declarations.len());
         let mut index = 0;
         while index < declaration.declarations.len() {
             let built = match &mut declaration.declarations[index].init {
                 Some(init) => self.take(init),
                 None => None,
             };
+            roots.push(built.is_some());
             if let Some(built) = built {
                 debug_assert!(matches!(built.site, RootSite::VarInit { .. }));
                 if index > 0 && !built.setup.is_empty() {
                     let mut split = ArenaVec::with_capacity_in(index, self.ast);
                     split.extend(declaration.declarations.drain(..index));
+                    // The statement is walked after this; the declarators split off are not, so
+                    // the roots inside the ones that are not roots themselves lower here.
+                    for (declarator, root) in split.iter_mut().zip(roots.drain(..index)) {
+                        if !root {
+                            self.visit_variable_declarator(declarator);
+                        }
+                    }
                     let split = VariableDeclaration::boxed(
                         declaration.span,
                         declaration.kind,
@@ -292,7 +316,14 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
 
     fn visit_expression(&mut self, expression: &mut Expression<'a>) {
         if let Some(built) = self.take(expression) {
-            debug_assert_eq!(built.site, RootSite::Expression);
+            debug_assert!(
+                built.site == RootSite::Expression
+                    || (self.universal
+                        && matches!(
+                            built.site,
+                            RootSite::ClassField { .. } | RootSite::ArrowClassField { .. }
+                        ))
+            );
             let (key, span) = (built.key, built.span);
             let value = self.in_place(built, span);
             *expression = self.wrapped(key, span, value);
@@ -329,6 +360,9 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
     }
 
     fn visit_property_definition(&mut self, property: &mut PropertyDefinition<'a>) {
+        if self.universal {
+            return walk_mut::walk_property_definition(self, property);
+        }
         let span = property.span;
         match &mut property.value {
             Some(value @ (Expression::JSXElement(_) | Expression::JSXFragment(_))) => {

@@ -8,7 +8,7 @@ use solid_plan::{
 };
 
 use crate::lower::Lowering;
-use crate::{ComponentLayout, FragmentLayout, HELPERS, Label, Refusal};
+use crate::{ComponentLayout, FragmentLayout, Label, Refusal};
 
 impl<'p> Lowering<'_, '_, '_, '_, 'p> {
     pub(crate) fn component(
@@ -19,11 +19,22 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         if let Callee::BuiltIn(name) = &component.callee {
             // Built-ins print after every helper, in the order they are first used.
             let module = self.emitter.options.module_name;
-            self.imports
-                .request(HELPERS.len() as u32, module, name, &format!("_${name}"));
+            self.imports.request(
+                self.emitter.built_in_rank(),
+                module,
+                name,
+                &format!("_${name}"),
+            );
         }
         let mut ref_ids = Vec::new();
         for prop in &component.props {
+            // Legacy's universal protocol names a ref it drops (one with no assignable target,
+            // or written without an expression) before it drops it.
+            if self.emitter.universal && (prop.is_dropped_ref() || prop.is_literal_ref()) {
+                self.request("applyRef");
+                self.names.fresh("_ref$");
+                continue;
+            }
             match prop {
                 PropEntry::Value {
                     form: PropForm::Condition(_),
@@ -124,6 +135,11 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         Ok(FragmentLayout {
             plan: fragment,
             children,
+            array_span: if self.emitter.universal {
+                fragment.span
+            } else {
+                fragment.array_span
+            },
         })
     }
 }
@@ -136,7 +152,11 @@ pub(crate) fn props_objects(component: &Component) -> (usize, bool) {
     let mut running = false;
     let mut forced = false;
     // The ref protocol drops a `ref` written without an expression.
-    for prop in component.props.iter().filter(|prop| !prop.is_literal_ref()) {
+    for prop in component
+        .props
+        .iter()
+        .filter(|prop| !prop.is_literal_ref() && !prop.is_dropped_ref())
+    {
         match prop {
             PropEntry::Spread { dynamic, .. } => {
                 objects += usize::from(running) + 1;

@@ -84,6 +84,7 @@ impl DomEmitter<'_> {
                     value,
                     span,
                     expression,
+                    ..
                 } => (
                     name,
                     *span,

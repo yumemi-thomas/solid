@@ -59,7 +59,7 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
             objects.push(Expression::new_object_expression(span, properties, ast));
         }
     };
-    for prop in &plan.props {
+    for prop in plan.props.iter().filter(|prop| !prop.is_dropped_ref()) {
         match prop {
             PropEntry::Bare { name, span } => {
                 let value = Expression::new_boolean_literal(*span, true, ast);
@@ -108,6 +108,7 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
                 let value = without_ts(cx.sources.take(*value));
                 running.push(match kind {
                     ComponentRef::Direct => init_property(ast, *span, "ref", value),
+                    ComponentRef::Dropped => unreachable!("a dropped ref is not written"),
                     ComponentRef::Call => {
                         let id = ref_ids.next().expect("a ref id for every call ref");
                         call_refs.push(id);

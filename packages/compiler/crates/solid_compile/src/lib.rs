@@ -4,7 +4,7 @@
 //! Each public function is one of the compiler's entry points, as a choice of passes.
 
 use oxc_allocator::Allocator;
-pub use solid_emit_dom::DomOptions;
+pub use solid_emit_dom::{DomOptions, UniversalOptions};
 pub use solid_emit_ssr::SsrOptions;
 pub use solid_kernel::location;
 pub use solid_kernel::{Diagnostic, Severity};
@@ -331,7 +331,7 @@ pub enum Transformed {
     Unsupported(Unsupported),
 }
 
-/// The JSX transform (`transform` with `generate: "dom"` or `"ssr"`), for the modules the
+/// The JSX transform (`transform` with `generate: "dom"`, `"ssr"` or `"universal"`), for the modules the
 /// rebuild implements. A parse error is the compile error the parser reports; a configuration
 /// failure (an unknown extension) is [`Transformed::Unsupported`], whose message legacy owns.
 pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transformed, Diagnostic> {
@@ -357,7 +357,7 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
         return Ok(Transformed::Output(Output::source(source)));
     }
     // The mode's options the plan reads, and when the transform learns a statement's bindings:
-    // the DOM after the statement, SSR before it.
+    // the DOM and universal after the statement, SSR before it.
     let (wrap_conditionals, memo_wrapper, module_name, collect_at) = match &options.generate {
         Generate::Dom(dom) => (
             dom.wrap_conditionals,
@@ -371,12 +371,20 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
             ssr.module_name,
             CollectAt::StatementStart,
         ),
+        Generate::Universal(universal) => (
+            universal.wrap_conditionals,
+            universal.memo_wrapper,
+            universal.module_name,
+            CollectAt::StatementEnd,
+        ),
     };
     let plan_options = PlanOptions {
         wrap_conditionals,
         built_ins: options.built_ins,
         lower_show: (options.lower_show && wrap_conditionals && memo_wrapper.is_some())
             .then_some(module_name),
+        universal: matches!(options.generate, Generate::Universal(_)),
+        memo_wrapper: memo_wrapper.is_some(),
     };
     // Refuse before analysis what the plan would refuse on syntax alone.
     let prechecked = match solid_plan::precheck(&module, &plan_options) {
@@ -392,6 +400,7 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
         generate: match &options.generate {
             Generate::Dom(dom) => Generate::Dom(DomOptions { ..*dom }),
             Generate::Ssr(ssr) => Generate::Ssr(SsrOptions { ..*ssr }),
+            Generate::Universal(universal) => Generate::Universal(*universal),
         },
     };
     let built_ins: Vec<&str> = options.built_ins.iter().map(String::as_str).collect();

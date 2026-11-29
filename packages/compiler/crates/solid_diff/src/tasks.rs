@@ -170,6 +170,12 @@ const DOM_ELEMENTS: &[&str] = &[
     "clipPath",
 ];
 
+/// The `jsx/universal` task's options, which its variants change one at a time.
+fn universal(options: &mut TransformOptions) {
+    options.generate = Some("universal".into());
+    options.module_name = Some("r-custom".into());
+}
+
 pub fn all_tasks() -> Vec<Task> {
     vec![
         // Modes.
@@ -184,10 +190,7 @@ pub fn all_tasks() -> Vec<Task> {
             o.generate = Some("ssr".into());
             o.hydratable = Some(true);
         }),
-        jsx("universal", |o| {
-            o.generate = Some("universal".into());
-            o.module_name = Some("r-custom".into());
-        }),
+        jsx("universal", universal),
         jsx("dynamic", |o| {
             o.generate = Some("dynamic".into());
             o.module_name = Some("r-custom".into());
@@ -294,6 +297,39 @@ pub fn all_tasks() -> Vec<Task> {
         jsx("universal/source-map", |o| {
             o.generate = Some("universal".into());
             o.source_map = Some(true);
+        }),
+        // Universal options with their own code paths, on the `r-custom` renderer.
+        jsx("universal/effect-wrapper-off", |o| {
+            universal(o);
+            o.effect_wrapper = either_bool(false);
+        }),
+        jsx("universal/effect-wrapper-named", |o| {
+            universal(o);
+            o.effect_wrapper = either_name("myEffect");
+        }),
+        jsx("universal/memo-wrapper-off", |o| {
+            universal(o);
+            o.memo_wrapper = either_bool(false);
+        }),
+        jsx("universal/memo-wrapper-named", |o| {
+            universal(o);
+            o.memo_wrapper = either_name("myMemo");
+        }),
+        jsx("universal/no-wrap-conditionals", |o| {
+            universal(o);
+            o.wrap_conditionals = Some(false);
+        }),
+        jsx("universal/static-marker", |o| {
+            universal(o);
+            o.static_marker = Some("@once".into());
+        }),
+        jsx("universal/built-ins", |o| {
+            universal(o);
+            o.built_ins = Some(vec!["For".into(), "Show".into()]);
+        }),
+        jsx("universal/lower-show-off", |o| {
+            universal(o);
+            o.lower_show = Some(false);
         }),
         jsx("unsupported-generate", |o| {
             o.generate = Some("bogus".into())
@@ -440,10 +476,15 @@ pub fn rebuild_coverage(task: &Task, input: &Input) -> Option<Coverage> {
         ..Default::default()
     };
     adjust(&mut options);
-    // DOM templates are `_$template(...)` calls, SSR ones `_tmpl$` strings; SSR calls a
-    // component without a helper, so a module compiled with JSX but no template calls one.
+    // DOM templates are `_$template(...)` calls, SSR ones `_tmpl$` strings, universal ones
+    // `createElement` calls; SSR calls a component without a helper, so a module compiled with
+    // JSX but no template calls one.
     let ssr = options.generate.as_deref() == Some("ssr");
-    let template = if ssr { "var _tmpl$" } else { "_$template(" };
+    let template = match options.generate.as_deref() {
+        Some("ssr") => "var _tmpl$",
+        Some("universal") => "_$createElement(",
+        _ => "_$template(",
+    };
     Some(
         match solidjs_compiler::rebuilt::transform_or_reason(&input.source, Some(&options)) {
             Err(reason) => Coverage::Fallback(reason),

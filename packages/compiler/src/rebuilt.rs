@@ -143,7 +143,7 @@ fn import_option(option: &DirectiveImportOption) -> solid_compile::ImportOption<
 
 /// The JSX transform on the rebuild, for the modules it implements: `None` when the module (or
 /// an option) is outside what is ported, and the caller must compile it with legacy.
-/// `generate: "dom"` and `"ssr"` are ported.
+/// `generate: "dom"`, `"ssr"` and `"universal"` are ported.
 pub fn try_transform(
     code: &str,
     options: Option<&TransformOptions>,
@@ -159,9 +159,10 @@ pub fn transform_or_reason(
 ) -> std::result::Result<Result<TransformResult>, &'static str> {
     let default = TransformOptions::default();
     let options = options.unwrap_or(&default);
-    let ssr = match options.generate.as_deref() {
-        None | Some("dom") => false,
-        Some("ssr") => true,
+    let (ssr, universal) = match options.generate.as_deref() {
+        None | Some("dom") => (false, false),
+        Some("ssr") => (true, false),
+        Some("universal") => (false, true),
         Some(_) => return Err("generate mode"),
     };
     let filename = options.filename.as_deref();
@@ -206,7 +207,14 @@ pub fn transform_or_reason(
     let module_name = options.module_name.as_deref().unwrap_or("@solidjs/web");
     let wrap_conditionals = options.wrap_conditionals.unwrap_or(true);
     let validate = options.validate.unwrap_or(true);
-    let generate = if ssr {
+    let generate = if universal {
+        solid_compile::Generate::Universal(solid_compile::UniversalOptions {
+            module_name,
+            effect_wrapper,
+            memo_wrapper,
+            wrap_conditionals,
+        })
+    } else if ssr {
         solid_compile::Generate::Ssr(solid_compile::SsrOptions {
             module_name,
             hydratable: options.hydratable.unwrap_or(false),

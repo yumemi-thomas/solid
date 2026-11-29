@@ -394,6 +394,8 @@ fn component(layout: &ComponentLayout<'_>) -> Out {
             }),
             PropEntry::Ref { value, kind, .. } => match kind {
                 ComponentRef::Direct => values.push(Out::source(*value)),
+                // Not written: its expression is not in the output.
+                ComponentRef::Dropped => {}
                 ComponentRef::Call => setup.push(Stmt::Var(Out::source(*value))),
                 ComponentRef::Assignable => {
                     values.push(Out::Function(Body::Statements(vec![Stmt::Var(

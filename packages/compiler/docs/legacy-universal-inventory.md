@@ -687,3 +687,37 @@ the component builders.
 Also add `jsx/universal/*` option tasks (at least effect-wrapper-off, memo-wrapper-off,
 no-wrap-conditionals, static-marker, built-ins) to `tasks.rs`, and `universal`/`dynamic`
 static-value checks to `--facts` (§6).
+
+## 12. Decisions (as built)
+
+- **Crate (§9.4):** option 1. Universal output is `solid_emit_dom::universal`, behind
+  `DomEmitter::universal`, sharing `Lowering`, `Sources`, the shapes and the `jsx` pass's DOM
+  splicer. The DOM-only options are off in the shared options (`UniversalOptions::shared`); the
+  helper ranks and the built-in rank come from the emitter (`DomEmitter::helper_rank`).
+- **Traversal (§2.3):** `Mode::Universal`; `Lower::lower` takes `inline: &mut dyn Inline<Self>`,
+  and the traversal's `State` no longer owns the emitter (every walk takes it as a parameter).
+  The fast path for modules without nested roots passes an `Inline` that has nothing to walk. The
+  TS-wrapped declarator beside a bare one is the plan fact `Plans::wrapped_beside_bare`, refused
+  by `traverse` in universal mode (the fast path included).
+- **Plan extensions (§9.2):** under `PlanOptions::universal`, the removed 1.x forms and `_hk` are
+  planned as ordinary attributes (`Element::removed` still names the first removed form). Always:
+  `AttrSlot::Event::dynamic`, `AttrSlot::Inline::text_span` (a string's literal span, for source
+  maps), `ComponentRef::Dropped` (the DOM and SSR skip it like a ref without an expression).
+- **§7, the lowered branches:** a child hole's condition reads its branches as lowered under
+  `PlanOptions::universal`: an element or component dynamic, a fragment by its value (0 children
+  static, 1 its child, more an array dynamic if a child is and no marker precedes the fragment); a
+  fragment's dynamic expression or spread child is a `memo` call (dynamic) or, without a memo
+  helper (`PlanOptions::memo_wrapper`), a thunk or a plain callee (static). Refused: a fragment
+  deeper inside a branch, JSX inside a fragment's child, another kind of callee without a memo
+  helper. The probe `universal-conditions-fragments.tsx` confirms §7 (unmemoized in universal,
+  memoized in the DOM).
+- **Quirks found while porting:** a component ref written without an expression (`ref`,
+  `ref="x"`) also names a `_ref$` and imports `applyRef` in universal; a class property's root is
+  an arrow called in place spanned like the element (the DOM spans it like the property).
+- **Harness:** `jsx/universal/*` variants for `effectWrapper` (off, named), `memoWrapper` (off,
+  named), `wrapConditionals` off, `staticMarker`, `builtIns`, `lowerShow` off. `--facts` checks
+  static values in universal and dynamic (`StatementEnd`) and answers universal's folded
+  attribute values; a read inside a function in JSX is binding collection, not the transform's.
+  `--coverage --why` lists `jsx/universal`.
+- **A DOM fix the probes found:** the DOM splicer never walked the declarators it split off
+  before a root's setup, so a TS-wrapped root among them stayed raw (`universal-declarators.tsx`).

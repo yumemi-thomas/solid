@@ -536,7 +536,7 @@ fn rebuilt_transform_falls_back_per_module() {
 
 /// The syntactic precheck only refuses what the plan builder refuses: on every input it rejects,
 /// building the plans after a full analysis is unsupported too, with the DOM's facts and with
-/// SSR's.
+/// SSR's, and for universal output.
 #[test]
 fn precheck_refuses_only_what_the_builder_refuses() {
     use solid_semantic::{CollectAt, Needs, Options};
@@ -546,6 +546,8 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         wrap_conditionals: true,
         built_ins: &built_ins,
         lower_show: Some("@solidjs/web"),
+        universal: false,
+        memo_wrapper: true,
     };
     let mut refused = 0;
     for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
@@ -559,8 +561,16 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         }
         refused += 1;
         let built_ins = solid_compile::DEFAULT_BUILT_INS;
-        // The DOM's static-value timing and SSR's.
-        for collect_at in [CollectAt::StatementEnd, CollectAt::StatementStart] {
+        // The DOM's static-value timing and SSR's, and the universal plan (the DOM's timing).
+        for (collect_at, universal) in [
+            (CollectAt::StatementEnd, false),
+            (CollectAt::StatementStart, false),
+            (CollectAt::StatementEnd, true),
+        ] {
+            let options = solid_plan::PlanOptions {
+                universal,
+                ..options.clone()
+            };
             let facts = solid_semantic::analyze(
                 &module,
                 Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
@@ -573,7 +583,7 @@ fn precheck_refuses_only_what_the_builder_refuses() {
             );
             assert!(
                 solid_plan::build(&module, &facts, &options).is_err(),
-                "precheck refused {:?}, the builder did not ({collect_at:?})",
+                "precheck refused {:?}, the builder did not ({collect_at:?}, universal {universal})",
                 input.path
             );
         }
@@ -619,6 +629,8 @@ fn dom_precheck_refuses_only_what_the_emitter_refuses() {
         wrap_conditionals: true,
         built_ins: &built_ins,
         lower_show: Some("@solidjs/web"),
+        universal: false,
+        memo_wrapper: true,
     };
     let mut refused = 0;
     for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
@@ -672,6 +684,8 @@ fn rebuilt_transform_compiles_real_nested_roots() {
         wrap_conditionals: true,
         built_ins: &built_ins,
         lower_show: Some("@solidjs/web"),
+        universal: false,
+        memo_wrapper: true,
     };
     let mut nested = 0;
     for input in inputs.iter().filter(|input| task.applies_to(input)) {
@@ -895,5 +909,63 @@ fn rebuilt_ssr_transform_probes() {
     assert_eq!(
         rebuild_coverage(&hoist_off, input).unwrap(),
         Coverage::Fallback("SSR setup a function body takes")
+    );
+}
+
+/// The rebuilt universal `transform` agrees with legacy, under every universal option variant,
+/// on every input it compiles.
+#[test]
+fn rebuilt_universal_transform_agrees() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    let inputs = solid_diff::inputs::discover();
+    let tasks: Vec<_> = all_tasks()
+        .into_iter()
+        .filter(|t| t.name.starts_with("jsx/universal"))
+        .collect();
+    assert_eq!(tasks.len(), 10);
+    std::thread::scope(|scope| {
+        for task in &tasks {
+            let inputs = &inputs;
+            scope.spawn(move || {
+                let mut compiled = 0;
+                for input in inputs.iter().filter(|input| task.applies_to(input)) {
+                    let coverage = rebuild_coverage(task, input).expect("a transform task");
+                    if matches!(coverage, Coverage::Fallback(_)) {
+                        continue;
+                    }
+                    assert_eq!(
+                        solid_diff::Rebuilt.run(task, input),
+                        Legacy.run(task, input),
+                        "{} on {:?}",
+                        task.name,
+                        input.path
+                    );
+                    compiled += 1;
+                }
+                eprintln!("{}: {compiled} inputs compiled", task.name);
+            });
+        }
+    });
+}
+
+/// What the rebuilt universal `transform` compiles and refuses, on its probes.
+#[test]
+fn rebuilt_universal_transform_probes() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    let inputs = solid_diff::inputs::discover();
+    let task = all_tasks()
+        .into_iter()
+        .find(|t| t.name == "jsx/universal")
+        .unwrap();
+    let coverage = |name: &str| {
+        let input = inputs
+            .iter()
+            .find(|input| input.path.ends_with(format!("probes/{name}")))
+            .unwrap_or_else(|| panic!("probe {name}"));
+        rebuild_coverage(&task, input).unwrap()
+    };
+    assert_eq!(
+        coverage("universal-conditions-fragments.tsx"),
+        Coverage::Fallback("universal root")
     );
 }

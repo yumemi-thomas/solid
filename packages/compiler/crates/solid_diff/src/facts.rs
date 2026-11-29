@@ -238,8 +238,8 @@ fn compare_input(
             _ => None,
         };
         let mut planned = planned_answers(&module.program, &facts, dom_elements.as_ref());
-        if dom_elements.is_some() {
-            folded_answers(&module, marker, &index, &mut planned);
+        if dom_elements.is_some() || *mode == "universal" {
+            folded_answers(&module, marker, *mode == "universal", &index, &mut planned);
         }
         let options = TransformOptions {
             filename: Some(input.filename.clone()),
@@ -256,7 +256,9 @@ fn compare_input(
             compare_props(input, &options, props, report);
         }
         let collect_at = match *mode {
-            "dom" | "dom-hydratable" | "dom/static-marker" => Some(CollectAt::StatementEnd),
+            "dom" | "dom-hydratable" | "dom/static-marker" | "universal" | "dynamic" => {
+                Some(CollectAt::StatementEnd)
+            }
             "ssr" | "ssr-hydratable" => Some(CollectAt::StatementStart),
             _ => None,
         };
@@ -453,6 +455,7 @@ fn planned_answers(
 fn folded_answers(
     module: &solid_syntax::Module<'_>,
     marker: &str,
+    universal: bool,
     index: &SpanIndex,
     answers: &mut FxHashMap<(u32, u32), Vec<(AstType, solid_semantic::Dynamic)>>,
 ) {
@@ -473,6 +476,8 @@ fn folded_answers(
         wrap_conditionals: true,
         built_ins: &owned,
         lower_show: Some("@solidjs/web"),
+        universal,
+        memo_wrapper: true,
     };
     let Ok(plans) = solid_plan::build(module, &facts, &options) else {
         return;
@@ -681,12 +686,19 @@ fn compare_values(
         },
     );
     let values = facts.static_values();
-    // Legacy also evaluates initializers as it learns their bindings; only reads inside JSX are
-    // the transform's.
-    let roots = jsx_spans(&module.program);
-    let in_jsx = |span: (u32, u32)| {
-        let after = roots.partition_point(|&(start, _)| start <= span.0);
-        after > 0 && span.1 <= roots[after - 1].1
+    // Legacy also evaluates initializers as it learns their bindings, in functions inside JSX
+    // too; only reads inside JSX outside any such function are the transform's.
+    let (roots, functions) = jsx_spans(&module.program);
+    let innermost = |spans: &[(u32, u32)], span: (u32, u32)| {
+        spans
+            .iter()
+            .filter(|&&(start, end)| start <= span.0 && span.1 <= end)
+            .map(|&(start, _)| start)
+            .max()
+    };
+    let in_jsx = |span: (u32, u32)| match innermost(&roots, span) {
+        Some(root) => innermost(&functions, span).is_none_or(|function| function < root),
+        None => false,
     };
     for (span, lookup) in lookups {
         if !in_jsx(span) {
@@ -754,18 +766,53 @@ fn compare_values(
 }
 
 /// The spans of the outermost JSX elements and fragments, sorted.
-fn jsx_spans(program: &oxc_ast::ast::Program<'_>) -> Vec<(u32, u32)> {
-    struct Roots(Vec<(u32, u32)>);
-    impl<'a> Visit<'a> for Roots {
+/// Spans, as `(start, end)`.
+type SpanList = Vec<(u32, u32)>;
+
+/// The spans of every JSX element and fragment, and of every function inside one.
+fn jsx_spans(program: &oxc_ast::ast::Program<'_>) -> (SpanList, SpanList) {
+    #[derive(Default)]
+    struct Spans {
+        roots: SpanList,
+        functions: SpanList,
+        /// Inside a root.
+        depth: u32,
+    }
+    impl<'a> Visit<'a> for Spans {
         fn visit_jsx_element(&mut self, element: &oxc_ast::ast::JSXElement<'a>) {
-            self.0.push((element.span.start, element.span.end));
+            self.roots.push((element.span.start, element.span.end));
+            self.depth += 1;
+            oxc_ast_visit::walk::walk_jsx_element(self, element);
+            self.depth -= 1;
         }
         fn visit_jsx_fragment(&mut self, fragment: &oxc_ast::ast::JSXFragment<'a>) {
-            self.0.push((fragment.span.start, fragment.span.end));
+            self.roots.push((fragment.span.start, fragment.span.end));
+            self.depth += 1;
+            oxc_ast_visit::walk::walk_jsx_fragment(self, fragment);
+            self.depth -= 1;
+        }
+        fn visit_function(
+            &mut self,
+            function: &oxc_ast::ast::Function<'a>,
+            flags: oxc_syntax::scope::ScopeFlags,
+        ) {
+            if self.depth > 0 {
+                self.functions
+                    .push((function.span.start, function.span.end));
+            }
+            oxc_ast_visit::walk::walk_function(self, function, flags);
+        }
+        fn visit_arrow_function_expression(
+            &mut self,
+            arrow: &oxc_ast::ast::ArrowFunctionExpression<'a>,
+        ) {
+            if self.depth > 0 {
+                self.functions.push((arrow.span.start, arrow.span.end));
+            }
+            oxc_ast_visit::walk::walk_arrow_function_expression(self, arrow);
         }
     }
-    let mut roots = Roots(Vec::new());
-    roots.visit_program(program);
-    roots.0.sort_unstable();
-    roots.0
+    let mut spans = Spans::default();
+    spans.visit_program(program);
+    (spans.roots, spans.functions)
 }
