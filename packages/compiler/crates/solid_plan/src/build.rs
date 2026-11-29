@@ -21,9 +21,9 @@ use solid_syntax::Module;
 use crate::confident::{ConfidentValue, evaluate_confident};
 use crate::text::{decode_jsx_attribute_entities, trim_jsx_text};
 use crate::{
-    AttrSlot, ChildrenSource, Condition, Confident, Element, ElementFlags, ExprRef, Hole,
-    InlineValue, Insert, InsertKind, PlanExpr, PlanNode, PlanOptions, Plans, Root, RootKey,
-    RootSite, Unsupported,
+    AttrSlot, BoundHandler, ChildrenSource, Condition, Confident, Element, ElementFlags, ExprRef,
+    Handler, Hole, InlineValue, Insert, InsertKind, PlanExpr, PlanNode, PlanOptions, Plans,
+    RefKind, RefShape, Root, RootKey, RootSite, Unsupported, WriteKind,
 };
 
 /// The plans of every JSX root of `module`, or the first construct outside what is implemented.
@@ -196,21 +196,31 @@ impl Builder<'_> {
             if name == "_hk" {
                 continue;
             }
-            let value = match &attribute.value {
-                None => InlineValue::Bare,
+            let span = attribute.span;
+            let (value, expression) = match &attribute.value {
+                None => (InlineValue::Bare, None),
                 Some(JSXAttributeValue::StringLiteral(literal)) => {
                     let text = literal
                         .value
                         .as_str()
                         .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
-                    InlineValue::Text(decode_jsx_attribute_entities(text))
+                    (InlineValue::Text(decode_jsx_attribute_entities(text)), None)
                 }
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
                     let Some(expression) = container.expression.as_expression() else {
                         // Empty containers are dropped.
                         continue;
                     };
-                    InlineValue::Folded(self.fold(expression)?)
+                    match self.fold(expression)? {
+                        Some((folded, literal)) => (
+                            InlineValue::Folded(folded),
+                            Some((ExprRef(expression.node_id()), literal)),
+                        ),
+                        None => {
+                            attrs.push(self.runtime_attribute(name, expression, span)?);
+                            continue;
+                        }
+                    }
                 }
                 Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
                     return Err(Unsupported::new(attribute.span, "JSX attribute value"));
@@ -219,8 +229,12 @@ impl Builder<'_> {
             attrs.push(AttrSlot::Inline {
                 name,
                 value,
-                span: attribute.span,
+                span,
+                expression,
             });
+        }
+        if tag == "input" {
+            flags.maybe_checkable = input_may_be_checkable(&opening.attributes);
         }
         if tag.contains('-') {
             flags.custom_element = true;
@@ -410,30 +424,161 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// An attribute expression's compile-time value (Babel's `evaluateAndInline`).
-    fn fold(&self, expression: &Expression<'_>) -> Result<Confident, Unsupported> {
+    /// An attribute expression's compile-time value (Babel's `evaluateAndInline`), and whether
+    /// it was a literal as written; `None` when it is written at runtime.
+    fn fold(&self, expression: &Expression<'_>) -> Result<Option<(Confident, bool)>, Unsupported> {
         let span = expression.span();
+        self.check_expression(expression, span)?;
         match expression {
             Expression::StringLiteral(literal) => literal
                 .value
                 .as_str()
-                .map(|text| Confident::Str(text.to_owned()))
+                .map(|text| Some((Confident::Str(text.to_owned()), true)))
                 .ok_or_else(|| Unsupported::new(span, "lone surrogate")),
-            Expression::NumericLiteral(literal) => Ok(Confident::Num(literal.value)),
-            Expression::BooleanLiteral(literal) => Ok(Confident::Bool(literal.value)),
+            Expression::NumericLiteral(literal) => Ok(Some((Confident::Num(literal.value), true))),
+            Expression::BooleanLiteral(literal) => Ok(Some((Confident::Bool(literal.value), true))),
+            Expression::NullLiteral(_) => Ok(None),
+            // Babel folds the property values of an object in place.
+            Expression::ObjectExpression(_) => Err(Unsupported::new(span, "object attribute")),
             _ => {
                 let lookup = Lookup::new(self.values);
                 let value = evaluate_confident(expression, &lookup);
                 lookup.check(span)?;
-                match value {
-                    Some(ConfidentValue::Str(text)) => Ok(Confident::Str(text)),
-                    Some(ConfidentValue::Num(value)) => Ok(Confident::Num(value)),
-                    Some(ConfidentValue::Bool(value)) => Ok(Confident::Bool(value)),
-                    Some(ConfidentValue::Nullish | ConfidentValue::Object) | None => {
-                        Err(Unsupported::new(span, "dynamic attribute"))
-                    }
+                Ok(match value {
+                    Some(ConfidentValue::Str(text)) => Some((Confident::Str(text), false)),
+                    Some(ConfidentValue::Num(value)) => Some((Confident::Num(value), false)),
+                    Some(ConfidentValue::Bool(value)) => Some((Confident::Bool(value), false)),
+                    Some(ConfidentValue::Nullish | ConfidentValue::Object) | None => None,
+                })
+            }
+        }
+    }
+
+    /// An attribute written at runtime: a ref, an event handler, or a write.
+    fn runtime_attribute(
+        &self,
+        name: String,
+        expression: &Expression<'_>,
+        span: Span,
+    ) -> Result<AttrSlot, Unsupported> {
+        let value = PlanExpr::Source(ExprRef(expression.node_id()));
+        if name == "ref" {
+            return Ok(AttrSlot::Ref(RefShape {
+                value,
+                kind: self.ref_kind(expression)?,
+                span,
+            }));
+        }
+        if is_event_name(&name) {
+            let resolvable = match expression {
+                Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => true,
+                Expression::Identifier(identifier) => self
+                    .binding(identifier)?
+                    .is_some_and(|binding| binding.is_function),
+                _ => false,
+            };
+            let bound = match expression {
+                Expression::ArrayExpression(array) => array
+                    .elements
+                    .first()
+                    .and_then(ArrayExpressionElement::as_expression)
+                    .map(|handler| BoundHandler {
+                        handler_plain: is_plain_handler(handler),
+                        data_plain: array
+                            .elements
+                            .get(1)
+                            .and_then(ArrayExpressionElement::as_expression)
+                            .map(is_plain_handler),
+                    }),
+                _ => None,
+            };
+            return Ok(AttrSlot::Event {
+                name,
+                handler: Handler {
+                    value,
+                    data: None,
+                    resolvable,
+                    plain: is_plain_handler(expression),
+                    bound,
+                },
+                delegated: false,
+                span,
+            });
+        }
+        if name == "class"
+            && let Expression::ArrayExpression(array) = expression
+            && array
+                .elements
+                .iter()
+                .any(|element| matches!(element, ArrayExpressionElement::ObjectExpression(_)))
+        {
+            return Err(Unsupported::new(span, "class array"));
+        }
+        let dynamic = self.dynamic(expression)?;
+        let lookup = Lookup::new(self.values);
+        let confident = evaluate_confident(expression, &lookup).is_some();
+        lookup.check(span)?;
+        Ok(AttrSlot::Write {
+            name,
+            value,
+            kind: WriteKind::Attribute,
+            dynamic: dynamic.is_dynamic(false, false),
+            span,
+            marked: dynamic.marked,
+            confident,
+            fresh: is_fresh_value(expression),
+            null: matches!(expression, Expression::NullLiteral(_)),
+        })
+    }
+
+    /// How a `ref` applies, through `!` and `as` (which it drops).
+    fn ref_kind(&self, mut expression: &Expression<'_>) -> Result<RefKind, Unsupported> {
+        loop {
+            expression = match expression {
+                Expression::TSNonNullExpression(inner) => &inner.expression,
+                Expression::TSAsExpression(inner) => &inner.expression,
+                _ => break,
+            };
+        }
+        Ok(match expression {
+            Expression::ArrowFunctionExpression(_)
+            | Expression::FunctionExpression(_)
+            | Expression::ArrayExpression(_) => RefKind::Callable,
+            Expression::Identifier(identifier) => {
+                if self
+                    .binding(identifier)?
+                    .is_some_and(|binding| binding.is_const)
+                {
+                    RefKind::Callable
+                } else {
+                    RefKind::Assignable
                 }
             }
+            Expression::StaticMemberExpression(member)
+                if !member.optional || matches!(member.object, Expression::Identifier(_)) =>
+            {
+                RefKind::Assignable
+            }
+            Expression::ComputedMemberExpression(member) if !member.optional => RefKind::Assignable,
+            // Legacy has no assignment for these and fails.
+            Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_) => {
+                return Err(Unsupported::new(expression.span(), "optional member ref"));
+            }
+            _ => RefKind::Other,
+        })
+    }
+
+    /// The binding an identifier of the root sees (no module-constant fallback).
+    fn binding(
+        &self,
+        identifier: &IdentifierReference<'_>,
+    ) -> Result<Option<&solid_semantic::BindingFacts>, Unsupported> {
+        match self.values.get(identifier.node_id()) {
+            Some(Visible::Unknown) | None => Err(Unsupported::new(
+                identifier.span,
+                "binding the transform may not see",
+            )),
+            Some(visible) => Ok(visible.binding()),
         }
     }
 }
@@ -537,6 +682,87 @@ impl<'a> Visit<'a> for FindThis {
     }
     fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
     fn visit_class(&mut self, _: &Class<'a>) {}
+}
+
+/// An event handler that reads nothing when it is bound (dev mode wraps the others).
+fn is_plain_handler(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression,
+        Expression::Identifier(_)
+            | Expression::ArrowFunctionExpression(_)
+            | Expression::FunctionExpression(_)
+            | Expression::StringLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::BigIntLiteral(_)
+            | Expression::RegExpLiteral(_)
+            | Expression::TemplateLiteral(_)
+    )
+}
+
+/// A value that cannot hold a proxy (Babel's `wrapReadShallow` exemption).
+fn is_fresh_value(expression: &Expression<'_>) -> bool {
+    match expression {
+        Expression::StringLiteral(_)
+        | Expression::TemplateLiteral(_)
+        | Expression::BinaryExpression(_)
+        | Expression::ObjectExpression(_) => true,
+        Expression::ArrayExpression(array) => array.elements.iter().all(|element| {
+            matches!(
+                element,
+                ArrayExpressionElement::StringLiteral(_)
+                    | ArrayExpressionElement::TemplateLiteral(_)
+                    | ArrayExpressionElement::ObjectExpression(_)
+            )
+        }),
+        _ => false,
+    }
+}
+
+/// `onX` with an upper-case `X`.
+fn is_event_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() > 2 && bytes[0] == b'o' && bytes[1] == b'n' && bytes[2].is_ascii_uppercase()
+}
+
+/// Whether an `<input>` may be a checkbox or radio: its `type` is missing (a text input), a
+/// string naming another kind, or anything the compiler cannot read (an expression, a
+/// namespaced `type`, a spread), which counts as possibly checkable.
+fn input_may_be_checkable(attributes: &[JSXAttributeItem<'_>]) -> bool {
+    let mut checkable = false;
+    for attribute in attributes {
+        let JSXAttributeItem::Attribute(attribute) = attribute else {
+            return true;
+        };
+        match &attribute.name {
+            JSXAttributeName::NamespacedName(name) => {
+                if name.name.name == "type" {
+                    return true;
+                }
+            }
+            JSXAttributeName::Identifier(name) => {
+                if name.name != "type" {
+                    continue;
+                }
+                let literal = match &attribute.value {
+                    None => None,
+                    Some(JSXAttributeValue::StringLiteral(literal)) => literal.value.as_str(),
+                    Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                        match &container.expression {
+                            JSXExpression::StringLiteral(literal) => literal.value.as_str(),
+                            _ => return true,
+                        }
+                    }
+                    Some(_) => return true,
+                };
+                checkable = literal.is_some_and(|value| {
+                    value.eq_ignore_ascii_case("checkbox") || value.eq_ignore_ascii_case("radio")
+                });
+            }
+        }
+    }
+    checkable
 }
 
 /// Whether the raw sibling before `index` is a non-empty expression container.

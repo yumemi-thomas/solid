@@ -150,6 +150,8 @@ pub struct ElementFlags {
     pub custom_element: bool,
     /// `<img>` or `<iframe>` with a `loading` attribute.
     pub lazy_media: bool,
+    /// An `<input>` that may be a checkbox or radio: its `type` is not a known other kind.
+    pub maybe_checkable: bool,
     /// `a[href]` or `form[action]`: claimed at creation by the element-claim contract.
     pub claim_target: bool,
     /// An attribute written as an expression container whose expression is not a string or
@@ -179,14 +181,28 @@ pub enum AttrSlot {
         name: String,
         value: InlineValue,
         span: Span,
+        /// The container expression it came from, and whether that was a literal as written
+        /// (a mode that writes the value at runtime moves it; a folded value is rebuilt).
+        expression: Option<(ExprRef, bool)>,
     },
     /// Written at runtime, once or in an effect.
     Write {
         name: String,
         value: PlanExpr,
         kind: WriteKind,
+        /// The value reads something reactive (tags do not count).
         dynamic: bool,
         span: Span,
+        /// A static-marker comment precedes the value.
+        marked: bool,
+        /// The value evaluates at compile time to something no template holds (`null`,
+        /// `undefined`, an object or array of known values).
+        confident: bool,
+        /// A string, template, binary, object, or array of those: a value that cannot be a
+        /// proxy, so a `class`/`style` effect reads it as it is.
+        fresh: bool,
+        /// The value is `null`.
+        null: bool,
     },
     Event {
         name: String,
@@ -232,6 +248,19 @@ pub struct Handler {
     pub value: PlanExpr,
     /// The bound data of `onClick={[handler, data]}`.
     pub data: Option<PlanExpr>,
+    /// A function expression, or a name bound to a function: attached without a wrapper.
+    pub resolvable: bool,
+    /// An identifier, function or literal: it reads nothing when the handler is bound.
+    pub plain: bool,
+    /// `[handler, data]`: whether each part is plain.
+    pub bound: Option<BoundHandler>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoundHandler {
+    pub handler_plain: bool,
+    /// `None` without a data element.
+    pub data_plain: Option<bool>,
 }
 
 #[derive(Debug)]

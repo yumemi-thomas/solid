@@ -3,14 +3,12 @@
 
 use oxc_span::Span;
 use solid_kernel::{Imports, Names};
-use solid_plan::{
-    AttrSlot, Confident, Element, Hole, InlineValue, Insert, InsertKind, PlanNode, Unsupported,
-};
+use solid_plan::{Element, Hole, Insert, InsertKind, PlanNode, Unsupported};
 
 use crate::html::*;
 use crate::{
-    Declaration, DomEmitter, InsertCall, Label, Marker, Operation, Refusal, RootLayout, Shape,
-    Walk, helper_rank,
+    Declaration, DeclarationInit, DomEmitter, EffectSlot, InsertCall, Label, Marker, Operation,
+    Refusal, RootLayout, Shape, Walk, helper_rank,
 };
 
 /// Where an element sits, for closing-tag omission.
@@ -55,26 +53,19 @@ impl TemplateHtml {
     }
 }
 
-/// An attribute value as the DOM attribute planning moves it around.
-enum PlanValue<'p> {
-    None,
-    Literal(String),
-    Folded(&'p Confident),
-}
-
-struct PlannedAttribute<'p> {
-    key: String,
-    value: PlanValue<'p>,
-}
-
 /// The state of laying out one root.
 pub(crate) struct Lowering<'e, 'o, 'n, 't> {
-    emitter: &'e DomEmitter<'o>,
-    names: &'n mut Names<'t>,
-    imports: &'n mut Imports,
-    source: &'e str,
-    declarations: Vec<Declaration>,
-    operations: Vec<Operation>,
+    pub(crate) emitter: &'e DomEmitter<'o>,
+    pub(crate) names: &'n mut Names<'t>,
+    pub(crate) imports: &'n mut Imports,
+    pub(crate) source: &'e str,
+    pub(crate) declarations: Vec<Declaration>,
+    pub(crate) operations: Vec<Operation>,
+    /// The root's dynamic attribute bindings, for its one effect.
+    pub(crate) effect_slots: Vec<EffectSlot>,
+    /// Claim targets with a binding, claimed at the effect's tail.
+    pub(crate) claims: Vec<String>,
+    pub(crate) delegated_events: &'n mut Vec<String>,
     /// The last positional walk of the current parent, and its child index.
     last_walk: Option<(String, usize)>,
     /// A walk name a hole claimed as its marker, for the next template child to declare.
@@ -88,6 +79,7 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
         emitter: &'e DomEmitter<'o>,
         names: &'n mut Names<'t>,
         imports: &'n mut Imports,
+        delegated_events: &'n mut Vec<String>,
         source: &'e str,
     ) -> Self {
         Self {
@@ -97,13 +89,16 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
             source,
             declarations: Vec::new(),
             operations: Vec::new(),
+            effect_slots: Vec::new(),
+            claims: Vec::new(),
+            delegated_events,
             last_walk: None,
             pending_walk: None,
             dropped: 0,
         }
     }
 
-    fn request(&mut self, helper: &str) {
+    pub(crate) fn request(&mut self, helper: &str) {
         let module = self.emitter.options.module_name;
         self.imports
             .request(helper_rank(helper), module, helper, &format!("_${helper}"));
@@ -119,17 +114,19 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
         let wrapper = xml_wrapper(element);
         let skip_xmlns = wrapper.is_some() || tag == "svg" || tag == "math";
         let mut template = TemplateHtml::open(tag);
-        if !self
-            .emitter
-            .attributes(element, skip_xmlns, true, &mut template.html)?
-        {
-            return Err(Unsupported::new(element.span, "runtime attribute").into());
-        }
-        self.element_operations(element, &element_id)?;
+        let placeholder =
+            self.element_attributes(element, &element_id, skip_xmlns, &mut template.html)?;
+        self.owner_context(element, &element_id);
         template.push_both(">");
-        if !is_void_element(tag) && tag != "noscript" {
-            self.children(element, &element_id, &CloseContext::root(), &mut template)?;
+        if !is_void_element(tag) {
+            if placeholder && !element.flags.has_jsx_children {
+                // A dynamic `textContent` writes into a single-space text node.
+                template.html.push(' ');
+            } else if tag != "noscript" {
+                self.children(element, &element_id, &CloseContext::root(), &mut template)?;
+            }
         }
+        self.effect();
         if self.emitter.should_close(tag, &CloseContext::root()) {
             push_close(&mut template.html, tag);
         }
@@ -153,15 +150,8 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
         ))
     }
 
-    /// The creation-time operations of an element with static attributes: the element claim of
-    /// an `a[href]`/`form[action]`, then the custom-element owner.
-    fn element_operations(&mut self, element: &Element, element_id: &str) -> Result<(), Refusal> {
-        if element.flags.claim_target {
-            self.operations.push(Operation::ClaimElement {
-                element: element_id.to_owned(),
-            });
-            self.request("claimElement");
-        }
+    /// The custom-element owner context, right after the attribute operations.
+    fn owner_context(&mut self, element: &Element, element_id: &str) {
         if self.emitter.captures_owner(element) {
             self.operations.push(Operation::OwnerContext {
                 element: element_id.to_owned(),
@@ -169,7 +159,6 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
             });
             self.request("getOwner");
         }
-        Ok(())
     }
 
     /// The children of an element with its own reference: template text and elements, the
@@ -293,7 +282,7 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
                             self.declarations.push(Declaration {
                                 name: name.clone(),
                                 span: element.span,
-                                lookup,
+                                init: DeclarationInit::Walk(lookup),
                             });
                             self.last_walk = Some((name, node_index));
                             node_index += 1;
@@ -336,7 +325,7 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
             self.declarations.push(Declaration {
                 name: name.clone(),
                 span: element.span,
-                lookup,
+                init: DeclarationInit::Walk(lookup),
             });
             self.last_walk = Some((name, *node_index));
             *node_index += 1;
@@ -345,7 +334,7 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
 
     /// A positional walk: from the parent's last walk when there is one before `index`, else
     /// `parent.firstChild.nextSibling...`.
-    fn walk(&self, span: Span, parent: &str, index: usize) -> Walk {
+    pub(crate) fn walk(&self, span: Span, parent: &str, index: usize) -> Walk {
         match &self.last_walk {
             Some((name, walk_index)) if *walk_index < index => Walk {
                 span,
@@ -374,7 +363,7 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
         self.declarations.push(Declaration {
             name: name.clone(),
             span: element.span,
-            lookup,
+            init: DeclarationInit::Walk(lookup),
         });
         self.last_walk = Some((name.clone(), *node_index));
         *node_index += 1;
@@ -512,15 +501,13 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
             .unwrap_or_else(|| self.names.fresh("_el$"));
         let position = self.declarations.len();
         let mut template = TemplateHtml::open(tag);
-        if !self
-            .emitter
-            .attributes(element, false, true, &mut template.html)?
-        {
-            return Err(Unsupported::new(element.span, "runtime attribute").into());
-        }
-        self.element_operations(element, &element_id)?;
+        let placeholder =
+            self.element_attributes(element, &element_id, false, &mut template.html)?;
+        self.owner_context(element, &element_id);
         template.push_both(">");
-        if tag != "noscript" {
+        if placeholder && !element.flags.has_jsx_children {
+            template.html.push(' ');
+        } else if tag != "noscript" {
             self.children(element, &element_id, context, &mut template)?;
         }
         if self.emitter.should_close(tag, context) {
@@ -536,7 +523,7 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
             Declaration {
                 name: element_id.clone(),
                 span: element.span,
-                lookup,
+                init: DeclarationInit::Walk(lookup),
             },
         );
         Ok(element_id)
@@ -656,26 +643,34 @@ fn prune_unused_walks(
     let mut read: Vec<&str> = Vec::new();
     for operation in operations {
         match operation {
-            Operation::ClaimElement { element } | Operation::OwnerContext { element, .. } => {
-                read.push(element)
-            }
+            Operation::ClaimElement { element }
+            | Operation::OwnerContext { element, .. }
+            | Operation::Write(crate::WriteCall { element, .. })
+            | Operation::Event(crate::EventCall { element, .. })
+            | Operation::Ref(crate::RefCall { element, .. }) => read.push(element),
             Operation::Insert(call) => {
                 read.push(&call.parent);
                 if let Some(Marker::Node(name)) = &call.marker {
                     read.push(name);
                 }
             }
+            Operation::Effect(effect) => {
+                read.extend(effect.slots.iter().map(|slot| slot.element.as_str()));
+                read.extend(effect.claims.iter().map(String::as_str));
+                read.extend(effect.owner.as_deref());
+            }
         }
     }
     let mut read: Vec<String> = read.into_iter().map(str::to_owned).collect();
     let mut kept = Vec::with_capacity(declarations.len());
     for declaration in declarations.into_iter().rev() {
-        let single_hop =
-            usize::from(declaration.lookup.first_child) + declaration.lookup.siblings == 1;
-        if single_hop && !read.contains(&declaration.name) {
-            continue;
+        if let DeclarationInit::Walk(walk) = &declaration.init {
+            let single_hop = usize::from(walk.first_child) + walk.siblings == 1;
+            if single_hop && !read.contains(&declaration.name) {
+                continue;
+            }
+            read.push(walk.base.clone());
         }
-        read.push(declaration.lookup.base.clone());
         kept.push(declaration);
     }
     kept.reverse();
@@ -702,7 +697,7 @@ impl DomEmitter<'_> {
             return Ok(None);
         }
         let mut template = TemplateHtml::open(tag);
-        if !self.attributes(element, false, false, &mut template.html)? {
+        if !self.static_attributes(element, &mut template.html)? {
             return Ok(None);
         }
         template.push_both(">");
@@ -750,86 +745,6 @@ impl DomEmitter<'_> {
             push_close(&mut template.closed, tag);
         }
         Ok(Some(template))
-    }
-
-    /// Writes an element's attributes into its markup: the DOM attribute planning (special-case
-    /// properties, `$key`, `xmlns` on namespace roots, dedupe, static style merging), then each
-    /// attribute's disposition. `false` when one would be written at runtime.
-    fn attributes(
-        &self,
-        element: &Element,
-        skip_xmlns: bool,
-        drops_text_content: bool,
-        html: &mut String,
-    ) -> Result<bool, Refusal> {
-        let mut plans = Vec::with_capacity(element.attrs.len());
-        for slot in &element.attrs {
-            let (name, value) = match slot {
-                AttrSlot::Inline { name, value, .. } => (name, value),
-                AttrSlot::Write { .. } | AttrSlot::Event { .. } | AttrSlot::Ref(_) => {
-                    return Ok(false);
-                }
-            };
-            // `$key` is server markup identity; client-owned DOM drops it.
-            if name == "$key" || (skip_xmlns && name == "xmlns") {
-                continue;
-            }
-            plans.push(PlannedAttribute {
-                key: name.clone(),
-                value: match value {
-                    InlineValue::Bare => PlanValue::None,
-                    InlineValue::Text(text) => PlanValue::Literal(text.clone()),
-                    InlineValue::Folded(folded) => PlanValue::Folded(folded),
-                },
-            });
-        }
-        if !special_case_properties(&element.tag, &mut plans) {
-            return Ok(false);
-        }
-        dedupe(&mut plans);
-        if plans.iter().any(|plan| plan.key == "style") {
-            if !self.options.inline_styles {
-                return Ok(false);
-            }
-            merge_static_styles(&mut plans);
-        }
-        let has_children = element.flags.has_jsx_children;
-        let mut pending = Vec::with_capacity(plans.len());
-        for plan in &plans {
-            // Explicit JSX children win over `textContent` on an element with a reference.
-            if drops_text_content && has_children && plan.key == "textContent" {
-                continue;
-            }
-            let reserved = plan.key.starts_with("prop:");
-            let runtime = reserved
-                || is_child_property(&plan.key)
-                || (element.tag == "select" && plan.key == "value");
-            let value = match &plan.value {
-                PlanValue::None if !reserved => None,
-                PlanValue::Literal(text) if !runtime => Some(text.clone()),
-                PlanValue::Folded(Confident::Bool(true)) if !reserved => None,
-                PlanValue::Folded(Confident::Bool(false)) if !reserved => continue,
-                PlanValue::Folded(Confident::Str(text)) if !runtime => Some(text.clone()),
-                PlanValue::Folded(Confident::Num(value)) if !runtime => {
-                    Some(solid_semantic::static_value::format_number(*value))
-                }
-                PlanValue::None | PlanValue::Literal(_) | PlanValue::Folded(_) => return Ok(false),
-            };
-            pending.push((&plan.key, value));
-        }
-        for (key, value) in pending {
-            match value {
-                None => append_bare_attribute(html, key, self.options.omit_attribute_spacing),
-                Some(value) => append_attribute(
-                    html,
-                    key,
-                    &value,
-                    self.options.omit_quotes,
-                    self.options.omit_attribute_spacing,
-                ),
-            }
-        }
-        Ok(true)
     }
 
     fn should_close(&self, tag: &str, context: &CloseContext) -> bool {
@@ -932,79 +847,6 @@ fn leading_line_break(
         return Err(Unsupported::new(element.span, "entity in a leading pre line").into());
     }
     Ok(if html == "\n" { count } else { 0 })
-}
-
-/// The DOM attribute planning's special case for stateful properties (`input.value`,
-/// `video.muted`, ...): a literal default stays an attribute, renamed from its `default` form.
-/// `false` when it would become a `prop:` write or textarea content.
-fn special_case_properties(tag: &str, plans: &mut [PlannedAttribute<'_>]) -> bool {
-    let upper = tag.to_ascii_uppercase();
-    let properties: &[&str] = match upper.as_str() {
-        "INPUT" => &["value", "defaultValue", "checked", "defaultChecked"],
-        "SELECT" => &["value"],
-        "OPTION" => &["value", "selected", "defaultSelected"],
-        "TEXTAREA" => &["value", "defaultValue"],
-        "VIDEO" | "AUDIO" => &["muted", "defaultMuted"],
-        _ => return true,
-    };
-    let present: Vec<(&str, usize)> = properties
-        .iter()
-        .filter_map(|property| {
-            plans
-                .iter()
-                .position(|plan| plan.key == *property)
-                .map(|index| (*property, index))
-        })
-        .collect();
-    for &(property, index) in &present {
-        let default_key = format!("default{}{}", property[..1].to_uppercase(), &property[1..]);
-        let is_default =
-            property.contains("default") || !present.iter().any(|(other, _)| *other == default_key);
-        let attribute = property.replace("default", "").to_lowercase();
-        if !is_default || (upper == "TEXTAREA" && attribute == "value") {
-            return false;
-        }
-        if property != attribute {
-            plans[index].key = attribute;
-        }
-    }
-    true
-}
-
-/// The last attribute of a name wins (`ref` may repeat).
-fn dedupe(plans: &mut Vec<PlannedAttribute<'_>>) {
-    let mut seen: Vec<String> = Vec::new();
-    let mut kept = Vec::with_capacity(plans.len());
-    for plan in plans.drain(..).rev() {
-        if plan.key == "ref" || !seen.contains(&plan.key) {
-            seen.push(plan.key.clone());
-            kept.push(plan);
-        }
-    }
-    kept.reverse();
-    *plans = kept;
-}
-
-/// String `style` attributes merge into one, appended last; a folded style stays in place.
-fn merge_static_styles(plans: &mut Vec<PlannedAttribute<'_>>) {
-    let mut inlined = String::new();
-    plans.retain(|plan| {
-        if plan.key != "style" {
-            return true;
-        }
-        let PlanValue::Literal(text) = &plan.value else {
-            return true;
-        };
-        inlined.push_str(text.trim_end_matches(';'));
-        inlined.push(';');
-        false
-    });
-    if !inlined.is_empty() {
-        plans.push(PlannedAttribute {
-            key: "style".to_owned(),
-            value: PlanValue::Literal(inlined.trim_end_matches(';').to_owned()),
-        });
-    }
 }
 
 /// The owner tag a template-root SVG or MathML element is parsed under, by tag or `xmlns`.

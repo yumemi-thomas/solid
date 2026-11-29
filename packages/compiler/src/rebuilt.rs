@@ -186,6 +186,13 @@ pub fn transform_or_reason(
         Some(Either::B(name)) if name.is_empty() => None,
         Some(Either::B(name)) => Some(name.as_str()),
     };
+    let effect_wrapper = match &options.effect_wrapper {
+        None | Some(Either::A(true)) => Some("effect"),
+        Some(Either::A(false)) => None,
+        Some(Either::B(name)) if name.is_empty() => None,
+        Some(Either::B(name)) => Some(name.as_str()),
+    };
+    let delegated_events = options.delegated_events.as_deref().unwrap_or_default();
     let transform_options = solid_compile::TransformOptions {
         filename,
         require_import_source: options.require_import_source.as_deref(),
@@ -203,6 +210,10 @@ pub fn transform_or_reason(
             omit_last_closing_tag: options.omit_last_closing_tag.unwrap_or(true),
             validate: options.validate.unwrap_or(true),
             wrap_conditionals: options.wrap_conditionals.unwrap_or(true),
+            effect_wrapper,
+            dev,
+            delegate_events: options.delegate_events.unwrap_or(true),
+            delegated_events,
             memo_wrapper,
             binding_names: bindings,
             location_base: location_base.as_deref(),

@@ -415,6 +415,9 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-holes-values.tsx",
         "dom-holes-conditions.tsx",
         "dom-nested-references.tsx",
+        "dom-attrs-runtime.tsx",
+        "dom-attrs-events.tsx",
+        "dom-attrs-refs.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }

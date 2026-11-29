@@ -110,7 +110,10 @@ fn anything_dynamic_is_unsupported() {
         reason("function f() { return <p>{this.x}</p>; }"),
         "this in a root"
     );
-    assert_eq!(reason("const a = <p title={f()} />;"), "dynamic attribute");
+    assert_eq!(
+        reason("const a = <p title={{ a: 1 }} />;"),
+        "object attribute"
+    );
     assert_eq!(reason("const a = <p {...x} />;"), "spread attribute");
     assert_eq!(
         reason("const a = <p classList={{}} />;"),

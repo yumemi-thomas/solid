@@ -15,7 +15,12 @@ use rustc_hash::FxHashMap;
 use solid_kernel::Imports;
 use solid_plan::{Condition, Root};
 
-use crate::{Declaration, InsertCall, Layout, Marker, Operation, RootLayout, Shape};
+use crate::attrs::numbered_id;
+use crate::{
+    AttrValue, Declaration, DeclarationInit, EffectCall, EventCall, EventForm, InsertCall, Label,
+    Layout, Marker, Operation, RefCall, RootLayout, Shape, WriteShape,
+};
+use solid_plan::{Confident, RefKind};
 
 /// A root's hole expressions, moved out of its JSX, by node.
 pub type Sources<'a> = FxHashMap<NodeId, Expression<'a>>;
@@ -162,13 +167,40 @@ pub fn build_root<'a>(
                 Statement::new_expression_statement(span, assignment, ast)
             }
             Operation::Insert(insert) => insert_statement(ast, insert, memo, sources),
+            Operation::Write(write) => {
+                let value = attr_value(ast, write.span, &write.value, sources);
+                let element = identifier(ast, write.span, &write.element);
+                let write_expression =
+                    set_attr(ast, write.span, element, &write.shape, value, None);
+                Statement::new_expression_statement(write.span, write_expression, ast)
+            }
+            Operation::Event(event) => {
+                setup.extend(event_statements(ast, event, sources));
+                continue;
+            }
+            Operation::Ref(reference) => {
+                setup.extend(ref_statements(ast, reference, sources));
+                continue;
+            }
+            Operation::Effect(effect) => effect_statement(ast, effect, sources),
         });
     }
     (identifier(ast, span, element), setup)
 }
 
 fn walk_statement<'a>(ast: &AstBuilder<'a>, declaration: &Declaration) -> Statement<'a> {
-    let walk = &declaration.lookup;
+    let walk = match &declaration.init {
+        DeclarationInit::Walk(walk) => walk,
+        DeclarationInit::Owner => {
+            let owner = call(
+                ast,
+                SPAN,
+                identifier(ast, SPAN, "_$getOwner"),
+                ArenaVec::new_in(ast),
+            );
+            return var_statement(ast, SPAN, &declaration.name, owner);
+        }
+    };
     let mut lookup = identifier(ast, walk.span, &walk.base);
     if walk.first_child {
         lookup = member(ast, walk.span, lookup, "firstChild");
@@ -204,14 +236,7 @@ fn insert_statement<'a>(
         while arguments.len() < 4 {
             arguments.push(Argument::from(identifier(ast, span, "undefined")));
         }
-        let mut properties = ArenaVec::with_capacity_in(2, ast);
-        properties.push(string_property(ast, span, "name", &label.name));
-        if let Some(loc) = &label.loc {
-            properties.push(string_property(ast, span, "loc", loc));
-        }
-        arguments.push(Argument::from(Expression::new_object_expression(
-            span, properties, ast,
-        )));
+        arguments.push(Argument::from(label_object(ast, span, label)));
     }
     let call = call(ast, span, identifier(ast, span, "_$insert"), arguments);
     Statement::new_expression_statement(span, call, ast)
@@ -535,4 +560,742 @@ pub fn build_prelude<'a>(
         statements.push(var_statement(ast, span, &template.name, init));
     }
     statements
+}
+
+/// `{ name, loc }` for `sourceNames.bindings`.
+fn label_object<'a>(ast: &AstBuilder<'a>, span: Span, label: &Label) -> Expression<'a> {
+    let mut properties = ArenaVec::with_capacity_in(2, ast);
+    properties.push(string_property(ast, span, "name", &label.name));
+    if let Some(loc) = &label.loc {
+        properties.push(string_property(ast, span, "loc", loc));
+    }
+    Expression::new_object_expression(span, properties, ast)
+}
+
+fn string<'a>(ast: &AstBuilder<'a>, span: Span, value: &str) -> Expression<'a> {
+    Expression::new_string_literal(span, Str::from_str_in(value, ast), None, ast)
+}
+
+fn take<'a>(sources: &mut Sources<'a>, value: solid_plan::ExprRef) -> Expression<'a> {
+    sources
+        .remove(&value.0)
+        .expect("every runtime value was taken from the root")
+}
+
+/// The expression an attribute writes.
+fn attr_value<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    value: &AttrValue,
+    sources: &mut Sources<'a>,
+) -> Expression<'a> {
+    match value {
+        AttrValue::Source(source) => take(sources, *source),
+        AttrValue::Text(text) => string(ast, span, text),
+        AttrValue::True => Expression::new_boolean_literal(span, true, ast),
+        AttrValue::Folded(folded, source) => {
+            // A folded value replaces its expression, keeping its span.
+            let span = oxc_span::GetSpan::span(&take(sources, *source));
+            match folded {
+                Confident::Str(text) => string(ast, span, text),
+                Confident::Num(value) => Expression::new_numeric_literal(span, *value, None, ast),
+                Confident::Bool(value) => Expression::new_boolean_literal(span, *value, ast),
+            }
+        }
+    }
+}
+
+fn call_named<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    callee: &str,
+    arguments: Vec<Expression<'a>>,
+) -> Expression<'a> {
+    let mut list = ArenaVec::with_capacity_in(arguments.len(), ast);
+    list.extend(arguments.into_iter().map(Argument::from));
+    call(ast, span, identifier(ast, span, callee), list)
+}
+
+fn member_target<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    object: Expression<'a>,
+    name: &str,
+) -> AssignmentTarget<'a> {
+    AssignmentTarget::StaticMemberExpression(StaticMemberExpression::boxed(
+        span,
+        object,
+        IdentifierName::new(span, Ident::from_str_in(name, ast), ast),
+        false,
+        ast,
+    ))
+}
+
+fn assign<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    target: AssignmentTarget<'a>,
+    value: Expression<'a>,
+) -> Expression<'a> {
+    Expression::new_assignment_expression(span, AssignmentOperator::Assign, target, value, ast)
+}
+
+/// Babel's `setAttr` for a decided shape.
+fn set_attr<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    element: Expression<'a>,
+    shape: &WriteShape,
+    value: Expression<'a>,
+    prev: Option<Expression<'a>>,
+) -> Expression<'a> {
+    let coalesced = |value: Expression<'a>, coalesce: bool| {
+        if coalesce {
+            Expression::new_logical_expression(
+                span,
+                value,
+                LogicalOperator::Coalesce,
+                string(ast, span, ""),
+                ast,
+            )
+        } else {
+            value
+        }
+    };
+    match shape {
+        WriteShape::Style | WriteShape::ClassName => {
+            let helper = if *shape == WriteShape::Style {
+                "_$style"
+            } else {
+                "_$className"
+            };
+            let mut arguments = vec![element, value];
+            arguments.extend(prev);
+            call_named(ast, span, helper, arguments)
+        }
+        WriteShape::Data => assign(ast, span, member_target(ast, span, element, "data"), value),
+        WriteShape::SetProperty(name) => call_named(
+            ast,
+            span,
+            "_$setProperty",
+            vec![element, string(ast, span, name), value],
+        ),
+        WriteShape::Member { name, coalesce } => {
+            let value = coalesced(value, *coalesce);
+            assign(ast, span, member_target(ast, span, element, name), value)
+        }
+        WriteShape::Stateful { name, coalesce } => {
+            let value = coalesced(value, *coalesce);
+            call_named(
+                ast,
+                span,
+                "_$setStatefulProperty",
+                vec![element, string(ast, span, name), value],
+            )
+        }
+        WriteShape::SetAttributeNs { namespace, name } => call_named(
+            ast,
+            span,
+            "_$setAttributeNS",
+            vec![
+                element,
+                string(ast, span, namespace),
+                string(ast, span, name),
+                value,
+            ],
+        ),
+        WriteShape::SetAttribute(name) => call_named(
+            ast,
+            span,
+            "_$setAttribute",
+            vec![element, string(ast, span, name), value],
+        ),
+    }
+}
+
+/// `() => value` with a concise body.
+fn concise_thunk<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>) -> Expression<'a> {
+    let params = FormalParameters::boxed(
+        span,
+        FormalParameterKind::ArrowFormalParameters,
+        ArenaVec::new_in(ast),
+        None,
+        ast,
+    );
+    let statement = Statement::new_expression_statement(span, value, ast);
+    let body = FunctionBody::boxed(
+        span,
+        ArenaVec::new_in(ast),
+        ArenaVec::from_value_in(statement, ast),
+        ast,
+    );
+    let mut arrow = ArrowFunctionExpression::boxed(
+        span,
+        false,
+        None,
+        params,
+        None,
+        ArrowFunctionBody::FunctionBody(body),
+        ast,
+    );
+    // Concise: the single expression statement is the body.
+    let ArrowFunctionBody::FunctionBody(body) = &mut arrow.body else {
+        unreachable!("built with a function body");
+    };
+    let Some(Statement::ExpressionStatement(statement)) = body.statements.pop() else {
+        unreachable!("one expression statement");
+    };
+    arrow.body = ArrowFunctionBody::from(statement.unbox().expression);
+    Expression::ArrowFunctionExpression(arrow)
+}
+
+/// `_$strictHandler(() => handler)` in dev, for a handler that reads when bound.
+fn strict<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    handler: Expression<'a>,
+    wrap: bool,
+) -> Expression<'a> {
+    if !wrap {
+        return handler;
+    }
+    let thunk = concise_thunk(ast, span, handler);
+    call_named(ast, span, "_$strictHandler", vec![thunk])
+}
+
+fn parameter<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    pattern: BindingPattern<'a>,
+) -> FormalParameter<'a> {
+    FormalParameter::new(
+        span,
+        ArenaVec::new_in(ast),
+        pattern,
+        None,
+        None,
+        false,
+        None,
+        false,
+        false,
+        ast,
+    )
+}
+
+fn named_pattern<'a>(ast: &AstBuilder<'a>, span: Span, name: &str) -> BindingPattern<'a> {
+    BindingPattern::new_binding_identifier(span, Ident::from_str_in(name, ast), ast)
+}
+
+/// `(params) => { ...statements }`.
+fn arrow_with<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    params: Vec<FormalParameter<'a>>,
+    statements: Vec<Statement<'a>>,
+) -> Expression<'a> {
+    let mut items = ArenaVec::with_capacity_in(params.len(), ast);
+    items.extend(params);
+    let params = FormalParameters::boxed(
+        span,
+        FormalParameterKind::ArrowFormalParameters,
+        items,
+        None,
+        ast,
+    );
+    let mut body = ArenaVec::with_capacity_in(statements.len(), ast);
+    body.extend(statements);
+    let body = FunctionBody::boxed(span, ArenaVec::new_in(ast), body, ast);
+    Expression::new_arrow_function_expression(
+        span,
+        false,
+        None,
+        params,
+        None,
+        ArrowFunctionBody::FunctionBody(body),
+        ast,
+    )
+}
+
+fn event_statements<'a>(
+    ast: &AstBuilder<'a>,
+    event: &EventCall,
+    sources: &mut Sources<'a>,
+) -> Vec<Statement<'a>> {
+    let span = event.span;
+    let handler = take(sources, event.value);
+    let element = || identifier(ast, span, &event.element);
+    let statement = |expression| Statement::new_expression_statement(span, expression, ast);
+    let delegated = |property: String, value| {
+        statement(assign(
+            ast,
+            span,
+            member_target(ast, span, element(), &property),
+            value,
+        ))
+    };
+    let listener = |value| {
+        let callee = member(ast, span, element(), "addEventListener");
+        statement(call_with(
+            ast,
+            span,
+            callee,
+            vec![string(ast, span, &event.event), value],
+        ))
+    };
+    let helper = |value, delegated: bool| {
+        let mut arguments = vec![element(), string(ast, span, &event.event), value];
+        if delegated {
+            arguments.push(Expression::new_boolean_literal(span, true, ast));
+        }
+        statement(call_named(ast, span, "_$addEvent", arguments))
+    };
+    match &event.form {
+        EventForm::DelegatedBound { strict: wrap, data } => {
+            let (bound, data_value) = array_parts(handler);
+            let mut statements = vec![delegated(
+                format!("_$${}", event.event),
+                strict(ast, span, bound, *wrap),
+            )];
+            if let (Some(wrap), Some(data_value)) = (data, data_value) {
+                statements.push(delegated(
+                    format!("_$${}Data", event.event),
+                    strict(ast, span, data_value, *wrap),
+                ));
+            }
+            statements
+        }
+        EventForm::Delegated => vec![delegated(format!("_$${}", event.event), handler)],
+        EventForm::DelegatedHelper { strict: wrap } => {
+            vec![helper(strict(ast, span, handler, *wrap), true)]
+        }
+        EventForm::ListenerBound { data, strict: wrap } => {
+            let (bound, data_value) = array_parts(handler);
+            let value = match (data, data_value) {
+                (true, Some(data_value)) => {
+                    // `e => handler(data, e)`, the data read at dispatch.
+                    let call = call_with(
+                        ast,
+                        span,
+                        bound,
+                        vec![data_value, identifier(ast, span, "e")],
+                    );
+                    arrow_with(
+                        ast,
+                        span,
+                        vec![parameter(ast, span, named_pattern(ast, span, "e"))],
+                        vec![Statement::new_return_statement(span, Some(call), ast)],
+                    )
+                }
+                _ => strict(ast, span, bound, *wrap),
+            };
+            vec![listener(value)]
+        }
+        EventForm::Listener => vec![listener(handler)],
+        EventForm::Helper { strict: wrap } => {
+            vec![helper(strict(ast, span, handler, *wrap), false)]
+        }
+    }
+}
+
+/// `[handler, data]` taken apart.
+fn array_parts(value: Expression<'_>) -> (Expression<'_>, Option<Expression<'_>>) {
+    let Expression::ArrayExpression(array) = value else {
+        unreachable!("a bound handler is an array");
+    };
+    let mut elements = array.unbox().elements.into_iter();
+    let handler = elements
+        .next()
+        .and_then(element_expression)
+        .expect("a bound handler has a handler");
+    let data = elements.next().and_then(element_expression);
+    (handler, data)
+}
+
+fn element_expression(element: ArrayExpressionElement<'_>) -> Option<Expression<'_>> {
+    element
+        .as_expression()
+        .is_some()
+        .then(|| element.into_expression())
+}
+
+fn call_with<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    callee: Expression<'a>,
+    arguments: Vec<Expression<'a>>,
+) -> Expression<'a> {
+    let mut list = ArenaVec::with_capacity_in(arguments.len(), ast);
+    list.extend(arguments.into_iter().map(Argument::from));
+    call(ast, span, callee, list)
+}
+
+// Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
+#[allow(clippy::wildcard_enum_match_arm)]
+fn ref_statements<'a>(
+    ast: &AstBuilder<'a>,
+    reference: &RefCall,
+    sources: &mut Sources<'a>,
+) -> Vec<Statement<'a>> {
+    let span = reference.span;
+    let mut value = take(sources, reference.value);
+    // `ref={el!}` and `ref={el as T}` write to `el`.
+    loop {
+        value = match value {
+            Expression::TSNonNullExpression(inner) => inner.unbox().expression,
+            Expression::TSAsExpression(inner) => inner.unbox().expression,
+            other => break value = other,
+        };
+    }
+    let element = || identifier(ast, span, &reference.element);
+    let apply = |target: Expression<'a>| {
+        call_named(
+            ast,
+            span,
+            "_$ref",
+            vec![thunk(ast, span, target), element()],
+        )
+    };
+    let statement = |expression| Statement::new_expression_statement(span, expression, ast);
+    let Some(ref_id) = &reference.ref_id else {
+        return vec![statement(apply(value))];
+    };
+    let fallback = (reference.kind == RefKind::Assignable)
+        .then(|| assignment_fallback(ast, span, &value, element()));
+    let declaration = var_statement(ast, span, ref_id, value);
+    let typeof_ref = Expression::new_binary_expression(
+        span,
+        Expression::new_unary_expression(
+            span,
+            UnaryOperator::Typeof,
+            identifier(ast, span, ref_id),
+            ast,
+        ),
+        BinaryOperator::StrictEquality,
+        string(ast, span, "function"),
+        ast,
+    );
+    let is_array = call_with(
+        ast,
+        span,
+        member(ast, span, identifier(ast, span, "Array"), "isArray"),
+        vec![identifier(ast, span, ref_id)],
+    );
+    let callable =
+        Expression::new_logical_expression(span, typeof_ref, LogicalOperator::Or, is_array, ast);
+    let applied = apply(identifier(ast, span, ref_id));
+    let test = match fallback {
+        Some(fallback) => {
+            Expression::new_conditional_expression(span, callable, applied, fallback, ast)
+        }
+        None => {
+            Expression::new_logical_expression(span, callable, LogicalOperator::And, applied, ast)
+        }
+    };
+    vec![declaration, statement(test)]
+}
+
+/// `target = element` for an assignable ref, guarded when the member is optional.
+#[allow(clippy::wildcard_enum_match_arm)]
+fn assignment_fallback<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    value: &Expression<'a>,
+    element: Expression<'a>,
+) -> Expression<'a> {
+    let allocator = ast.allocator();
+    match value {
+        Expression::Identifier(identifier) => assign(
+            ast,
+            span,
+            AssignmentTarget::AssignmentTargetIdentifier(IdentifierReference::boxed(
+                identifier.span,
+                identifier.name,
+                ast,
+            )),
+            element,
+        ),
+        Expression::StaticMemberExpression(member) if member.optional => {
+            let Expression::Identifier(object) = &member.object else {
+                unreachable!("planned only with an identifier object");
+            };
+            let test = not_not(ast, span, identifier(ast, span, &object.name));
+            let mut target = member.clone_in(allocator);
+            target.optional = false;
+            let assignment = assign(
+                ast,
+                span,
+                AssignmentTarget::StaticMemberExpression(target),
+                element,
+            );
+            Expression::new_logical_expression(span, test, LogicalOperator::And, assignment, ast)
+        }
+        Expression::StaticMemberExpression(member) => assign(
+            ast,
+            span,
+            AssignmentTarget::StaticMemberExpression(member.clone_in(allocator)),
+            element,
+        ),
+        Expression::ComputedMemberExpression(member) => assign(
+            ast,
+            span,
+            AssignmentTarget::ComputedMemberExpression(member.clone_in(allocator)),
+            element,
+        ),
+        _ => unreachable!("planned as assignable"),
+    }
+}
+
+/// The root's effect: one binding with `(_v$, _$p)`, or several in a keyed values object.
+fn effect_statement<'a>(
+    ast: &AstBuilder<'a>,
+    effect: &EffectCall,
+    sources: &mut Sources<'a>,
+) -> Statement<'a> {
+    let claims = || {
+        effect.claims.iter().map(|element| {
+            let mut arguments = vec![identifier(ast, SPAN, element)];
+            if let Some(owner) = &effect.owner {
+                arguments.push(identifier(ast, SPAN, owner));
+            }
+            Statement::new_expression_statement(
+                SPAN,
+                call_named(ast, SPAN, "_$claimElement", arguments),
+                ast,
+            )
+        })
+    };
+    let read = |slot: &crate::EffectSlot, value: Expression<'a>| {
+        if slot.read_shallow {
+            call_named(ast, slot.span, "_$readShallow", vec![value])
+        } else {
+            value
+        }
+    };
+    let (span, getter, setter) = if let [slot] = effect.slots.as_slice() {
+        let span = slot.span;
+        let use_prev = slot.key == "class" || slot.key == "style";
+        let value = read(slot, take(sources, slot.value));
+        let getter = wrap_for_effect(ast, span, value);
+        let prev = use_prev.then(|| identifier(ast, span, "_$p"));
+        let write = set_attr(
+            ast,
+            span,
+            identifier(ast, span, &slot.element),
+            &slot.shape,
+            identifier(ast, span, "_v$"),
+            prev,
+        );
+        let mut body = vec![Statement::new_expression_statement(span, write, ast)];
+        body.extend(claims());
+        let mut params = vec![parameter(ast, span, named_pattern(ast, span, "_v$"))];
+        if use_prev {
+            params.push(parameter(ast, span, named_pattern(ast, span, "_$p")));
+        }
+        (span, getter, arrow_with(ast, span, params, body))
+    } else {
+        let span = effect.span;
+        let held = effect
+            .slots
+            .iter()
+            .any(|slot| slot.stateful)
+            .then(|| numbered_id(effect.slots.len()));
+        let mut values = ArenaVec::with_capacity_in(effect.slots.len() + 1, ast);
+        let mut statements = Vec::with_capacity(effect.slots.len());
+        let mut names = Vec::with_capacity(effect.slots.len() + 1);
+        for (index, slot) in effect.slots.iter().enumerate() {
+            let name = numbered_id(index);
+            let slot_span = slot.span;
+            let value = read(slot, take(sources, slot.value));
+            values.push(property(ast, slot_span, &name, value));
+            let element = identifier(ast, slot_span, &slot.element);
+            let current = || identifier(ast, slot_span, &name);
+            let statement = if slot.key == "class" || slot.key == "style" || slot.stateful {
+                let write = set_attr(
+                    ast,
+                    slot_span,
+                    element,
+                    &slot.shape,
+                    current(),
+                    Some(previous(ast, slot_span, &name)),
+                );
+                if slot.stateful {
+                    // Skip an unchanged write while the effect reads a held value (#4872).
+                    let changed = Expression::new_binary_expression(
+                        slot_span,
+                        current(),
+                        BinaryOperator::StrictInequality,
+                        previous(ast, slot_span, &name),
+                        ast,
+                    );
+                    let held = held.as_deref().expect("a stateful slot holds");
+                    let not_held = Expression::new_unary_expression(
+                        slot_span,
+                        UnaryOperator::LogicalNot,
+                        identifier(ast, slot_span, held),
+                        ast,
+                    );
+                    let guard = Expression::new_logical_expression(
+                        slot_span,
+                        changed,
+                        LogicalOperator::Or,
+                        not_held,
+                        ast,
+                    );
+                    Expression::new_logical_expression(
+                        slot_span,
+                        guard,
+                        LogicalOperator::And,
+                        write,
+                        ast,
+                    )
+                } else {
+                    write
+                }
+            } else {
+                let changed = if slot.key == "textContent" {
+                    let not_prev = Expression::new_unary_expression(
+                        slot_span,
+                        UnaryOperator::LogicalNot,
+                        identifier(ast, slot_span, "_p$"),
+                        ast,
+                    );
+                    let compare = Expression::new_binary_expression(
+                        slot_span,
+                        current(),
+                        BinaryOperator::StrictInequality,
+                        member(ast, slot_span, identifier(ast, slot_span, "_p$"), &name),
+                        ast,
+                    );
+                    Expression::new_logical_expression(
+                        slot_span,
+                        not_prev,
+                        LogicalOperator::Or,
+                        compare,
+                        ast,
+                    )
+                } else {
+                    Expression::new_binary_expression(
+                        slot_span,
+                        current(),
+                        BinaryOperator::StrictInequality,
+                        previous(ast, slot_span, &name),
+                        ast,
+                    )
+                };
+                let write = set_attr(ast, slot_span, element, &slot.shape, current(), None);
+                Expression::new_logical_expression(
+                    slot_span,
+                    changed,
+                    LogicalOperator::And,
+                    write,
+                    ast,
+                )
+            };
+            statements.push(Statement::new_expression_statement(
+                slot_span, statement, ast,
+            ));
+            names.push(name);
+        }
+        if let Some(held) = &held {
+            values.push(property(
+                ast,
+                span,
+                held,
+                call_named(ast, span, "_$heldRead", Vec::new()),
+            ));
+            names.push(held.clone());
+        }
+        statements.extend(claims());
+        let object = Expression::new_object_expression(span, values, ast);
+        let getter = thunk(ast, span, object);
+        let mut keys = ArenaVec::with_capacity_in(names.len(), ast);
+        keys.extend(names.iter().map(|name| {
+            BindingProperty::new(
+                span,
+                PropertyKey::new_static_identifier(span, Ident::from_str_in(name, ast), ast),
+                named_pattern(ast, span, name),
+                true,
+                ast,
+            )
+        }));
+        let pattern = BindingPattern::new_object_pattern(span, keys, None, ast);
+        let params = vec![
+            parameter(ast, span, pattern),
+            parameter(ast, span, named_pattern(ast, span, "_p$")),
+        ];
+        (span, getter, arrow_with(ast, span, params, statements))
+    };
+    let mut arguments = vec![getter, setter];
+    if let Some(label) = &effect.label {
+        arguments.push(label_object(ast, span, label));
+    }
+    Statement::new_expression_statement(span, call_named(ast, span, &effect.local, arguments), ast)
+}
+
+/// `_p$?.name`.
+fn previous<'a>(ast: &AstBuilder<'a>, span: Span, name: &str) -> Expression<'a> {
+    let member = StaticMemberExpression::boxed(
+        span,
+        identifier(ast, span, "_p$"),
+        IdentifierName::new(span, Ident::from_str_in(name, ast), ast),
+        true,
+        ast,
+    );
+    Expression::new_chain_expression(span, ChainElement::StaticMemberExpression(member), ast)
+}
+
+/// `name: value`.
+fn property<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    name: &str,
+    value: Expression<'a>,
+) -> ObjectPropertyKind<'a> {
+    ObjectPropertyKind::new_object_property(
+        span,
+        PropertyKind::Init,
+        PropertyKey::new_static_identifier(span, Ident::from_str_in(name, ast), ast),
+        value,
+        false,
+        false,
+        ast,
+    )
+}
+
+/// Babel's `wrapForEffect`: a zero-argument call of a function expression is its callee;
+/// anything else is `() => value`.
+fn wrap_for_effect<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>) -> Expression<'a> {
+    if let Expression::CallExpression(call) = &value
+        && call.arguments.is_empty()
+        && matches!(
+            call.callee,
+            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+        )
+    {
+        let Expression::CallExpression(call) = value else {
+            unreachable!("matched above");
+        };
+        return call.unbox().callee;
+    }
+    concise_thunk(ast, span, value)
+}
+
+/// `_$delegateEvents([...])`, appended to the module when an event is delegated.
+pub fn build_delegate_events<'a>(ast: &AstBuilder<'a>, layout: &Layout) -> Option<Statement<'a>> {
+    if layout.delegated_events.is_empty() {
+        return None;
+    }
+    let span = Span::new(0, 0);
+    let mut events = ArenaVec::with_capacity_in(layout.delegated_events.len(), ast);
+    events.extend(layout.delegated_events.iter().map(|event| {
+        ArrayExpressionElement::StringLiteral(StringLiteral::boxed(
+            span,
+            Str::from_str_in(event, ast),
+            None,
+            ast,
+        ))
+    }));
+    let array = Expression::new_array_expression(span, events, ast);
+    let call = call_named(ast, span, "_$delegateEvents", vec![array]);
+    Some(Statement::new_expression_statement(span, call, ast))
 }

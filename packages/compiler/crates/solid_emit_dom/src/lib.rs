@@ -29,12 +29,15 @@ use solid_plan::{
     Condition, EmitOrder, ExprRef, NestedOrder, Phase, PlanNode, Plans, Root, RootKey, Unsupported,
 };
 
+mod attrs;
 pub mod build;
 mod html;
 mod lower;
 mod validate;
 
-pub use build::{build_prelude, build_root, iife, return_body, take_sources};
+pub use build::{
+    build_delegate_events, build_prelude, build_root, iife, return_body, take_sources,
+};
 use lower::{Lowering, TemplateHtml, needs_import_node};
 
 pub struct DomOptions<'o> {
@@ -49,6 +52,14 @@ pub struct DomOptions<'o> {
     pub validate: bool,
     /// Memoize the tests of conditional holes.
     pub wrap_conditionals: bool,
+    /// The effect helper (`effect` by default); `None` when `effectWrapper` is off, and then no
+    /// attribute is bound.
+    pub effect_wrapper: Option<&'o str>,
+    /// Dev output: `strictHandler` around handler expressions, `setStatefulProperty`.
+    pub dev: bool,
+    pub delegate_events: bool,
+    /// Events delegated beyond the built-in list.
+    pub delegated_events: &'o [String],
     /// The memo helper (`memo` by default); `None` when `memoWrapper` is off.
     pub memo_wrapper: Option<&'o str>,
     /// `sourceNames.bindings`: name each compiled binding.
@@ -127,12 +138,20 @@ pub struct Template {
     pub span: Span,
 }
 
-/// `var <name> = <lookup>;`, a positional walk to a node of the template.
+/// `var <name> = <init>;` in a root's setup.
 #[derive(Debug)]
 pub struct Declaration {
     pub name: String,
     pub span: Span,
-    pub lookup: Walk,
+    pub init: DeclarationInit,
+}
+
+#[derive(Debug)]
+pub enum DeclarationInit {
+    /// A positional walk to a node of the template.
+    Walk(Walk),
+    /// `_$getOwner()`: the creation-time owner the effect's claims run under.
+    Owner,
 }
 
 /// `<base>.firstChild.nextSibling...` (or `<base>.nextSibling...` from an earlier walk).
@@ -148,11 +167,130 @@ pub struct Walk {
 #[derive(Debug)]
 pub enum Operation {
     /// `_$claimElement(element)`.
-    ClaimElement { element: String },
+    ClaimElement {
+        element: String,
+    },
     /// `element._$owner = _$getOwner()`.
-    OwnerContext { element: String, span: Span },
+    OwnerContext {
+        element: String,
+        span: Span,
+    },
     /// `_$insert(parent, value, marker)`.
     Insert(InsertCall),
+    /// An attribute written once.
+    Write(WriteCall),
+    Event(EventCall),
+    Ref(RefCall),
+    /// The root's one effect for its dynamic attributes.
+    Effect(EffectCall),
+}
+
+/// A value an attribute writes.
+#[derive(Debug)]
+pub enum AttrValue {
+    /// The source expression, moved.
+    Source(ExprRef),
+    /// A string attribute's text.
+    Text(String),
+    /// A valueless attribute: `true`.
+    True,
+    /// A value folded from the source expression (rebuilt, spanned like it).
+    Folded(solid_plan::Confident, ExprRef),
+}
+
+/// How one attribute write compiles (Babel's `setAttr`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WriteShape {
+    /// `_$style(el, v[, prev])`.
+    Style,
+    /// `_$className(el, v[, prev])`.
+    ClassName,
+    /// `text.data = v` (a dynamic `textContent`).
+    Data,
+    /// `_$setProperty(el, name, v)`.
+    SetProperty(String),
+    /// `el.name = v`, with `?? ""` for an input or textarea value.
+    Member { name: String, coalesce: bool },
+    /// `_$setStatefulProperty(el, name, v)` (dev), with `?? ""` for an input value.
+    Stateful { name: String, coalesce: bool },
+    /// `_$setAttributeNS(el, namespace, name, v)`.
+    SetAttributeNs {
+        namespace: &'static str,
+        name: String,
+    },
+    /// `_$setAttribute(el, name, v)`.
+    SetAttribute(String),
+}
+
+#[derive(Debug)]
+pub struct WriteCall {
+    pub span: Span,
+    pub element: String,
+    pub shape: WriteShape,
+    pub value: AttrValue,
+}
+
+/// How an event handler is attached.
+#[derive(Debug)]
+pub enum EventForm {
+    /// `el.$$click = handler` (and `el.$$clickData = data`) for `[handler, data]`.
+    DelegatedBound { strict: bool, data: Option<bool> },
+    /// `el.$$click = handler`.
+    Delegated,
+    /// `_$addEvent(el, "click", handler, true)`.
+    DelegatedHelper { strict: bool },
+    /// `el.addEventListener("click", e => handler(data, e))`, or the handler itself.
+    ListenerBound { data: bool, strict: bool },
+    /// `el.addEventListener("click", handler)`.
+    Listener,
+    /// `_$addEvent(el, "click", handler)`.
+    Helper { strict: bool },
+}
+
+#[derive(Debug)]
+pub struct EventCall {
+    pub span: Span,
+    pub element: String,
+    pub event: String,
+    pub value: ExprRef,
+    pub form: EventForm,
+}
+
+#[derive(Debug)]
+pub struct RefCall {
+    pub span: Span,
+    pub element: String,
+    pub value: ExprRef,
+    pub kind: solid_plan::RefKind,
+    /// `_ref$` when the ref is not applied directly.
+    pub ref_id: Option<String>,
+}
+
+/// One attribute an effect keeps up to date.
+#[derive(Debug)]
+pub struct EffectSlot {
+    pub span: Span,
+    pub element: String,
+    pub tag: String,
+    pub key: String,
+    pub value: ExprRef,
+    pub shape: WriteShape,
+    /// Read through `_$readShallow` (a `class`/`style` value that may be a proxy).
+    pub read_shallow: bool,
+    /// A stateful DOM property (guarded by `heldRead` in a shared effect).
+    pub stateful: bool,
+}
+
+#[derive(Debug)]
+pub struct EffectCall {
+    pub span: Span,
+    /// The effect helper's local (`_$effect`).
+    pub local: String,
+    pub slots: Vec<EffectSlot>,
+    /// Claim targets with a binding here: claimed at the effect's tail under `owner`.
+    pub claims: Vec<String>,
+    pub owner: Option<String>,
+    pub label: Option<Label>,
 }
 
 #[derive(Debug)]
@@ -216,6 +354,8 @@ impl RootLayout {
 pub struct Layout {
     pub roots: FxHashMap<RootKey, RootLayout>,
     pub templates: Vec<Template>,
+    /// Delegated events in first-registration order, for `_$delegateEvents([...])`.
+    pub delegated_events: Vec<String>,
 }
 
 pub struct DomEmitter<'o> {
@@ -263,7 +403,8 @@ impl<'o> DomEmitter<'o> {
                 }
             };
             let (mut laid_out, template, wrapper) =
-                Lowering::new(self, names, imports, source).root(element)?;
+                Lowering::new(self, names, imports, &mut layout.delegated_events, source)
+                    .root(element)?;
             let flag = if wrapper.is_some() {
                 Some(2)
             } else if needs_import_node(element) {

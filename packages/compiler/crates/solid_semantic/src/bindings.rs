@@ -631,8 +631,8 @@ fn children_identifiers<'n, 'a>(
 }
 
 /// The identifiers static evaluation can reach from `expression`: through operators, template
-/// literals, conditionals and object and array literals, never into calls, members, functions
-/// or JSX.
+/// literals, conditionals and object and array literals (and `!`/`as`, which a ref looks
+/// through), never into calls, members, functions or JSX.
 fn evaluable_identifiers<'n, 'a>(
     expression: &'n Expression<'a>,
     out: &mut Vec<&'n IdentifierReference<'a>>,
@@ -656,6 +656,9 @@ fn evaluable_identifiers<'n, 'a>(
         Expression::ParenthesizedExpression(parenthesized) => {
             evaluable_identifiers(&parenthesized.expression, out);
         }
+        // A `ref` looks through `!` and `as` to its target.
+        Expression::TSNonNullExpression(inner) => evaluable_identifiers(&inner.expression, out),
+        Expression::TSAsExpression(inner) => evaluable_identifiers(&inner.expression, out),
         Expression::TemplateLiteral(template) => {
             for expression in &template.expressions {
                 evaluable_identifiers(expression, out);

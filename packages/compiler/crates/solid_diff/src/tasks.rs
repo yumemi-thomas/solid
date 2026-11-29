@@ -199,6 +199,8 @@ pub fn all_tasks() -> Vec<Task> {
             o.root = Some("/".into());
         }),
         jsx("dom/source-map", |o| o.source_map = Some(true)),
+        // Dev output without hydration: `strictHandler`, `setStatefulProperty`, names.
+        jsx("dom/dev", |o| o.dev = Some(true)),
         jsx("dom/no-wrap-conditionals", |o| {
             o.wrap_conditionals = Some(false)
         }),

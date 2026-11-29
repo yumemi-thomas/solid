@@ -15,8 +15,8 @@ use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_span::Span;
 use solid_emit_dom::{
-    DomEmitter, DomOptions, Layout, Refusal, build_prelude, build_root, iife, return_body,
-    take_sources,
+    DomEmitter, DomOptions, Layout, Refusal, build_delegate_events, build_prelude, build_root,
+    iife, return_body, take_sources,
 };
 use solid_kernel::{Imports, Names};
 use solid_plan::{Plans, RootKey, RootSite, emit_order};
@@ -70,6 +70,9 @@ impl Pass for Jsx<'_> {
         splicer.visit_program(&mut module.program);
         debug_assert_eq!(splicer.spliced, plans.roots.len(), "every root is spliced");
 
+        if let Some(statement) = build_delegate_events(&cx.ast, &layout) {
+            module.program.body.push(statement);
+        }
         let prelude = build_prelude(&cx.ast, &imports, &layout);
         if !prelude.is_empty() {
             let body = &mut module.program.body;
