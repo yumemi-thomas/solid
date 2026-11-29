@@ -72,6 +72,12 @@ pub enum Refusal {
     Error(Diagnostic),
 }
 
+impl solid_plan::Stop for Refusal {
+    fn is_refusal(&self) -> bool {
+        matches!(self, Refusal::Unsupported(_))
+    }
+}
+
 impl From<Unsupported> for Refusal {
     fn from(unsupported: Unsupported) -> Self {
         Refusal::Unsupported(unsupported)
@@ -518,6 +524,7 @@ impl<'o> SsrEmitter<'o> {
         &self,
         program: &oxc_ast::ast::Program<'_>,
         plans: &'p Plans,
+        extents: &solid_semantic::Extents,
         names: &mut Names<'_>,
         imports: &mut Imports,
         source: &str,
@@ -530,7 +537,13 @@ impl<'o> SsrEmitter<'o> {
             source,
             layout: Layout::default(),
         };
-        let order = solid_plan::traverse(program, plans, &mut lowering, solid_plan::Mode::Ssr)?;
+        let order = solid_plan::traverse(
+            program,
+            plans,
+            extents,
+            &mut lowering,
+            solid_plan::Mode::Ssr,
+        )?;
         let mut layout = lowering.layout;
         if !order.captures.is_empty() {
             let names: FxHashMap<RootKey, &str> = order

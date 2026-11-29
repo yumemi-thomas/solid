@@ -799,7 +799,7 @@ static-value checks to `--facts` (§6).
     plan fact keeps such a module off the fast path.
 - **Host routing:** `generate: "universal"` goes through the rebuild under
   `SOLID_COMPILER_PIPELINE=new|both` (`src/rebuilt.rs`, since slice 0), with legacy as the
-  fallback and the default; `dynamic` falls back (`generate mode`). Under `both` with
+  fallback and the default; `dynamic` goes the same way since slice 10. Under `both` with
   `SOLID_CORPUS_BOTH=1`, the corpus ledger holds (0 moved; `jsx/universal` 3541 of 3542 calls
   rebuilt, the other a `<Show>` callback limit the DOM shares) and so does the vitest suite.
 - **Fuzzing (universal and dynamic tasks added to the gate):** two findings, both matched
@@ -812,3 +812,45 @@ static-value checks to `--facts` (§6).
   A longer pass found two more: an element branch under a static marker is static as lowered
   (the marker stays on the call), and a static attribute before a spread that folds to a literal
   is walked as folded (the JSX it held is dropped, which the traversal refuses, as in the DOM).
+- **Slice 10, dynamic mode (as built):** probes first (`dynamic-*.tsx`, one per routing case
+  of §8), then routing. Without a renderer named `"dom"`, the host compiles `dynamic` as
+  universal output. With one, `Generate::Dynamic` (`DynamicOptions`: the DOM renderer's
+  `DomOptions`, its module the renderer's `moduleName` or the top one, source names off; the top
+  module; the renderer's tags) drives `DomEmitter::dynamic` under `Mode::Universal`, one lowering
+  state for both layouts. Hydratable and dev output are refused (`dynamic option`).
+  - The plan routes each native element by its tag as written (`PlanOptions::dom_elements`,
+    `PlanOptions::universal_tag`) and plans it as its renderer reads it (`Element::universal`:
+    the attribute rules, `children`, folds, and a hole's branches as lowered or as written all
+    follow the element's renderer, not the module's). Under a DOM element, a component's or a
+    fragment's universal element child is `PlanNode::Foreign`: a root of its own
+    (`RootKey::Jsx`, nested in its parent, `Plans::foreign`), so the traversal numbers it where
+    legacy's deferred walk meets it. The emitter lays it out as `NodeLayout::Root` (the shape's
+    `Out::Root`, built from the parent's expressions where the parent's output holds it; the
+    splicer's nested spans recurse into it as into a `<Show>` body).
+  - `Lowering::universal` is the renderer of the element the components and fragments being
+    laid out sit in: a template root starts a DOM context, a universal root (or a root that is a
+    component or fragment) a universal one. It picks the component ref protocol (the dropped
+    ref's `_ref$`), the fragment array span and the helper imports.
+  - Imports (`DomEmitter::helper_import`): the universal renderer's own helpers rank first, in
+    universal order, from the top module as `_$name2` (`NativeLayout::suffix` for the
+    builders); everything else ranks in the DOM's order after them, the wrappers (`memo`,
+    `effect`, `createComponent`, `mergeProps`, `applyRef`, `setProperty`,
+    `setStatefulProperty`) from the top module and the rest from the DOM renderer's. Built-ins
+    come last, the DOM layouts' first: legacy appends the universal transform's own to the DOM
+    transform's list, so `Imports::request` moves an import requested again at a lower rank.
+  - The nesting errors are the emitter's: a universal child in a DOM element (its children and
+    its static subtrees, six spaces) and a DOM child in a universal element (eight), in legacy's
+    order (the DOM root checks its subtree's removed attributes first, skipping universal
+    elements).
+  - Errors after errors (found by the fuzz pass, then in the DOM too): legacy records an error
+    and goes on in two places, and the last recorded error is the one it reports. Its universal
+    transform records a root lowered inline that failed and goes on laying out the parent, whose
+    own later error replaces it, while its walk does nothing more (`RootLowering::recorded`:
+    later inline walks are skipped). Its DOM and universal transforms lower a declaration's later
+    bare roots after one failed, and its DOM transform every class property's root
+    (`State::lower_after_error`, their inline walks inert; `Plans::lowered_after_error` keeps
+    such a module off the traversal's fast path). A refusal stays one.
+  - Coverage: `jsx/dynamic` 97.5% of the inputs, every module compiled the same as legacy
+    (`DOM_ELEMENTS` reach universal elements in 39 files and the nesting errors in 86). New
+    `solid_diff` tasks: `jsx/dynamic/source-map`, `jsx/dynamic/renderer-module-default` (DOM
+    helpers from the top module) and `jsx/dynamic/no-dom-renderer` (universal output).

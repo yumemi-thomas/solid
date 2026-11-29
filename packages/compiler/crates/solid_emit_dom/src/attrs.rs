@@ -695,12 +695,7 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
         let effect = options
             .effect_wrapper
             .expect("dynamic slots need an effect");
-        self.cx.imports.request(
-            crate::helper_rank("effect"),
-            options.module_name,
-            effect,
-            &format!("_${effect}"),
-        );
+        self.request_as("effect", effect);
         if !self.claims.is_empty() {
             self.request("claimElement");
         }

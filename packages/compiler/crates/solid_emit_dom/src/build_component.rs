@@ -281,9 +281,10 @@ fn split_node<'a>(
 ) -> Built<'a> {
     match node {
         NodeLayout::Fragment(layout) => build_fragment(ast, layout, memo, sources),
-        NodeLayout::Template(_) | NodeLayout::Component(_) | NodeLayout::Native(_) => {
-            build_node(ast, node, memo, sources)
-        }
+        NodeLayout::Template(_)
+        | NodeLayout::Component(_)
+        | NodeLayout::Native(_)
+        | NodeLayout::Root(_) => build_node(ast, node, memo, sources),
     }
 }
 

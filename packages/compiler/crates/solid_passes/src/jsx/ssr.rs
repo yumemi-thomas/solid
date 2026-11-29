@@ -33,7 +33,15 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
     let mut names = Names::new(&is_taken);
     let mut imports = Imports::default();
     let source = module.source();
-    let layout = match emitter.layout(&module.program, plans, &mut names, &mut imports, source) {
+    let extents = cx.facts.jsx().extents();
+    let layout = match emitter.layout(
+        &module.program,
+        plans,
+        extents,
+        &mut names,
+        &mut imports,
+        source,
+    ) {
         Ok(layout) => layout,
         Err(Refusal::Unsupported(unsupported)) => {
             cx.unsupported = Some(unsupported);
@@ -45,15 +53,21 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
         }
     };
 
-    // A component ref's method reads `Array.isArray`, which `hoistProps` takes for the global: a
-    // binding of that name anywhere in the module could be what legacy reads there.
-    if options.hoist_props
-        && imports.contains("applyRef")
-        && cx.facts.scoping.symbol_names().any(|name| name == "Array")
-    {
+    // A component ref's method reads `Array.isArray`, and a spread element's call or an option's
+    // `undefined`, which `hoistProps` takes for the globals: a binding of that name anywhere in
+    // the module could be what legacy reads there.
+    let shadowed = |global: &str| cx.facts.scoping.symbol_names().any(|name| name == global);
+    if options.hoist_props && imports.contains("applyRef") && shadowed("Array") {
         cx.unsupported = Some(solid_plan::Unsupported::new(
             Default::default(),
             "SSR hoisted ref with a shadowed Array",
+        ));
+        return;
+    }
+    if options.hoist_props && shadowed("undefined") {
+        cx.unsupported = Some(solid_plan::Unsupported::new(
+            Default::default(),
+            "SSR hoisted props with a shadowed undefined",
         ));
         return;
     }
@@ -61,7 +75,7 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
     let memo = options.memo_wrapper.map(|memo| format!("_${memo}"));
     let mut wont_escape = rustc_hash::FxHashSet::default();
     // The lowered `<Show>` elements whose children are a root of their own, and the callback
-    // bodies that are, by span.
+    // bodies that are, by their JSX node.
     let mut shows = rustc_hash::FxHashSet::default();
     let mut callback_bodies = FxHashMap::default();
     for (key, root) in &plans.roots {
@@ -70,7 +84,7 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
                 shows.insert(*show);
             }
             RootKey::ShowCallbackBody { .. } => {
-                callback_bodies.insert((root.span.start, root.span.end), *key);
+                callback_bodies.insert(root.jsx, *key);
             }
             RootKey::Jsx(_) => {}
         }
@@ -195,8 +209,8 @@ struct Splicer<'a, 'f> {
     callees: Vec<NodeId>,
     /// The lowered `<Show>` elements that are roots themselves, built.
     built_shows: rustc_hash::FxHashSet<NodeId>,
-    /// The `<Show>` callback bodies a consequent is, by span.
-    callback_bodies: &'f FxHashMap<(u32, u32), RootKey>,
+    /// The `<Show>` callback bodies a consequent is, by their JSX node.
+    callback_bodies: &'f FxHashMap<NodeId, RootKey>,
     captures: Captures<'f>,
     spliced: usize,
     /// The namespaces around the walk.
@@ -251,9 +265,9 @@ impl<'a, 'f> Splicer<'a, 'f> {
     /// (the roots nested in them stay raw, for the walk over the output to lower); the temps of
     /// the templates it lowers in place are declared where `Scope.push` puts them.
     fn take(&mut self, expression: &mut Expression<'a>) -> Option<Taken<'a>> {
-        let (node, span) = match expression {
-            Expression::JSXElement(element) => (element.node_id(), element.span),
-            Expression::JSXFragment(fragment) => (fragment.node_id(), fragment.span),
+        let node = match expression {
+            Expression::JSXElement(element) => element.node_id(),
+            Expression::JSXFragment(fragment) => fragment.node_id(),
             _ => return None,
         };
         // A lowered `<Show>` left in its ternary's consequent stands for the root of its
@@ -266,7 +280,7 @@ impl<'a, 'f> Splicer<'a, 'f> {
         let key = if show_body {
             RootKey::ShowBody { show: node }
         } else if !self.callback_bodies.is_empty()
-            && let Some(&key) = self.callback_bodies.get(&(span.start, span.end))
+            && let Some(&key) = self.callback_bodies.get(&node)
         {
             key
         } else {
@@ -654,6 +668,9 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
         });
         self.visit_arrow_function_body(&mut arrow.body);
         let mut names = self.leave();
+        // Babel's `Scope.push` gives an arrow called in place its temps as parameters, a capture
+        // at its top or not.
+        let parameters = expression && self.callees.contains(&arrow.node_id());
         if let Some(name) = self.function_top(arrow.node_id()) {
             // Babel's `ensureBlock`, the capture at the top, and the temps above it.
             if let Some(value) = arrow.get_expression_mut() {
@@ -669,13 +686,15 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
             if let ArrowFunctionBody::FunctionBody(body) = &mut arrow.body {
                 body.statements
                     .insert(0, const_this(self.builder.ast, arrow.span, name));
-                self.unshift(&mut body.statements, &std::mem::take(&mut names));
+                if !parameters {
+                    self.unshift(&mut body.statements, &std::mem::take(&mut names));
+                }
             }
         }
         if names.is_empty() {
             return;
         }
-        if expression && self.callees.contains(&arrow.node_id()) {
+        if parameters {
             if let Some(props) = self.builder.props.as_deref_mut() {
                 props.parameters(&names);
             }

@@ -4,7 +4,7 @@
 //! Each public function is one of the compiler's entry points, as a choice of passes.
 
 use oxc_allocator::Allocator;
-pub use solid_emit_dom::{DomOptions, UniversalOptions};
+pub use solid_emit_dom::{DomOptions, DynamicOptions, UniversalOptions};
 pub use solid_emit_ssr::SsrOptions;
 pub use solid_kernel::location;
 pub use solid_kernel::{Diagnostic, Severity};
@@ -16,6 +16,7 @@ pub use solid_passes::{ServerFunction, ServerFunctions};
 use solid_plan::PlanOptions;
 pub use solid_plan::Unsupported;
 use solid_semantic::{CollectAt, Needs, Options, ServerOptions};
+pub use solid_syntax::Module;
 
 pub struct Output {
     pub code: String,
@@ -347,7 +348,7 @@ pub enum Transformed {
     Unsupported(Unsupported),
 }
 
-/// The JSX transform (`transform` with `generate: "dom"`, `"ssr"` or `"universal"`), for the modules the
+/// The JSX transform (`transform` with `generate: "dom"`, `"ssr"`, `"universal"` or `"dynamic"`), for the modules the
 /// rebuild implements. A parse error is the compile error the parser reports; a configuration
 /// failure (an unknown extension) is [`Transformed::Unsupported`], whose message legacy owns.
 pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transformed, Diagnostic> {
@@ -366,11 +367,21 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
     };
     let allocator = Allocator::default();
     let document = Document::new(source, path);
-    let mut module = solid_syntax::parse_as(&allocator, &document, source_type)?;
+    let module = solid_syntax::parse_as(&allocator, &document, source_type)?;
+    transform_module(&allocator, module, options)
+}
+
+/// The JSX transform of a parsed module, whatever built its tree: nothing downstream reads a
+/// span to find a node, so a generated node may carry an empty one.
+pub fn transform_module<'a>(
+    allocator: &'a Allocator,
+    mut module: Module<'a>,
+    options: &TransformOptions<'_>,
+) -> Result<Transformed, Diagnostic> {
     if let Some(required) = options.require_import_source
         && !module.has_jsx_import_source(required)
     {
-        return Ok(Transformed::Output(Output::source(source)));
+        return Ok(Transformed::Output(Output::source(module.source())));
     }
     // The mode's options the plan reads, and when the transform learns a statement's bindings:
     // the DOM and universal after the statement, SSR before it.
@@ -393,14 +404,27 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
             universal.module_name,
             CollectAt::StatementEnd,
         ),
+        Generate::Dynamic(dynamic) => (
+            dynamic.dom.wrap_conditionals,
+            dynamic.dom.memo_wrapper,
+            dynamic.module_name,
+            CollectAt::StatementEnd,
+        ),
     };
     let plan_options = PlanOptions {
         wrap_conditionals,
         built_ins: options.built_ins,
         lower_show: (options.lower_show && wrap_conditionals && memo_wrapper.is_some())
             .then_some(module_name),
-        universal: matches!(options.generate, Generate::Universal(_)),
+        universal: matches!(
+            options.generate,
+            Generate::Universal(_) | Generate::Dynamic(_)
+        ),
         memo_wrapper: memo_wrapper.is_some(),
+        dom_elements: match &options.generate {
+            Generate::Dynamic(dynamic) => Some(dynamic.elements),
+            Generate::Dom(_) | Generate::Ssr(_) | Generate::Universal(_) => None,
+        },
     };
     // Refuse before analysis what the plan would refuse on syntax alone.
     let prechecked = match solid_plan::precheck(&module, &plan_options) {
@@ -417,6 +441,10 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
             Generate::Dom(dom) => Generate::Dom(DomOptions { ..*dom }),
             Generate::Ssr(ssr) => Generate::Ssr(SsrOptions { ..*ssr }),
             Generate::Universal(universal) => Generate::Universal(*universal),
+            Generate::Dynamic(dynamic) => Generate::Dynamic(DynamicOptions {
+                dom: DomOptions { ..dynamic.dom },
+                ..*dynamic
+            }),
         },
     };
     let built_ins: Vec<&str> = options.built_ins.iter().map(String::as_str).collect();
@@ -433,7 +461,7 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
         Err(unsupported) => return Ok(Transformed::Unsupported(unsupported)),
     };
     let mut diagnostics = Diagnostics::default();
-    let mut cx = PassCx::new(&allocator, &facts, &mut diagnostics).with_plans(&plans);
+    let mut cx = PassCx::new(allocator, &facts, &mut diagnostics).with_plans(&plans);
     jsx.run(&mut module, &mut cx);
     if let Some(unsupported) = cx.unsupported.take() {
         return Ok(Transformed::Unsupported(unsupported));

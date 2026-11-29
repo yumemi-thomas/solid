@@ -88,6 +88,9 @@ pub(crate) struct Lowering<'r, 'e, 'o, 'n, 't, 'p> {
     /// Hydratable output: the root holds a delegated event or a spread, so its setup ends by
     /// replaying the events the server-rendered DOM saw before hydration.
     pub(crate) replay_events: bool,
+    /// The universal renderer lays out the element the components and fragments being laid
+    /// out sit in (or the root has none): which transform's protocol they follow.
+    pub(crate) universal: bool,
 }
 
 impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
@@ -96,6 +99,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         inline: Option<&'r mut dyn Inline<RootLowering<'e, 'o, 'n, 't, 'p>>>,
     ) -> Self {
         Self {
+            universal: cx.emitter.is_universal(),
             emitter: cx.emitter,
             source: cx.source,
             cx,
@@ -113,25 +117,25 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
     }
 
     pub(crate) fn request(&mut self, helper: &str) {
-        let module = self.emitter.options.module_name;
+        self.request_as(helper, helper);
+    }
+
+    /// `helper`'s import under the name it is `imported` as (a configured wrapper's).
+    pub(crate) fn request_as(&mut self, helper: &str, imported: &str) {
+        let import = self.emitter.helper_import(helper, self.universal);
+        let suffix = if import.suffixed { "2" } else { "" };
         self.cx.imports.request(
-            self.emitter.helper_rank(helper),
-            module,
-            helper,
-            &format!("_${helper}"),
+            import.rank,
+            import.module,
+            imported,
+            &format!("_${imported}{suffix}"),
         );
     }
 
     /// The memo helper, when `memoWrapper` is on.
     pub(crate) fn request_memo(&mut self) {
-        let options = self.emitter.options;
-        if let Some(memo) = options.memo_wrapper {
-            self.cx.imports.request(
-                self.emitter.helper_rank("memo"),
-                options.module_name,
-                memo,
-                &format!("_${memo}"),
-            );
+        if let Some(memo) = self.emitter.options.memo_wrapper {
+            self.request_as("memo", memo);
         }
     }
 
@@ -141,18 +145,24 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         Lowering::new(self.cx, inline)
     }
 
-    /// Lays out a node lowered in place: a template root, a component call or a fragment.
+    /// Lays out a node lowered in place: a template root, a universal root, a component call
+    /// or a fragment, or another renderer's element laid out as a root of its own.
     pub(crate) fn node(&mut self, node: &'p PlanNode) -> Result<NodeLayout<'p>, Refusal> {
         match node {
-            PlanNode::Element(element) if self.emitter.universal => self
+            PlanNode::Element(element) if element.universal => self
                 .native_root(element)
                 .map(|native| NodeLayout::Native(Box::new(native))),
-            PlanNode::Element(element) => self.fresh().root(element).map(NodeLayout::Template),
+            PlanNode::Element(element) => {
+                let mut lowering = self.fresh();
+                lowering.universal = false;
+                lowering.root(element).map(NodeLayout::Template)
+            }
             PlanNode::Component(component) => self
                 .component(component)
                 .map(|component| NodeLayout::Component(Box::new(component))),
             PlanNode::Fragment(fragment) => self.fragment(fragment).map(NodeLayout::Fragment),
-            PlanNode::Text { .. } | PlanNode::Insert(_) | PlanNode::Foreign(_) => {
+            PlanNode::Foreign(node) => Ok(NodeLayout::Root(solid_plan::RootKey::Jsx(*node))),
+            PlanNode::Text { .. } | PlanNode::Insert(_) => {
                 unreachable!("not lowered on its own")
             }
         }
@@ -388,6 +398,9 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
                         template,
                     );
                     self.insert(element, element_id, insert, marker);
+                }
+                PlanNode::Element(child) if child.universal => {
+                    return Err(nesting_error(child, element, 6));
                 }
                 PlanNode::Element(child) => {
                     in_text_run = false;
@@ -820,6 +833,8 @@ fn removed_attribute(element: &Element, source: &str) -> Option<Diagnostic> {
         ));
     }
     element.children.iter().find_map(|child| match child {
+        // Another renderer's element is lowered (and checked) on its own.
+        PlanNode::Element(child) if child.universal => None,
         PlanNode::Element(child) => removed_attribute(child, source),
         PlanNode::Text { .. }
         | PlanNode::Insert(_)
@@ -827,6 +842,21 @@ fn removed_attribute(element: &Element, source: &str) -> Option<Diagnostic> {
         | PlanNode::Fragment(_)
         | PlanNode::Foreign(_) => None,
     })
+}
+
+/// Dynamic mode: a native element directly in another renderer's element is a compile error
+/// (renderer boundaries need a component). Legacy's two transforms indent the hint by
+/// `indent` spaces: the DOM's six, the universal one's eight.
+pub(crate) fn nesting_error(child: &Element, parent: &Element, indent: usize) -> Refusal {
+    Refusal::Error(Diagnostic::error(
+        "solid/renderer-nesting",
+        child.span,
+        format!(
+            "<{}> is not supported in <{}>.\n{:indent$}Wrap the usage with a component that would \
+             render this element, eg. Canvas",
+            child.tag, parent.tag, ""
+        ),
+    ))
 }
 
 /// Holes, components and spread children: the children that compile to `insert` calls.
@@ -1033,6 +1063,9 @@ impl DomEmitter<'_> {
                             return Ok(None);
                         };
                         template.push_both(&escape_text_value(&value.clone().into_text()));
+                    }
+                    PlanNode::Element(child) if child.universal => {
+                        return Err(nesting_error(child, element, 6));
                     }
                     PlanNode::Element(child) => {
                         let Some(nested) = self.static_template(

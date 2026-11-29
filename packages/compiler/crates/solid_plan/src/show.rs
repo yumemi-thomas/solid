@@ -361,12 +361,14 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// The hole of a `<Show>` lowered as a native element's child (`{ternary}`).
+    /// The hole of a `<Show>` lowered as a native element's child (`{ternary}`; `universal`:
+    /// the universal renderer's element).
     pub(crate) fn show_insert(
         &self,
         element: &JSXElement<'_>,
         lowering: &ShowLowering,
         follows_expression: bool,
+        universal: bool,
     ) -> Result<Insert, Unsupported> {
         if lowering.form != ShowForm::Container {
             return Err(Unsupported::new(
@@ -382,7 +384,7 @@ impl Builder<'_, '_> {
         let hole = if !dynamic {
             Hole::Raw
         } else if self.options.wrap_conditionals {
-            let branches = if self.options.universal {
+            let branches = if universal {
                 Branches::Lowered
             } else {
                 Branches::Source
@@ -489,12 +491,15 @@ impl Builder<'_, '_> {
                 ))
             }
             Jsx::Element(body) => Ok((self.root_plan(body)?, body.span)),
-            Jsx::Fragment(body) => Ok((crate::PlanNode::Fragment(self.fragment(body)?), body.span)),
+            Jsx::Fragment(body) => Ok((
+                crate::PlanNode::Fragment(self.fragment(body, false)?),
+                body.span,
+            )),
         }
     }
 
     /// The consequent's fragment, `<>children</>`.
     pub(crate) fn show_body(&self, element: &JSXElement<'_>) -> Result<Fragment, Unsupported> {
-        self.fragment_of(&element.children, element.span)
+        self.fragment_of(&element.children, element.span, false)
     }
 }

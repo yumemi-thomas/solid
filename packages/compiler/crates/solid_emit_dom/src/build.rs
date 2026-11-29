@@ -47,8 +47,10 @@ pub struct Sources<'a, 'n> {
     /// the attribute's expression, with the node of each value they held.
     shells: FxHashMap<NodeId, (Expression<'a>, Vec<NodeId>)>,
     nested: &'n mut dyn Nested<'a>,
-    /// The spans of the roots nested in the root's expressions.
-    nested_spans: Vec<Span>,
+    /// The JSX nodes of the roots nested in the root's expressions (`Root::jsx`).
+    nested_roots: Vec<NodeId>,
+    /// Which nodes hold which roots.
+    extents: &'n solid_semantic::Extents,
     /// Every root's layout, for the roots built from this root's own expressions (a lowered
     /// `<Show>`'s consequent).
     roots: &'n FxHashMap<solid_plan::RootKey, NodeLayout<'n>>,
@@ -66,7 +68,8 @@ impl<'a, 'n> Sources<'a, 'n> {
         root: &mut Expression<'a>,
         ast: &AstBuilder<'a>,
         nested: &'n mut dyn Nested<'a>,
-        nested_spans: Vec<Span>,
+        nested_roots: Vec<NodeId>,
+        extents: &'n solid_semantic::Extents,
         layout: &'n Layout<'n>,
     ) -> Self {
         let roots = &layout.roots;
@@ -76,7 +79,8 @@ impl<'a, 'n> Sources<'a, 'n> {
             expressions: take_sources(root, ast),
             shells: FxHashMap::default(),
             nested,
-            nested_spans,
+            nested_roots,
+            extents,
             roots,
             this_names,
             substitution: None,
@@ -146,11 +150,13 @@ impl<'a, 'n> Sources<'a, 'n> {
 
     /// Lowers the roots inside `expression`, if it holds any.
     fn splice(&mut self, expression: &mut Expression<'a>) {
-        let span = oxc_span::GetSpan::span(&*expression);
+        let node = expression.node_id();
+        // An expression that is a root, or one whose range holds a root.
+        let last = self.extents.of(node).unwrap_or(node);
         if self
-            .nested_spans
+            .nested_roots
             .iter()
-            .any(|nested| span.start <= nested.start && nested.end <= span.end)
+            .any(|&nested| node <= nested && nested <= last)
         {
             self.nested.splice(expression);
         }
@@ -462,6 +468,11 @@ pub fn build_node<'a>(
             let value = build_fragment(ast, layout, memo, sources).in_place(ast);
             Built::value(value, layout.plan.span)
         }
+        NodeLayout::Root(key) => {
+            let roots = sources.roots;
+            sources.nested.built_in_place();
+            build_node(ast, &roots[key], memo, sources)
+        }
     }
 }
 
@@ -546,8 +557,8 @@ fn build_template<'a>(
                 );
                 Statement::new_expression_statement(span, assignment, ast)
             }
-            Operation::Insert(insert) => insert_statement(ast, insert, memo, sources),
-            Operation::InsertNode(insert) => node_insert_statement(ast, insert, memo, sources),
+            Operation::Insert(insert) => insert_statement(ast, insert, memo, "", sources),
+            Operation::InsertNode(insert) => node_insert_statement(ast, insert, memo, "", sources),
             Operation::Write(write) => {
                 let value = attr_value(ast, write.span, &write.value, sources);
                 let element = identifier(ast, write.span, &write.element);
@@ -560,7 +571,7 @@ fn build_template<'a>(
                 continue;
             }
             Operation::Ref(reference) => {
-                setup.extend(ref_statements(ast, reference, sources));
+                setup.extend(ref_statements(ast, reference, "", sources));
                 continue;
             }
             Operation::Effect(effect) => effect_statement(ast, effect, sources),
@@ -695,11 +706,13 @@ fn push_marker<'a>(
     }
 }
 
-/// `_$insert(parent, value, marker)` for a component child.
+/// `_$insert(parent, value, marker)` for a component child (`suffix` ends the helper's local:
+/// the universal renderer's in dynamic mode).
 pub(crate) fn node_insert_statement<'a>(
     ast: &AstBuilder<'a>,
     insert: &NodeInsert<'_>,
     memo: Option<&str>,
+    suffix: &str,
     sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
     let span = insert.span;
@@ -708,14 +721,18 @@ pub(crate) fn node_insert_statement<'a>(
     arguments.push(Argument::from(identifier(ast, span, &insert.parent)));
     arguments.push(Argument::from(value));
     push_marker(ast, span, &mut arguments, insert.marker.as_ref());
-    let call = call(ast, span, identifier(ast, span, "_$insert"), arguments);
+    let local = format!("_$insert{suffix}");
+    let call = call(ast, span, identifier(ast, span, &local), arguments);
     Statement::new_expression_statement(span, call, ast)
 }
 
+/// `_$insert(parent, value, marker)` for a hole (`suffix` as [`node_insert_statement`] takes
+/// it).
 pub(crate) fn insert_statement<'a>(
     ast: &AstBuilder<'a>,
     insert: &InsertCall,
     memo: Option<&str>,
+    suffix: &str,
     sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
     let span = insert.span;
@@ -769,7 +786,8 @@ pub(crate) fn insert_statement<'a>(
         }
         arguments.push(Argument::from(label_object(ast, span, label)));
     }
-    let call = call(ast, span, identifier(ast, span, "_$insert"), arguments);
+    let local = format!("_$insert{suffix}");
+    let call = call(ast, span, identifier(ast, span, &local), arguments);
     Statement::new_expression_statement(span, call, ast)
 }
 
@@ -1146,7 +1164,8 @@ pub(crate) fn show_ternary<'a>(
                 expressions: take_sources(&mut body, ast),
                 shells: FxHashMap::default(),
                 nested: &mut *sources.nested,
-                nested_spans: sources.nested_spans.clone(),
+                nested_roots: sources.nested_roots.clone(),
+                extents: sources.extents,
                 roots,
                 this_names: sources.this_names,
                 substitution: None,
@@ -1663,6 +1682,7 @@ pub(crate) fn call_with<'a>(
 pub(crate) fn ref_statements<'a>(
     ast: &AstBuilder<'a>,
     reference: &RefCall,
+    suffix: &str,
     sources: &mut Sources<'a, '_>,
 ) -> Vec<Statement<'a>> {
     let span = reference.span;
@@ -1676,13 +1696,9 @@ pub(crate) fn ref_statements<'a>(
         };
     }
     let element = || identifier(ast, span, &reference.element);
+    let local = format!("_$ref{suffix}");
     let apply = |target: Expression<'a>| {
-        call_named(
-            ast,
-            span,
-            "_$ref",
-            vec![thunk(ast, span, target), element()],
-        )
+        call_named(ast, span, &local, vec![thunk(ast, span, target), element()])
     };
     let statement = |expression| Statement::new_expression_statement(span, expression, ast);
     let Some(ref_id) = &reference.ref_id else {

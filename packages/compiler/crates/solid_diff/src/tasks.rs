@@ -176,6 +176,13 @@ fn universal(options: &mut TransformOptions) {
     options.module_name = Some("r-custom".into());
 }
 
+/// The `jsx/dynamic` task's options: the DOM renderer takes `DOM_ELEMENTS`.
+fn dynamic(options: &mut TransformOptions) {
+    options.generate = Some("dynamic".into());
+    options.module_name = Some("r-custom".into());
+    options.renderers = dom_renderer(DOM_ELEMENTS);
+}
+
 pub fn all_tasks() -> Vec<Task> {
     vec![
         // Modes.
@@ -191,11 +198,7 @@ pub fn all_tasks() -> Vec<Task> {
             o.hydratable = Some(true);
         }),
         jsx("universal", universal),
-        jsx("dynamic", |o| {
-            o.generate = Some("dynamic".into());
-            o.module_name = Some("r-custom".into());
-            o.renderers = dom_renderer(DOM_ELEMENTS);
-        }),
+        jsx("dynamic", dynamic),
         // One DOM option at a time.
         jsx("dom/source-names", |o| {
             o.source_names = source_names_all();
@@ -330,6 +333,26 @@ pub fn all_tasks() -> Vec<Task> {
         jsx("universal/lower-show-off", |o| {
             universal(o);
             o.lower_show = Some(false);
+        }),
+        // Dynamic mode's own paths: spans (the fragment arrays of the two transforms), a DOM
+        // renderer importing from the top module, and no DOM renderer at all (universal).
+        jsx("dynamic/source-map", |o| {
+            dynamic(o);
+            o.source_map = Some(true);
+        }),
+        jsx("dynamic/renderer-module-default", |o| {
+            dynamic(o);
+            o.renderers = dom_renderer(DOM_ELEMENTS).map(|mut renderers| {
+                renderers[0].module_name = None;
+                renderers
+            });
+        }),
+        jsx("dynamic/no-dom-renderer", |o| {
+            dynamic(o);
+            o.renderers = dom_renderer(DOM_ELEMENTS).map(|mut renderers| {
+                renderers[0].name = "canvas".into();
+                renderers
+            });
         }),
         jsx("unsupported-generate", |o| {
             o.generate = Some("bogus".into())
@@ -503,15 +526,22 @@ pub fn rebuild_coverage(task: &Task, input: &Input) -> Option<Coverage> {
     // `createElement` calls; SSR calls a component without a helper, so a module compiled with
     // JSX but no template calls one.
     let ssr = options.generate.as_deref() == Some("ssr");
-    let template = match options.generate.as_deref() {
-        Some("ssr") => "var _tmpl$",
-        Some("universal") => "_$createElement(",
-        _ => "_$template(",
+    // Dynamic output holds either kind, a universal one `_$createElement2(` calls.
+    let (template, other) = match options.generate.as_deref() {
+        Some("ssr") => ("var _tmpl$", None),
+        Some("universal") => ("_$createElement(", None),
+        Some("dynamic") => ("_$template(", Some("_$createElement")),
+        _ => ("_$template(", None),
     };
     Some(
         match solidjs_compiler::rebuilt::transform_or_reason(&input.source, Some(&options)) {
             Err(reason) => Coverage::Fallback(reason),
-            Ok(Ok(out)) if out.code.contains(template) => Coverage::Templates,
+            Ok(Ok(out))
+                if out.code.contains(template)
+                    || other.is_some_and(|other| out.code.contains(other)) =>
+            {
+                Coverage::Templates
+            }
             Ok(Ok(out)) if out.code.contains("_$createComponent(") => Coverage::Components,
             Ok(Ok(_)) if ssr && holds_jsx(input) => Coverage::Components,
             Ok(_) => Coverage::NoTemplates,

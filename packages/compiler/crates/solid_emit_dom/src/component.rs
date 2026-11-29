@@ -18,19 +18,16 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
         self.request("createComponent");
         if let Callee::BuiltIn(name) = &component.callee {
             // Built-ins print after every helper, in the order they are first used.
-            let module = self.emitter.options.module_name;
-            self.cx.imports.request(
-                self.emitter.built_in_rank(),
-                module,
-                name,
-                &format!("_${name}"),
-            );
+            let (rank, module) = self.emitter.built_in_import(self.universal);
+            self.cx
+                .imports
+                .request(rank, module, name, &format!("_${name}"));
         }
         let mut ref_ids = Vec::new();
         for prop in &component.props {
             // Legacy's universal protocol names a ref it drops (one with no assignable target,
-            // or written without an expression) before it drops it.
-            if self.emitter.universal && (prop.is_dropped_ref() || prop.is_literal_ref()) {
+            // or written without an expression) before it drops it; the DOM's names none.
+            if self.universal && (prop.is_dropped_ref() || prop.is_literal_ref()) {
                 self.request("applyRef");
                 self.cx.names.fresh("_ref$");
                 continue;
@@ -135,7 +132,7 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
         Ok(FragmentLayout {
             plan: fragment,
             children,
-            array_span: if self.emitter.universal {
+            array_span: if self.universal {
                 fragment.span
             } else {
                 fragment.array_span

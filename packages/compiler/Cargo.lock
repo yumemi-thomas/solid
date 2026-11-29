@@ -1517,6 +1517,8 @@ name = "solid_compile"
 version = "0.0.0"
 dependencies = [
  "oxc_allocator 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_span 0.160.0",
  "solid_emit_dom",
  "solid_emit_ssr",
  "solid_kernel",

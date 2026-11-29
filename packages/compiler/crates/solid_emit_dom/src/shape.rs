@@ -27,6 +27,10 @@ pub(crate) fn node(node: &NodeLayout<'_>) -> Shape {
             setup: Vec::new(),
             value: in_place(fragment(layout)),
         },
+        // Lowered in place where the traversal meets it (legacy hoists the setup of one a
+        // generated getter returns into the getter, which holds the same source expressions in
+        // the same order: a universal root's value holds none when it has setup).
+        NodeLayout::Root(key) => value(Out::Root(*key)),
     }
 }
 
@@ -45,6 +49,9 @@ pub(crate) fn has_setup(node: &NodeLayout<'_>) -> bool {
             )
         }),
         NodeLayout::Fragment(_) => false,
+        NodeLayout::Root(_) => {
+            unreachable!("only asked of a root's own layout or a universal hole's")
+        }
     }
 }
 
@@ -544,7 +551,10 @@ fn children(layout: &ComponentLayout<'_>) -> Out {
 fn split_node(layout: &NodeLayout<'_>) -> Shape {
     match layout {
         NodeLayout::Fragment(layout) => fragment(layout),
-        NodeLayout::Template(_) | NodeLayout::Component(_) | NodeLayout::Native(_) => node(layout),
+        NodeLayout::Template(_)
+        | NodeLayout::Component(_)
+        | NodeLayout::Native(_)
+        | NodeLayout::Root(_) => node(layout),
     }
 }
 

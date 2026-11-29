@@ -10,7 +10,7 @@
 //! If the emitter refuses a module, nothing changes: the pass records why in
 //! [`PassCx::unsupported`] (or reports the compile error) and returns.
 
-use solid_emit_dom::{DomEmitter, DomOptions, UniversalOptions};
+use solid_emit_dom::{DomEmitter, DomOptions, DynamicOptions, UniversalOptions};
 use solid_emit_ssr::SsrOptions;
 use solid_semantic::Needs;
 use solid_syntax::Module;
@@ -25,6 +25,7 @@ pub enum Generate<'o> {
     Dom(DomOptions<'o>),
     Ssr(SsrOptions<'o>),
     Universal(UniversalOptions<'o>),
+    Dynamic(DynamicOptions<'o>),
 }
 
 pub struct Jsx<'o> {
@@ -53,6 +54,11 @@ impl Pass for Jsx<'_> {
             Generate::Universal(options) => {
                 let shared = options.shared();
                 dom::splice(&DomEmitter::universal(&shared), module, cx);
+            }
+            // Each element by its renderer, under the universal transform's walk.
+            Generate::Dynamic(options) => {
+                let emitter = DomEmitter::dynamic(&options.dom, options.module_name);
+                dom::splice(&emitter, module, cx);
             }
         }
     }

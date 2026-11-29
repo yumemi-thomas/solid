@@ -24,7 +24,18 @@ const modes = {
   ssr: { generate: "ssr" },
   "ssr-hydratable": { generate: "ssr", hydratable: true },
   universal: { generate: "universal", moduleName: "./renderer" },
-  dynamic: { generate: "dynamic", moduleName: "./renderer" },
+  dynamic: {
+    generate: "dynamic",
+    moduleName: "./renderer",
+    renderers: [{ name: "dom", moduleName: "@solidjs/web", elements: ["ul"] }]
+  },
+  // Hydratable dynamic output is not ported: legacy compiles it.
+  "dynamic-hydratable": {
+    generate: "dynamic",
+    moduleName: "./renderer",
+    hydratable: true,
+    renderers: [{ name: "dom", elements: ["ul"] }]
+  },
   "parse error": { generate: "dom", code: "export const x = <div>;" }
 };
 
@@ -99,9 +110,9 @@ describeNative("SOLID_COMPILER_STATS", () => {
           ssr: { rebuilt: 1, fallback: 0 },
           "ssr-hydratable": { rebuilt: 1, fallback: 0 },
           universal: { rebuilt: 1, fallback: 0 },
-          dynamic: { rebuilt: 0, fallback: 1 }
+          dynamic: { rebuilt: 1, fallback: 1 }
         });
-        expect(refusals).toEqual([{ mode: "dynamic", reason: "generate mode", count: 1 }]);
+        expect(refusals).toEqual([{ mode: "dynamic", reason: "dynamic option", count: 1 }]);
       }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -110,7 +121,7 @@ describeNative("SOLID_COMPILER_STATS", () => {
 
   it("prints to stderr for 1, and nothing when unset or on legacy", () => {
     expect(spawn("new", "1").stderr).toContain(
-      "[@solidjs/compiler stats] transform: 7 rebuilt, 1 legacy fallback"
+      "[@solidjs/compiler stats] transform: 8 rebuilt, 1 legacy fallback"
     );
     expect(spawn("new", undefined).stderr).not.toContain("@solidjs/compiler stats");
     expect(spawn(undefined, "1").stderr).not.toContain("@solidjs/compiler stats");

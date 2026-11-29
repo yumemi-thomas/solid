@@ -5,7 +5,7 @@
 //! solid-diff --record <file>                                         # snapshot this build's outputs
 //! solid-diff --against <file>                                        # compare this build with a snapshot
 //! solid-diff --dump <task> <path>                                    # print one outcome
-//! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task, and why `jsx/dom`, `jsx/ssr`, `jsx/ssr/hoist-props-off` and `jsx/universal` fall back
+//! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task, and why `jsx/dom`, `jsx/ssr`, `jsx/ssr/hoist-props-off`, `jsx/universal` and `jsx/dynamic` fall back
 //! solid-diff --bench [--task <prefix>] [--plain]                      # time rebuilt vs legacy `transform` where the rebuild compiles
 //! solid-diff --try <file> [--task <prefix>]                          # legacy's output and the rebuild's verdict, per DOM task
 //! solid-diff --errors                                                # errors by kind: raised by the rebuild, or left to legacy
@@ -357,6 +357,7 @@ fn main() -> ExitCode {
             "jsx/ssr",
             "jsx/ssr/hoist-props-off",
             "jsx/universal",
+            "jsx/dynamic",
         ] {
             let Some(task) = tasks.iter().find(|task| task.name == name) else {
                 continue;

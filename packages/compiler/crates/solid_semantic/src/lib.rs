@@ -18,7 +18,7 @@ pub mod show;
 pub mod static_value;
 
 pub use bindings::{BindingFacts, CollectAt, ModuleConstant, StaticValues, Visible};
-pub use jsx::{Dynamic, JsxFacts};
+pub use jsx::{Dynamic, Extents, JsxFacts};
 pub use lazy::{LazySite, LazySites};
 pub use names::TakenNames;
 pub use refresh::{Component, RefreshFacts, RefreshMode, RefreshOptions, Registration, Signature};
