@@ -5,6 +5,8 @@
 //! solid-diff --record <file>                                         # snapshot this build's outputs
 //! solid-diff --against <file>                                        # compare this build with a snapshot
 //! solid-diff --dump <task> <path>                                    # print one outcome
+//! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task
+//! solid-diff --bench [--task <prefix>]                               # time rebuilt vs legacy `transform` where the rebuild compiles
 //! ```
 //!
 //! Exits 1 when anything differs. The in-process comparison runs every task through legacy and
@@ -13,7 +15,7 @@
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-use solid_diff::{Compiler, Legacy, Rebuilt, all_tasks, compare, inputs, snapshot};
+use solid_diff::{Compiler, Legacy, Rebuilt, all_tasks, compare, coverage, inputs, snapshot};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -120,6 +122,92 @@ fn main() -> ExitCode {
         };
     }
 
+    if args.iter().any(|arg| arg == "--bench") {
+        let task = tasks
+            .iter()
+            .find(|t| {
+                t.name
+                    .starts_with(task_prefix.as_deref().unwrap_or("jsx/dom"))
+            })
+            .expect("a transform task");
+        let applicable: Vec<_> = inputs
+            .iter()
+            .filter(|input| task.applies_to(input))
+            .collect();
+        let (handled, fallback): (Vec<_>, Vec<_>) = applicable.into_iter().partition(|input| {
+            solid_diff::rebuild_coverage(task, input) == Some(solid_diff::Coverage::Templates)
+        });
+        let time = |compiler: &dyn Compiler, inputs: &[&solid_diff::Input]| {
+            let mut best = f64::INFINITY;
+            for _ in 0..15 {
+                let started = std::time::Instant::now();
+                for input in inputs {
+                    std::hint::black_box(compiler.run(task, input));
+                }
+                best = best.min(started.elapsed().as_secs_f64());
+            }
+            best
+        };
+        println!("{}: best of 15 single-threaded runs", task.name);
+        for (label, set) in [
+            ("compiled by the rebuild, with templates", &handled),
+            ("falling back to legacy", &fallback),
+        ] {
+            let bytes: usize = set.iter().map(|input| input.source.len()).sum();
+            let legacy = time(&Legacy, set);
+            let rebuilt = time(&Rebuilt, set);
+            println!("  {} inputs {label} ({} KiB)", set.len(), bytes / 1024);
+            println!("    legacy  {:>9.2} ms", legacy * 1e3);
+            println!(
+                "    rebuilt {:>9.2} ms  ({:+.1}%)",
+                rebuilt * 1e3,
+                (rebuilt / legacy - 1.0) * 100.0
+            );
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if args.iter().any(|arg| arg == "--coverage") {
+        println!(
+            "rebuilt `transform`: inputs compiled by the rebuild (the rest fall back to legacy)"
+        );
+        println!(
+            "{:<36} {:>7} {:>9} {:>11} {:>7}",
+            "task", "inputs", "templates", "no template", "share"
+        );
+        for (task, total, templates, plain) in coverage(&inputs, &tasks, threads) {
+            println!(
+                "{task:<36} {total:>7} {templates:>9} {plain:>11} {:>6.1}%",
+                100.0 * (templates + plain) as f64 / total.max(1) as f64
+            );
+        }
+        // Why `jsx/dom` falls back: the first unported construct of each module.
+        if let Some(task) = tasks.iter().find(|task| task.name == "jsx/dom") {
+            let mut reasons: BTreeMap<&str, Vec<&std::path::Path>> = BTreeMap::new();
+            for input in inputs.iter().filter(|input| task.applies_to(input)) {
+                if let Some(solid_diff::Coverage::Fallback(reason)) =
+                    solid_diff::rebuild_coverage(task, input)
+                {
+                    reasons.entry(reason).or_default().push(&input.path);
+                }
+            }
+            let mut reasons: Vec<_> = reasons.into_iter().collect();
+            reasons.sort_by_key(|(_, paths)| std::cmp::Reverse(paths.len()));
+            println!("\njsx/dom fallbacks by first unported construct:");
+            for (reason, paths) in reasons {
+                println!("  {:>6}  {reason}", paths.len());
+                for path in paths.iter().take(if args.iter().any(|a| a == "--why") {
+                    show
+                } else {
+                    0
+                }) {
+                    println!("          {}", path.display());
+                }
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+
     if let Some(file) = value("--record") {
         let text = snapshot::record(&Legacy, &inputs, &tasks, threads);
         std::fs::write(&file, &text).expect("write snapshot");
@@ -171,6 +259,15 @@ fn main() -> ExitCode {
         report.differences.len(),
         started.elapsed().as_secs_f64()
     );
+    let dom = coverage(&inputs, &tasks, threads)
+        .into_iter()
+        .find(|(task, ..)| task == "jsx/dom");
+    if let Some((_, total, templates, plain)) = dom {
+        println!(
+            "rebuilt transform (jsx/dom): {} of {total} inputs, {templates} with templates (--coverage for every task)",
+            templates + plain
+        );
+    }
     for difference in report.differences.iter().take(show) {
         let (expected, actual) = first_line_diff(&difference.expected, &difference.actual);
         println!(

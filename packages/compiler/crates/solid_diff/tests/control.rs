@@ -323,3 +323,103 @@ fn rebuilt_directives_honor_a_custom_directive() {
     }
     assert!(extracted >= 100, "only {extracted} runs extract");
 }
+
+/// The rebuilt `transform` is exercised: under every DOM option variant it compiles real inputs
+/// (not just probes) with templates, and agrees with legacy on every input it compiles.
+#[test]
+fn rebuilt_transform_compiles_real_inputs() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    let inputs = solid_diff::inputs::discover();
+    let tasks: Vec<_> = all_tasks()
+        .into_iter()
+        .filter(|t| t.name == "jsx/dom" || t.name.starts_with("jsx/dom/"))
+        .collect();
+    // One thread per task: the debug build is slow over every input.
+    std::thread::scope(|scope| {
+        for task in &tasks {
+            let inputs = &inputs;
+            scope.spawn(move || {
+                let mut templates = 0;
+                for input in inputs.iter().filter(|input| task.applies_to(input)) {
+                    let coverage = rebuild_coverage(task, input).expect("a transform task");
+                    if matches!(coverage, Coverage::Fallback(_)) {
+                        continue;
+                    }
+                    assert_eq!(
+                        solid_diff::Rebuilt.run(task, input),
+                        Legacy.run(task, input),
+                        "{} on {:?}",
+                        task.name,
+                        input.path
+                    );
+                    let probe = input.path.components().any(|c| c.as_os_str() == "probes");
+                    if coverage == Coverage::Templates && !probe {
+                        templates += 1;
+                    }
+                }
+                if task.name == "jsx/dom/require-import-source" {
+                    // No real input opts in with `@jsxImportSource solid-js`: each is returned
+                    // as written.
+                    assert_eq!(templates, 0, "{}", task.name);
+                } else {
+                    assert!(
+                        templates >= 150,
+                        "{}: only {templates} real inputs compiled with templates",
+                        task.name
+                    );
+                }
+            });
+        }
+    });
+}
+
+/// A module is compiled by the rebuild only as a whole: one unported root sends all of it to
+/// legacy, and so does a binding the static-values fact cannot answer.
+#[test]
+fn rebuilt_transform_falls_back_per_module() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    let inputs = solid_diff::inputs::discover();
+    let task = all_tasks()
+        .into_iter()
+        .find(|t| t.name == "jsx/dom")
+        .unwrap();
+    let coverage = |name: &str| {
+        let input = inputs
+            .iter()
+            .find(|input| input.path.ends_with(format!("probes/{name}")))
+            .unwrap_or_else(|| panic!("probe {name}"));
+        rebuild_coverage(&task, input).unwrap()
+    };
+    for probe in [
+        "dom-static-attributes.tsx",
+        "dom-static-closing.tsx",
+        "dom-static-dedup.tsx",
+        "dom-static-names.tsx",
+        "dom-static-sites.tsx",
+        "dom-static-text.tsx",
+        "dom-static-values.tsx",
+        "dom-static-walk-ids.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
+    }
+    // The validate error is the rebuild's own.
+    assert_eq!(coverage("dom-static-invalid.tsx"), Coverage::NoTemplates);
+    assert_eq!(
+        coverage("dom-static-mixed.tsx"),
+        Coverage::Fallback("dynamic child")
+    );
+    assert_eq!(
+        coverage("dom-static-fallback-reassigned.tsx"),
+        Coverage::Fallback("dynamic child")
+    );
+    for probe in [
+        "dom-static-fallback-split.tsx",
+        "dom-static-fallback-namespace.tsx",
+    ] {
+        assert_eq!(
+            coverage(probe),
+            Coverage::Fallback("binding the transform may not see"),
+            "{probe}"
+        );
+    }
+}
