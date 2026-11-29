@@ -26,7 +26,7 @@ pub(crate) fn build_component<'a>(
 ) -> Built<'a> {
     let plan = layout.plan;
     let span = plan.span;
-    let callee = build_callee(ast, &plan.callee);
+    let callee = build_callee(ast, &plan.callee, sources.this_names);
     let mut setup = Vec::new();
     let mut objects: Vec<Expression<'a>> = Vec::new();
     let mut running = ArenaVec::new_in(ast);
@@ -396,7 +396,11 @@ pub(crate) fn build_fragment<'a>(
     }
 }
 
-fn build_callee<'a>(ast: &AstBuilder<'a>, callee: &Callee) -> Expression<'a> {
+fn build_callee<'a>(
+    ast: &AstBuilder<'a>,
+    callee: &Callee,
+    this_names: &rustc_hash::FxHashMap<oxc_syntax::node::NodeId, String>,
+) -> Expression<'a> {
     match callee {
         Callee::BuiltIn(name) => identifier(ast, SPAN, &format!("_${name}")),
         Callee::Identifier(name) => identifier(ast, SPAN, name),
@@ -405,7 +409,7 @@ fn build_callee<'a>(ast: &AstBuilder<'a>, callee: &Callee) -> Expression<'a> {
             property,
             span,
         } => {
-            let object = build_callee(ast, object);
+            let object = build_callee(ast, object, this_names);
             if is_identifier_key(property) {
                 member(ast, *span, object, property)
             } else {
@@ -419,6 +423,8 @@ fn build_callee<'a>(ast: &AstBuilder<'a>, callee: &Callee) -> Expression<'a> {
             }
         }
         Callee::This(span) => Expression::new_this_expression(*span, ast),
+        // A tag's `this` the root's pre-pass replaced: an identifier like any other tag's.
+        Callee::CapturedThis { node, .. } => identifier(ast, SPAN, &this_names[node]),
     }
 }
 

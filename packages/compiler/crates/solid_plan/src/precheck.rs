@@ -1,7 +1,6 @@
 //! A syntactic pass that finds, before any analysis, the constructs [`build`](crate::build)
 //! rejects whatever the facts say: removed 1.x attributes, and `children` without a spread, on
-//! native elements, JSX attribute values, the root's `this` (in an expression or a nested tag),
-//! coverage pragmas, and the positions legacy reaches out of source order, in every root,
+//! native elements, JSX attribute values, coverage pragmas, and the positions legacy reaches out of source order, in every root,
 //! nested ones included. A module that holds one costs a parse and this walk, not an analysis.
 //!
 //! It only ever rejects what the builder rejects too (the builder checks everything again), so
@@ -40,15 +39,12 @@ impl Precheck<'_> {
     }
 
     /// The structural checks of `Builder::element` and `Builder::component`.
-    fn element(&mut self, element: &JSXElement<'_>, root: bool) {
+    fn element(&mut self, element: &JSXElement<'_>) {
         if self.found.is_some() {
             return;
         }
         let name = &element.opening_element.name;
         let component = is_component_tag(name);
-        if component {
-            self.tag(name, root);
-        }
         let spread = element
             .opening_element
             .attributes
@@ -103,39 +99,10 @@ impl Precheck<'_> {
         self.children(&element.children);
     }
 
-    /// `Builder::callee`: the tags it refuses.
-    fn tag(&mut self, name: &JSXElementName<'_>, root: bool) {
-        match name {
-            JSXElementName::MemberExpression(member) => {
-                let mut member = member;
-                loop {
-                    match &member.object {
-                        JSXMemberExpressionObject::MemberExpression(inner) => member = inner,
-                        JSXMemberExpressionObject::ThisExpression(this) => {
-                            if !root {
-                                self.fail(this.span, "this in a root");
-                            }
-                            break;
-                        }
-                        JSXMemberExpressionObject::IdentifierReference(_) => break,
-                    }
-                }
-            }
-            JSXElementName::ThisExpression(this) => {
-                if !root {
-                    self.fail(this.span, "this in a root");
-                }
-            }
-            JSXElementName::Identifier(_)
-            | JSXElementName::IdentifierReference(_)
-            | JSXElementName::NamespacedName(_) => {}
-        }
-    }
-
     fn children(&mut self, children: &[JSXChild<'_>]) {
         for child in children {
             match child {
-                JSXChild::Element(child) => self.element(child, false),
+                JSXChild::Element(child) => self.element(child),
                 JSXChild::Fragment(fragment) => self.children(&fragment.children),
                 JSXChild::ExpressionContainer(container) => {
                     match container.expression.as_expression() {
@@ -153,14 +120,11 @@ impl Precheck<'_> {
         }
     }
 
-    /// `Builder::check_expression`: no `this` of the root's function; the roots nested in the
-    /// expression are checked like any other.
-    fn expression<'a>(&mut self, expression: &Expression<'a>, span: oxc_span::Span) {
+    /// The roots nested in an expression are checked like any other.
+    fn expression<'a>(&mut self, expression: &Expression<'a>, _span: oxc_span::Span) {
         let mut find = Find::default();
         find.visit_expression(expression);
-        if find.this {
-            self.fail(span, "this in a root");
-        } else if find.jsx {
+        if find.jsx {
             self.visit_expression(expression);
         }
     }
@@ -198,9 +162,6 @@ fn literal_textarea_value(attributes: &[JSXAttributeItem<'_>]) -> bool {
 #[derive(Default)]
 struct Find {
     jsx: bool,
-    this: bool,
-    /// Inside a non-arrow function or class, where `this` is not the root's.
-    nested_this_scope: u32,
 }
 
 impl<'a> Visit<'a> for Find {
@@ -209,21 +170,6 @@ impl<'a> Visit<'a> for Find {
     }
     fn visit_jsx_fragment(&mut self, _: &JSXFragment<'a>) {
         self.jsx = true;
-    }
-    fn visit_this_expression(&mut self, _: &ThisExpression) {
-        if self.nested_this_scope == 0 {
-            self.this = true;
-        }
-    }
-    fn visit_function(&mut self, function: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
-        self.nested_this_scope += 1;
-        oxc_ast_visit::walk::walk_function(self, function, flags);
-        self.nested_this_scope -= 1;
-    }
-    fn visit_class(&mut self, class: &Class<'a>) {
-        self.nested_this_scope += 1;
-        oxc_ast_visit::walk::walk_class(self, class);
-        self.nested_this_scope -= 1;
     }
 }
 
@@ -235,7 +181,7 @@ impl<'a> Visit<'a> for Precheck<'_> {
     }
 
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
-        self.element(element, true);
+        self.element(element);
     }
 
     fn visit_jsx_fragment(&mut self, fragment: &JSXFragment<'a>) {

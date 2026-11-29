@@ -431,6 +431,7 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-attrs-named-runtime.tsx",
         "dom-attrs-object-nested-fold.tsx",
         "dom-attrs-spreads.tsx",
+        "dom-this.tsx",
         "dom-components-children.tsx",
         "dom-components-in-elements.tsx",
         "dom-fragments.tsx",
@@ -507,6 +508,11 @@ fn rebuilt_transform_falls_back_per_module() {
         ("dom-attrs-object-jsx.tsx", "JSX in an object attribute"),
         ("dom-attrs-object-handler-fold.tsx", "folded object handler"),
         ("dom-attrs-object-method.tsx", "object method attribute"),
+        ("dom-this-ref.tsx", "this as a ref or handler"),
+        (
+            "dom-this-computed-key.tsx",
+            "function in a computed method key",
+        ),
     ] {
         assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
     }

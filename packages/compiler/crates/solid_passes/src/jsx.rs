@@ -10,17 +10,22 @@
 //! If the emitter refuses a module, nothing changes: the pass records why in
 //! [`PassCx::unsupported`] (or reports the compile error) and returns.
 
+use oxc_allocator::TakeIn;
 use oxc_allocator::Vec as ArenaVec;
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{VisitMut, walk_mut};
+use oxc_span::GetSpan;
 use oxc_span::Span;
+use oxc_syntax::node::NodeId;
+use oxc_syntax::scope::ScopeFlags;
+use rustc_hash::FxHashMap;
 use solid_emit_dom::{
     DomEmitter, DomOptions, Layout, Nested, Refusal, Sources, build_delegate_events, build_node,
-    build_prelude, iife, return_body,
+    build_prelude, const_this, iife, return_body,
 };
 use solid_kernel::{Imports, Names};
-use solid_plan::{Plans, RootKey, RootSite};
+use solid_plan::{CapturePlacement, Plans, RootKey, RootSite};
 use solid_semantic::Needs;
 use solid_syntax::Module;
 
@@ -72,6 +77,7 @@ impl Pass for Jsx<'_> {
             layout: &layout,
             memo: memo.as_deref(),
             spliced: 0,
+            captures: Captures::of(&layout),
         };
         splicer.visit_program(&mut module.program);
         debug_assert_eq!(splicer.spliced, plans.roots.len(), "every root is spliced");
@@ -93,10 +99,44 @@ impl Pass for Jsx<'_> {
 
 /// A root's nodes, built at its site.
 struct Spliced<'a> {
+    key: RootKey,
     site: RootSite,
     span: Span,
     value: Expression<'a>,
     setup: Vec<Statement<'a>>,
+}
+
+/// Where each `const _self$ = this;` goes, by place.
+#[derive(Default)]
+struct Captures<'f> {
+    function_tops: FxHashMap<NodeId, &'f str>,
+    before_statements: FxHashMap<NodeId, &'f str>,
+    wraps: FxHashMap<RootKey, &'f str>,
+    arrow_fields: FxHashMap<RootKey, &'f str>,
+}
+
+impl<'f> Captures<'f> {
+    fn of(layout: &'f Layout<'_>) -> Self {
+        let mut captures = Self::default();
+        for capture in &layout.captures {
+            let name = capture.name.as_str();
+            match capture.placement {
+                CapturePlacement::FunctionTop(node) => {
+                    captures.function_tops.insert(node, name);
+                }
+                CapturePlacement::BeforeStatement(node) => {
+                    captures.before_statements.insert(node, name);
+                }
+                CapturePlacement::Wrap(root) => {
+                    captures.wraps.insert(root, name);
+                }
+                CapturePlacement::ArrowField(root) => {
+                    captures.arrow_fields.insert(root, name);
+                }
+            }
+        }
+        captures
+    }
 }
 
 struct Splicer<'a, 'f> {
@@ -105,6 +145,7 @@ struct Splicer<'a, 'f> {
     layout: &'f Layout<'f>,
     memo: Option<&'f str>,
     spliced: usize,
+    captures: Captures<'f>,
 }
 
 impl<'a> Splicer<'a, '_> {
@@ -123,15 +164,30 @@ impl<'a> Splicer<'a, '_> {
         let site = root.site;
         let mut nested = Vec::new();
         nested_spans(self.plans, root, &mut nested);
-        let mut sources = Sources::new(expression, ast, self, nested, &layout.roots);
+        let mut sources = Sources::new(expression, ast, self, nested, layout);
         let built = build_node(ast, node, memo, &mut sources);
         self.spliced += 1;
         Some(Spliced {
+            key,
             site,
             span: built.span,
             value: built.value,
             setup: built.setup,
         })
+    }
+
+    /// A root's value in its capture, when the root wraps one:
+    /// `(() => { const _self$ = this; return value; })()`, spanned `span`.
+    fn wrapped(&self, key: RootKey, span: Span, value: Expression<'a>) -> Expression<'a> {
+        match self.captures.wraps.get(&key) {
+            Some(name) => iife(
+                self.ast,
+                span,
+                vec![const_this(self.ast, span, name)],
+                value,
+            ),
+            None => value,
+        }
     }
 
     /// The value of a root lowered in place: its setup in an arrow called at once, spanned
@@ -183,7 +239,8 @@ impl<'a> Splicer<'a, '_> {
                     index = 0;
                 }
                 before.extend(built.setup);
-                declaration.declarations[index].init = Some(built.value);
+                let value = self.wrapped(built.key, built.span, built.value);
+                declaration.declarations[index].init = Some(value);
             }
             index += 1;
         }
@@ -233,6 +290,10 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
     fn visit_statements(&mut self, statements: &mut ArenaVec<'a, Statement<'a>>) {
         let mut body = ArenaVec::with_capacity_in(statements.len(), self.ast);
         for mut statement in statements.drain(..) {
+            // A class method's capture goes before the statement and the setup hoisted before it.
+            if let Some(name) = self.captures.before_statements.get(&statement.node_id()) {
+                body.push(const_this(self.ast, statement.span(), name));
+            }
             match &mut statement {
                 Statement::VariableDeclaration(declaration) => {
                     body.extend(self.var_inits(declaration, false));
@@ -248,7 +309,7 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                     {
                         debug_assert!(matches!(built.site, RootSite::Return { .. }));
                         body.extend(built.setup);
-                        statement.argument = Some(built.value);
+                        statement.argument = Some(self.wrapped(built.key, built.span, built.value));
                     }
                 }
                 _ => {}
@@ -262,11 +323,39 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
     fn visit_expression(&mut self, expression: &mut Expression<'a>) {
         if let Some(built) = self.take(expression) {
             debug_assert_eq!(built.site, RootSite::Expression);
-            let span = built.span;
-            *expression = self.in_place(built, span);
+            let (key, span) = (built.key, built.span);
+            let value = self.in_place(built, span);
+            *expression = self.wrapped(key, span, value);
             return;
         }
         walk_mut::walk_expression(self, expression);
+    }
+
+    fn visit_function(&mut self, function: &mut Function<'a>, flags: ScopeFlags) {
+        walk_mut::walk_function(self, function, flags);
+        if let Some(name) = self.captures.function_tops.get(&function.node_id())
+            && let Some(body) = &mut function.body
+        {
+            body.statements
+                .insert(0, const_this(self.ast, function.span, name));
+        }
+    }
+
+    fn visit_arrow_function_expression(&mut self, arrow: &mut ArrowFunctionExpression<'a>) {
+        walk_mut::walk_arrow_function_expression(self, arrow);
+        if let Some(name) = self.captures.function_tops.get(&arrow.node_id()) {
+            // Babel's `ensureBlock`: `() => value` becomes `() => { return value; }`.
+            if let Some(expression) = arrow.get_expression_mut() {
+                let span = expression.span();
+                let value = expression.take_in(self.ast);
+                arrow.body =
+                    ArrowFunctionBody::FunctionBody(return_body(self.ast, span, Vec::new(), value));
+            }
+            if let ArrowFunctionBody::FunctionBody(body) = &mut arrow.body {
+                body.statements
+                    .insert(0, const_this(self.ast, arrow.span, name));
+            }
+        }
     }
 
     fn visit_property_definition(&mut self, property: &mut PropertyDefinition<'a>) {
@@ -275,19 +364,25 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
             Some(value @ (Expression::JSXElement(_) | Expression::JSXFragment(_))) => {
                 if let Some(built) = self.take(value) {
                     debug_assert!(matches!(built.site, RootSite::ClassField { .. }));
-                    *value = self.in_place(built, span);
+                    let key = built.key;
+                    let in_place = self.in_place(built, span);
+                    *value = self.wrapped(key, span, in_place);
                 }
             }
             Some(Expression::ArrowFunctionExpression(arrow)) => {
                 let body = arrow.get_expression_mut().and_then(|body| self.take(body));
                 if let Some(built) = body {
                     debug_assert!(matches!(built.site, RootSite::ArrowClassField { .. }));
-                    arrow.body = ArrowFunctionBody::FunctionBody(return_body(
-                        self.ast,
-                        span,
-                        built.setup,
-                        built.value,
-                    ));
+                    let body = match self.captures.arrow_fields.get(&built.key) {
+                        // The capture first, the setup then in an arrow called in place.
+                        Some(name) => {
+                            let capture = const_this(self.ast, span, name);
+                            let value = self.in_place(built, span);
+                            return_body(self.ast, span, vec![capture], value)
+                        }
+                        None => return_body(self.ast, span, built.setup, built.value),
+                    };
+                    arrow.body = ArrowFunctionBody::FunctionBody(body);
                 }
             }
             _ => {}

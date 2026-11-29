@@ -55,7 +55,6 @@ impl Builder<'_, '_> {
             let attribute = match item {
                 JSXAttributeItem::Attribute(attribute) => attribute,
                 JSXAttributeItem::SpreadAttribute(spread) => {
-                    self.check_expression(&spread.argument, spread.span)?;
                     props.push(PropEntry::Spread {
                         value: ExprRef(spread.argument.node_id()),
                         span: spread.span,
@@ -107,7 +106,7 @@ impl Builder<'_, '_> {
                 }
             }
             JSXElementName::MemberExpression(member) => self.member_callee(member, root),
-            JSXElementName::ThisExpression(this) => self.this_callee(this.span, root),
+            JSXElementName::ThisExpression(this) => self.this_callee(this, root),
             JSXElementName::Identifier(_) | JSXElementName::NamespacedName(_) => {
                 unreachable!("not a component tag")
             }
@@ -127,7 +126,7 @@ impl Builder<'_, '_> {
             JSXMemberExpressionObject::MemberExpression(inner) => {
                 self.member_callee(inner, root)?
             }
-            JSXMemberExpressionObject::ThisExpression(this) => self.this_callee(this.span, root)?,
+            JSXMemberExpressionObject::ThisExpression(this) => self.this_callee(this, root)?,
         };
         Ok(Callee::Member {
             object: Box::new(object),
@@ -137,12 +136,15 @@ impl Builder<'_, '_> {
     }
 
     /// `this` stays as written only in the root's own tag; elsewhere it is captured.
-    fn this_callee(&self, span: Span, root: bool) -> Result<Callee, Unsupported> {
-        if root {
-            Ok(Callee::This(span))
+    fn this_callee(&self, this: &ThisExpression, root: bool) -> Result<Callee, Unsupported> {
+        Ok(if root {
+            Callee::This(this.span)
         } else {
-            Err(Unsupported::new(span, "this in a root"))
-        }
+            Callee::CapturedThis {
+                node: this.node_id(),
+                span: this.span,
+            }
+        })
     }
 
     /// One attribute of a component, or `None` for a `ref` the transform drops.
@@ -176,7 +178,6 @@ impl Builder<'_, '_> {
                 let Some(expression) = container.expression.as_expression() else {
                     return Err(Unsupported::new(container.span, "empty component prop"));
                 };
-                self.check_expression(expression, container.span)?;
                 if is_ref {
                     let entry = self.component_ref(expression, span)?;
                     // An assignable target is read twice (its value, then the assignment).
@@ -222,6 +223,13 @@ impl Builder<'_, '_> {
         expression: &Expression<'_>,
         span: Span,
     ) -> Result<Option<PropEntry>, Unsupported> {
+        if matches!(
+            expression.get_inner_expression(),
+            Expression::ThisExpression(_)
+        ) {
+            // Legacy reads the `_self$` its pre-pass writes as a binding.
+            return Err(Unsupported::new(span, "this as a ref or handler"));
+        }
         let mut target = expression;
         loop {
             target = match target {
@@ -289,7 +297,6 @@ impl Builder<'_, '_> {
                         self.check_pragma(container)?;
                         continue;
                     };
-                    self.check_expression(expression, container.span)?;
                     let dynamic = self.dynamic(expression)?.is_dynamic(true, true);
                     let condition = if dynamic
                         && self.options.wrap_conditionals
@@ -331,7 +338,6 @@ impl Builder<'_, '_> {
                     planned.push(ComponentChild::Node(PlanNode::Fragment(fragment)));
                 }
                 JSXChild::Spread(spread) => {
-                    self.check_expression(&spread.expression, spread.span)?;
                     planned.push(ComponentChild::Spread {
                         value: ExprRef(spread.expression.node_id()),
                         dynamic: self.dynamic(&spread.expression)?.is_dynamic(false, false),
@@ -371,7 +377,6 @@ impl Builder<'_, '_> {
                         self.check_pragma(container)?;
                         continue;
                     };
-                    self.check_expression(expression, container.span)?;
                     // Babel's `isDynamic(expr, { checkMember: true })`: tags do not count.
                     let hole = if !self.dynamic(expression)?.is_dynamic(false, true) {
                         None
@@ -398,7 +403,6 @@ impl Builder<'_, '_> {
                     )));
                 }
                 JSXChild::Spread(spread) => {
-                    self.check_expression(&spread.expression, spread.span)?;
                     children.push(FragmentChild::Spread {
                         value: ExprRef(spread.expression.node_id()),
                         span: spread.span,

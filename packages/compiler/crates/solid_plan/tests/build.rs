@@ -52,6 +52,9 @@ fn reason(source: &str) -> &'static str {
 struct Holes<'p>(&'p Plans);
 impl Lower for Holes<'_> {
     type Error = Unsupported;
+    fn capture_name(&mut self) -> String {
+        "_self$".to_owned()
+    }
     fn lower(&mut self, key: RootKey, _shape: bool) -> Result<Shape, Unsupported> {
         let setup = match &self.0.root(key).node {
             PlanNode::Element(element) => element
@@ -80,7 +83,7 @@ impl Lower for Holes<'_> {
 fn lowered_tags(source: &str) -> Vec<String> {
     with_plans(source, None, |program, plans| {
         let plans = plans.unwrap();
-        let EmitOrder(order) = traverse(program, &plans, &mut Holes(&plans)).unwrap();
+        let EmitOrder { roots: order, .. } = traverse(program, &plans, &mut Holes(&plans)).unwrap();
         order
             .iter()
             .map(|key| match &plans.root(*key).node {
@@ -166,14 +169,17 @@ fn values_fold_into_the_plan() {
 
 #[test]
 fn anything_dynamic_is_unsupported() {
-    assert_eq!(reason("const a = <A><this.B /></A>;"), "this in a root");
+    assert_eq!(
+        reason("const a = <div ref={(this)} />;"),
+        "this as a ref or handler"
+    );
     assert_eq!(
         reason("const { a = <b /> } = x, c = <p />;"),
         "JSX in a declaration pattern"
     );
     assert_eq!(
-        reason("const a = <A>{x && <this.B />}</A>;"),
-        "this in a root"
+        reason("function f() { return <A ref={this} />; }"),
+        "this as a ref or handler"
     );
     assert_eq!(reason("const a = <p ref={r[<b />]} />;"), "JSX in a ref");
     assert_eq!(
@@ -189,8 +195,8 @@ fn anything_dynamic_is_unsupported() {
         "fragment class arrow"
     );
     assert_eq!(
-        reason("function f() { return <p>{this.x}</p>; }"),
-        "this in a root"
+        reason("function f() { return <p onClick={[this, 1]} />; }"),
+        "this as a ref or handler"
     );
     assert_eq!(
         reason("const a = <p title={{ a: <b /> }} />;"),
@@ -236,12 +242,23 @@ fn component_callees_alias_unshadowed_built_ins() {
         Callee::Identifier(name) => format!("identifier {name}"),
         Callee::Member { property, .. } => format!("member {property}"),
         Callee::This(_) => "this".to_owned(),
+        Callee::CapturedThis { .. } => "captured this".to_owned(),
     };
     assert_eq!(callee("<For />;"), "built-in For");
     assert_eq!(callee("const For = 1; <For />;"), "identifier For");
     assert_eq!(callee("<Other />;"), "identifier Other");
     assert_eq!(callee("<For.Item />;"), "member Item");
     assert_eq!(callee("class K { m() { return <this />; } }"), "this");
+    // A nested root's own `this` tag is replaced by its parent's pre-pass.
+    let nested = plans("class K { m() { return <A render={<this.B />} />; } }").unwrap();
+    assert!(nested.roots.values().any(|root| matches!(
+        &root.node,
+        PlanNode::Component(component) if matches!(
+            &component.callee,
+            Callee::Member { object, .. } if matches!(**object, Callee::CapturedThis { .. })
+        )
+    )));
+    assert_eq!(nested.this_capturers.len(), 1);
     assert_eq!(component(&plans("<Ui.A.B />;").unwrap()).label, "Ui.A.B");
 }
 

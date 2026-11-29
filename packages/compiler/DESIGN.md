@@ -231,7 +231,7 @@ pub enum RootKey { Jsx(NodeId), ShowBody { show: NodeId }, ShowCallbackBody { sh
 pub struct Root {
     pub node: PlanNode,
     pub site: RootSite,                  // Expression | VarInit | Return | ClassField | …
-    pub this_capture: Option<ThisCapture>,
+    pub this_owner: RootKey,             // the root whose pre-pass replaces its `this`
     pub nested: Vec<RootKey>,            // roots inside this root's expressions, source order
 }
 
@@ -290,6 +290,18 @@ style merging, `style:name` and `class:name` splitting, class arrays, class comb
 builder moves the parts out of the object (`Sources::take_part`) and rebuilds what is left,
 folded values replaced by literals. JSX inside an object value is refused, so the output
 shape of a split object holds no root.
+
+**`this` capture** (as built) follows Babel's `transformThis`. A root with no parent, or
+with a non-arrow function between it and its parent, replaces every `this` its function owns
+(in expressions and nested tags, its own tag aside): `Plans::this_sites` maps each such
+`this` to that root, and the roots that replace any are `Plans::this_capturers`. Where
+`_self$` is named and placed is the traversal's (`solid_plan::traverse` replays the function
+parents, class methods included, and the pending capture): the emitter allocates the name when
+a capturing root is lowered, before the root's own names, and `EmitOrder::captures` says where
+each `const _self$ = this;` goes (a function's top, before a class method's statement, around a
+root's value, or in a class field arrow). The builder writes each captured `this` as its name
+as expressions are moved, and the `jsx` pass places the statements. Refused: a bare `this` as a
+ref or handler value (legacy reads the `_self$` it wrote there as a binding).
 
 **Spreads on native elements** (as built) make every attribute but `ref` a prop of one value
 (`Spread`: sources in a `SpreadForm`, props with their values as written); the DOM emitter

@@ -245,11 +245,6 @@ impl Builder<'_, '_> {
                 return Err(Unsupported::new(span, "Show JSX fallback attribute"));
             }
         };
-        let when = attribute(element, "when").expect("a lowered Show has a when");
-        self.check_expression(when, when.span())?;
-        if let Some(fallback) = attribute(element, "fallback") {
-            self.check_expression(fallback, fallback.span())?;
-        }
         let unclassified = || Unsupported::new(span, "unclassified expression");
         let dynamics = dynamics(self.jsx, element, lowering).ok_or_else(unclassified)?;
         // A static marker before the element would mark the ternary too.

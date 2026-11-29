@@ -138,11 +138,51 @@ pub trait Lower {
     /// Lowers `key` (allocating its names now) and describes its output; when `shape` is
     /// false (the root holds no other root) only whether it has setup matters.
     fn lower(&mut self, key: RootKey, shape: bool) -> Result<Shape, Self::Error>;
+
+    /// Allocates the name of a new `this` capture (`_self$`), before the root that makes it
+    /// is lowered.
+    fn capture_name(&mut self) -> String;
 }
 
-/// The roots in the order they were lowered.
+/// The roots in the order they were lowered, and the `this` captures they made.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct EmitOrder(pub Vec<RootKey>);
+pub struct EmitOrder {
+    pub roots: Vec<RootKey>,
+    pub captures: Vec<Capture>,
+}
+
+/// One `const _self$ = this;` (Babel's `transformThis`): the roots that write it, and where it
+/// goes.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Capture {
+    pub name: String,
+    pub roots: Vec<RootKey>,
+    pub placement: CapturePlacement,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapturePlacement {
+    /// At the top of this source function or arrow (an expression body becomes a block),
+    /// spanned like it.
+    FunctionTop(NodeId),
+    /// Before this source statement (and the setup hoisted before it), in a class method.
+    BeforeStatement(NodeId),
+    /// Around this root's value: `(() => { const _self$ = this; return value; })()`.
+    Wrap(RootKey),
+    /// At the top of this class property arrow's body, before its root's value.
+    ArrowField(RootKey),
+}
+
+/// A function the transform walk is inside (Babel's function parents).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Frame {
+    /// A class method's function: a capture goes before the statement.
+    ClassMethod,
+    /// A source function or arrow: a capture made inside goes at its top.
+    Function,
+    /// A function the output generated.
+    Generated,
+}
 
 /// Replays legacy's walks over `program`, lowering every root of `plans` with `lower` in the
 /// order legacy lowers them.
@@ -153,12 +193,15 @@ pub fn traverse<L: Lower>(
 ) -> Result<EmitOrder, L::Error> {
     // With no root inside another, the transform walk lowers every root, in document order,
     // and the deferred walks find nothing (the plan refuses JSX where the transform walk does
-    // not reach it).
-    if plans.roots.len() == plans.top_level.len() {
+    // not reach it); a `this` capture needs the walk's functions.
+    if plans.roots.len() == plans.top_level.len() && plans.this_capturers.is_empty() {
         for &key in &plans.top_level {
             lower.lower(key, false)?;
         }
-        return Ok(EmitOrder(plans.top_level.clone()));
+        return Ok(EmitOrder {
+            roots: plans.top_level.clone(),
+            captures: Vec::new(),
+        });
     }
     let mut spans: Vec<(u32, u32)> = plans
         .roots
@@ -168,7 +211,7 @@ pub fn traverse<L: Lower>(
     spans.sort_unstable();
     let mut state = State {
         plans,
-        pending: plans
+        pending_roots: plans
             .roots
             .keys()
             .map(|&key| pending_key(plans, key))
@@ -179,6 +222,10 @@ pub fn traverse<L: Lower>(
         arrow_bodies: FxHashMap::default(),
         marked: FxHashSet::default(),
         order: Vec::with_capacity(plans.roots.len()),
+        frames: Vec::new(),
+        pending: None,
+        captures: Vec::new(),
+        class_method: false,
         error: None,
     };
     Walker {
@@ -188,6 +235,9 @@ pub fn traverse<L: Lower>(
     .visit_program(program);
     if let Some(error) = state.error {
         return Err(error);
+    }
+    if state.pending.is_some() {
+        return Err(Unsupported::new(Span::default(), "this capture left unplaced").into());
     }
     if state.order.len() != plans.roots.len() {
         // A root whose source the output drops (an extra element of a `[handler, data]` array):
@@ -201,7 +251,24 @@ pub fn traverse<L: Lower>(
             .unwrap_or_default();
         return Err(Unsupported::new(span, "JSX dropped from the output").into());
     }
-    Ok(EmitOrder(state.order))
+    Ok(EmitOrder {
+        roots: state.order,
+        captures: state
+            .captures
+            .into_iter()
+            .map(|(capture, placement)| Capture {
+                name: capture.name,
+                roots: capture.roots,
+                placement: placement.expect("every capture is placed"),
+            })
+            .collect(),
+    })
+}
+
+/// A capture being made: its name and roots, until it is placed.
+struct Pending {
+    name: String,
+    roots: Vec<RootKey>,
 }
 
 /// A lowered root's output: the setup hoisted before its statement (empty in place), and the
@@ -374,13 +441,20 @@ struct State<'p, 'l, L: Lower> {
     /// The spans of every root, sorted.
     spans: Vec<(u32, u32)>,
     /// The roots not lowered yet, by span (a lowered `<Show>`'s consequent has its element's).
-    pending: std::collections::BTreeSet<(u32, u32, u8)>,
+    pending_roots: std::collections::BTreeSet<(u32, u32, u8)>,
     lower: &'l mut L,
     lowered: FxHashMap<RootKey, Rc<Lowered>>,
     /// Class property arrows whose JSX body was lowered with its setup into the arrow's body.
     arrow_bodies: FxHashMap<NodeId, RootKey>,
     marked: FxHashSet<FunctionKey>,
     order: Vec<RootKey>,
+    /// The functions the transform walk is inside, innermost last.
+    frames: Vec<Frame>,
+    /// The capture made and not placed yet (an index into `captures`).
+    pending: Option<usize>,
+    captures: Vec<(Pending, Option<CapturePlacement>)>,
+    /// The next function is a class method's.
+    class_method: bool,
     error: Option<L::Error>,
 }
 
@@ -411,7 +485,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
         {
             return false;
         }
-        self.pending
+        self.pending_roots
             .range((span.start, 0, 0)..)
             .next()
             .is_some_and(|&(start, end, _)| start < span.end && end <= span.end)
@@ -425,6 +499,39 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
 
     fn unsupported(&mut self, span: Span, reason: &'static str) {
         self.fail(Unsupported::new(span, reason).into());
+    }
+
+    /// Places the pending capture, if there is one.
+    fn place(&mut self, placement: CapturePlacement) {
+        if let Some(index) = self.pending.take() {
+            self.captures[index].1 = Some(placement);
+        }
+    }
+
+    /// Enters a function the transform walk processes; returns the pending capture at entry.
+    fn enter_function(&mut self, frame: Frame) -> Option<usize> {
+        self.frames.push(frame);
+        self.pending
+    }
+
+    /// Leaves a function: a capture made inside goes at its top (a class method's went before
+    /// its statements).
+    fn leave_function(&mut self, entry: Option<usize>, node: Option<NodeId>, span: Span) {
+        let frame = self.frames.pop().expect("entered");
+        if frame == Frame::ClassMethod || self.pending == entry {
+            return;
+        }
+        match node {
+            Some(node) => self.place(CapturePlacement::FunctionTop(node)),
+            None => self.unsupported(span, "this captured in a generated function"),
+        }
+    }
+
+    /// After a statement of a class method: its capture goes before it.
+    fn after_statement(&mut self, statement: &Statement<'_>) {
+        if self.frames.last() == Some(&Frame::ClassMethod) {
+            self.place(CapturePlacement::BeforeStatement(statement.node_id()));
+        }
     }
 
     /// Lowers a root, its setup in place (inside an arrow called at once), hoisted, or as the
@@ -444,6 +551,26 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             self.unsupported(span, "unplanned root");
             return None;
         }
+        if self.plans.this_capturers.contains(&key) {
+            // Its pre-pass replaces `this` before anything else is named: the pending capture,
+            // or a new one.
+            let index = match self.pending {
+                Some(index) => index,
+                None => {
+                    let name = self.lower.capture_name();
+                    self.captures.push((
+                        Pending {
+                            name,
+                            roots: Vec::new(),
+                        },
+                        None,
+                    ));
+                    self.pending = Some(self.captures.len() - 1);
+                    self.captures.len() - 1
+                }
+            };
+            self.captures[index].0.roots.push(key);
+        }
         let shape = match self
             .lower
             .lower(key, !self.plans.root(key).nested.is_empty())
@@ -455,7 +582,16 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             }
         };
         self.order.push(key);
-        self.pending.remove(&pending_key(self.plans, key));
+        self.pending_roots.remove(&pending_key(self.plans, key));
+        // A class property arrow's root takes the capture at once; any other root, with no
+        // function around it, wraps its value in it.
+        match placement {
+            Placement::ArrowBody => self.place(CapturePlacement::ArrowField(key)),
+            Placement::InPlace | Placement::Hoisted if self.frames.is_empty() => {
+                self.place(CapturePlacement::Wrap(key));
+            }
+            Placement::InPlace | Placement::Hoisted => {}
+        }
         let lowered = Rc::new(match placement {
             Placement::Hoisted => Lowered {
                 setup: shape.setup,
@@ -527,7 +663,9 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             Out::Function(body) => {
                 let key = FunctionKey::Generated(std::ptr::from_ref(body) as usize);
                 if !self.marked.contains(&key) {
+                    let entry = self.enter_function(Frame::Generated);
                     self.function_body(body, containers);
+                    self.leave_function(entry, None, Span::default());
                     self.marked.insert(key);
                 }
             }
@@ -608,6 +746,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
                 Item::Declarators(..) | Item::Setup(_) => unreachable!("not a list entry"),
             }
         }
+        let pending = self.pending;
         for item in &list {
             if self.error.is_some() {
                 return;
@@ -634,6 +773,13 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
                     }
                 }
             }
+        }
+        // Legacy places a class method's capture only after a statement.
+        if self.pending != pending && self.frames.last() == Some(&Frame::ClassMethod) {
+            self.unsupported(
+                Span::default(),
+                "this captured at the end of a class method list",
+            );
         }
     }
 
@@ -668,6 +814,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
                 }
             }
             self.deferred_statement(statement, first);
+            self.after_statement(statement);
             list.push(Item::Statement(statement, first));
             return;
         }
@@ -676,10 +823,12 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             && Jsx::of(argument).is_some()
         {
             self.returned(argument, list, || Item::Statement(statement, 0));
+            self.after_statement(statement);
             return;
         }
         self.walk_statement(statement, false);
         self.deferred_statement(statement, 0);
+        self.after_statement(statement);
         list.push(Item::Statement(statement, 0));
     }
 
@@ -865,6 +1014,22 @@ fn direct_source<'r, 'a>(out: &Out, containers: &Containers<'r, 'a>) -> Option<&
     }
 }
 
+/// Whether a property key holds a function.
+fn contains_function(key: &PropertyKey<'_>) -> bool {
+    struct Find(bool);
+    impl<'a> Visit<'a> for Find {
+        fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {
+            self.0 = true;
+        }
+        fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {
+            self.0 = true;
+        }
+    }
+    let mut find = Find(false);
+    find.visit_property_key(key);
+    find.0
+}
+
 fn contains_jsx(expression: &Expression<'_>) -> bool {
     struct Find(bool);
     impl<'a> Visit<'a> for Find {
@@ -925,18 +1090,43 @@ impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, '_, L> {
     }
 
     fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
-        walk::walk_function(self, function, flags);
-        if !self.deferred {
-            self.state
-                .marked
-                .insert(FunctionKey::Source(function.node_id()));
+        if self.deferred {
+            return walk::walk_function(self, function, flags);
         }
+        let frame = if std::mem::take(&mut self.state.class_method) {
+            Frame::ClassMethod
+        } else {
+            Frame::Function
+        };
+        let entry = self.state.enter_function(frame);
+        walk::walk_function(self, function, flags);
+        self.state
+            .leave_function(entry, Some(function.node_id()), function.span);
+        self.state
+            .marked
+            .insert(FunctionKey::Source(function.node_id()));
+    }
+
+    fn visit_method_definition(&mut self, method: &MethodDefinition<'a>) {
+        // Babel's `ClassMethod`: a capture made in it goes before the statement. A private
+        // method is a function like any other.
+        if !self.deferred && !matches!(method.key, PropertyKey::PrivateIdentifier(_)) {
+            if method.key.is_computed() && contains_function(&method.key) {
+                return self
+                    .state
+                    .unsupported(method.span, "function in a computed method key");
+            }
+            self.state.class_method = true;
+        }
+        walk::walk_method_definition(self, method);
+        self.state.class_method = false;
     }
 
     fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
         if self.deferred {
             return walk::walk_arrow_function_expression(self, arrow);
         }
+        let entry = self.state.enter_function(Frame::Function);
         if let Some(&key) = self.state.arrow_bodies.get(&arrow.node_id()) {
             self.visit_formal_parameters(&arrow.params);
             self.state.arrow_body(key, arrow);
@@ -946,6 +1136,8 @@ impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, '_, L> {
                 self.state.walk_expression(body, true);
             }
         }
+        self.state
+            .leave_function(entry, Some(arrow.node_id()), arrow.span);
         self.state
             .marked
             .insert(FunctionKey::Source(arrow.node_id()));

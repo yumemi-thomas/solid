@@ -46,6 +46,8 @@ pub fn build(
         sites: FxHashMap::default(),
         plans: Plans::default(),
         stack: Vec::new(),
+        stack_functions: Vec::new(),
+        functions: 0,
         error: None,
     };
     builder.visit_program(&module.program);
@@ -66,8 +68,12 @@ pub(crate) struct Builder<'f, 'm> {
     /// Roots in statement positions, found before their statement is walked.
     sites: FxHashMap<NodeId, RootSite>,
     plans: Plans,
-    /// The roots whose expressions are being walked, innermost last.
+    /// The roots whose expressions are being walked, innermost last, each with how many
+    /// non-arrow functions were open when its walk began.
     stack: Vec<RootKey>,
+    stack_functions: Vec<u32>,
+    /// How many non-arrow functions the walk is inside.
+    functions: u32,
     error: Option<Unsupported>,
 }
 
@@ -175,6 +181,10 @@ impl Builder<'_, '_> {
         match plan {
             Ok(plan) => {
                 let parent = self.stack.last().copied();
+                let this_owner = match parent {
+                    Some(parent) if !self.owns_this() => self.plans.roots[&parent].this_owner,
+                    _ => key,
+                };
                 match parent {
                     Some(parent) => self
                         .plans
@@ -192,7 +202,7 @@ impl Builder<'_, '_> {
                         span,
                         node: plan,
                         site,
-                        this_capture: None,
+                        this_owner,
                         nested: Vec::new(),
                         parent,
                     },
@@ -213,7 +223,8 @@ impl Builder<'_, '_> {
                 element.span,
                 "Show in an unexpected position",
             )),
-            None => self.node(element, self.stack.is_empty()),
+            // The root's own `this` tag stays when the root replaces its own `this`.
+            None => self.node(element, self.owns_this()),
         }
     }
 
@@ -222,8 +233,44 @@ impl Builder<'_, '_> {
     fn nested_roots(&mut self, key: RootKey, visit: impl FnOnce(&mut Self)) {
         if self.error.is_none() && self.plans.roots.contains_key(&key) {
             self.stack.push(key);
+            self.stack_functions.push(self.functions);
             visit(self);
+            self.stack_functions.pop();
             self.stack.pop();
+        }
+    }
+
+    /// Whether a root met now replaces its own `this` (Babel's `transformThis` runs on it with
+    /// nothing replaced yet): it has no parent, or a non-arrow function stands between them.
+    fn owns_this(&self) -> bool {
+        self.stack_functions
+            .last()
+            .is_none_or(|&functions| self.functions > functions)
+    }
+
+    /// Records the `this` sites a root that owns its `this` replaces.
+    fn this_sites(&mut self, key: RootKey, visit: impl FnOnce(&mut ThisSites<'_>)) {
+        if self.error.is_some()
+            || !self
+                .plans
+                .roots
+                .get(&key)
+                .is_some_and(|root| root.this_owner == key)
+        {
+            return;
+        }
+        let mut sites = ThisSites {
+            root: key,
+            element: match key {
+                RootKey::Jsx(node) => Some(node),
+                RootKey::ShowBody { .. } | RootKey::ShowCallbackBody { .. } => None,
+            },
+            sites: &mut self.plans.this_sites,
+            found: false,
+        };
+        visit(&mut sites);
+        if sites.found {
+            self.plans.this_capturers.insert(key);
         }
     }
 
@@ -342,7 +389,6 @@ impl Builder<'_, '_> {
             let attribute = match item {
                 JSXAttributeItem::Attribute(attribute) => attribute,
                 JSXAttributeItem::SpreadAttribute(item) => {
-                    self.check_expression(&item.argument, item.span)?;
                     let facts = self.dynamic(&item.argument)?;
                     let opens_marked = self
                         .jsx
@@ -523,7 +569,6 @@ impl Builder<'_, '_> {
                     children.push(PlanNode::Fragment(self.fragment(fragment)?));
                 }
                 JSXChild::Spread(spread) => {
-                    self.check_expression(&spread.expression, spread.span)?;
                     let dynamic = self.dynamic(&spread.expression)?.is_dynamic(false, false);
                     children.push(PlanNode::Insert(Insert {
                         value: PlanExpr::Source(ExprRef(spread.expression.node_id())),
@@ -572,7 +617,6 @@ impl Builder<'_, '_> {
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
                     match container.expression.as_expression() {
                         Some(expression) => {
-                            self.check_expression(expression, container.span)?;
                             self.runtime_attribute(name, expression, span).map(Some)
                         }
                         None => Ok(None),
@@ -597,7 +641,6 @@ impl Builder<'_, '_> {
                 let Some(expression) = container.expression.as_expression() else {
                     return Err(Unsupported::new(container.span, "empty spread prop"));
                 };
-                self.check_expression(expression, container.span)?;
                 SpreadValue::Expression {
                     value: ExprRef(expression.node_id()),
                     dynamic: self.dynamic(expression)?.is_dynamic(false, true),
@@ -618,7 +661,6 @@ impl Builder<'_, '_> {
         expression: &Expression<'_>,
         follows_expression: bool,
     ) -> Result<Insert, Unsupported> {
-        self.check_expression(expression, container.span)?;
         let lookup = Lookup::new(self.values);
         let folded = static_jsx_expression(&container.expression, &lookup);
         lookup.check(container.span)?;
@@ -722,26 +764,10 @@ impl Builder<'_, '_> {
             .ok_or_else(|| Unsupported::new(expression.span(), "unclassified expression"))
     }
 
-    /// Expressions the plan can carry as they are: no `this` of the root's function (captured
-    /// as `_self$`). JSX inside is a nested root of its own.
-    pub(crate) fn check_expression(
-        &self,
-        expression: &Expression<'_>,
-        span: Span,
-    ) -> Result<(), Unsupported> {
-        let mut this = FindThis(false);
-        this.visit_expression(expression);
-        if this.0 {
-            return Err(Unsupported::new(span, "this in a root"));
-        }
-        Ok(())
-    }
-
     /// An attribute expression's compile-time value (Babel's `evaluateAndInline`), and whether
     /// it was a literal as written; `None` when it is written at runtime.
     fn fold(&self, expression: &Expression<'_>) -> Result<Option<(Confident, bool)>, Unsupported> {
         let span = expression.span();
-        self.check_expression(expression, span)?;
         match expression {
             Expression::StringLiteral(literal) => literal
                 .value
@@ -782,6 +808,20 @@ impl Builder<'_, '_> {
             && (name == "ref" || is_event_name(&name))
         {
             return Err(Unsupported::new(span, "folded object handler"));
+        }
+        // Legacy's pre-pass makes a bare `this` the `_self$` identifier, which a ref or handler
+        // reads as a binding.
+        let bare_this = |value: &Expression<'_>| {
+            matches!(value.get_inner_expression(), Expression::ThisExpression(_))
+        };
+        if (name == "ref" || is_event_name(&name))
+            && (bare_this(expression)
+                || matches!(expression, Expression::ArrayExpression(array)
+                if array.elements.iter().any(|element| {
+                    element.as_expression().is_some_and(bare_this)
+                })))
+        {
+            return Err(Unsupported::new(span, "this as a ref or handler"));
         }
         if name == "ref" {
             let kind = self.ref_kind(expression)?;
@@ -1180,12 +1220,33 @@ pub(crate) fn contains_jsx(visit: impl FnOnce(&mut FindJsx)) -> bool {
 
 pub(crate) struct FindJsx(bool);
 
-/// A `this` that belongs to the root's function: outside nested non-arrow functions and classes.
-struct FindThis(bool);
+/// Babel's `transformThis` on a root: every `this` its function owns (outside nested non-arrow
+/// functions and classes), in expressions and in nested tags, the root's own tag aside.
+struct ThisSites<'p> {
+    root: RootKey,
+    /// The root element, whose tag keeps its `this`.
+    element: Option<NodeId>,
+    sites: &'p mut FxHashMap<NodeId, RootKey>,
+    found: bool,
+}
 
-impl<'a> Visit<'a> for FindThis {
-    fn visit_this_expression(&mut self, _: &ThisExpression) {
-        self.0 = true;
+impl<'a> Visit<'a> for ThisSites<'_> {
+    fn visit_this_expression(&mut self, this: &ThisExpression) {
+        self.sites.insert(this.node_id(), self.root);
+        self.found = true;
+    }
+    fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
+        if Some(element.node_id()) == self.element {
+            // The root's own opening tag stays; its attributes and children do not.
+            for attribute in &element.opening_element.attributes {
+                self.visit_jsx_attribute_item(attribute);
+            }
+            for child in &element.children {
+                self.visit_jsx_child(child);
+            }
+            return;
+        }
+        oxc_ast_visit::walk::walk_jsx_element(self, element);
     }
     fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
     fn visit_class(&mut self, _: &Class<'a>) {}
@@ -1476,10 +1537,19 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
         oxc_ast_visit::walk::walk_class(self, class);
     }
 
+    fn visit_function(&mut self, function: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+        self.functions += 1;
+        oxc_ast_visit::walk::walk_function(self, function, flags);
+        self.functions -= 1;
+    }
+
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
         if self.error.is_none() {
             let plan = self.root_plan(element);
             self.root(element.node_id(), element.span, plan);
+            self.this_sites(RootKey::Jsx(element.node_id()), |sites| {
+                sites.visit_jsx_element(element);
+            });
             self.nested_roots(RootKey::Jsx(element.node_id()), |builder| {
                 builder.element_expressions(element);
             });
@@ -1490,6 +1560,9 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
         if self.error.is_none() {
             let plan = self.fragment(fragment).map(PlanNode::Fragment);
             self.root(fragment.node_id(), fragment.span, plan);
+            self.this_sites(RootKey::Jsx(fragment.node_id()), |sites| {
+                sites.visit_jsx_fragment(fragment);
+            });
             self.nested_roots(RootKey::Jsx(fragment.node_id()), |builder| {
                 builder.children_expressions(&fragment.children);
             });

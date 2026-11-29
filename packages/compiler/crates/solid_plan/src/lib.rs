@@ -25,7 +25,9 @@ pub mod show;
 pub mod text;
 
 pub use build::build;
-pub use order::{Body, EmitOrder, Lower, Out, Shape, Step, Stmt, traverse};
+pub use order::{
+    Body, Capture, CapturePlacement, EmitOrder, Lower, Out, Shape, Step, Stmt, traverse,
+};
 pub use precheck::precheck;
 
 /// Options that change what a root means (not how a mode prints it).
@@ -62,6 +64,12 @@ pub struct Plans {
     pub top_level: Vec<RootKey>,
     /// The `<Show>` callbacks lowered to their bodies, by their child container's expression.
     pub show_callbacks: rustc_hash::FxHashSet<NodeId>,
+    /// Each `this` legacy replaces with a `_self$` capture (in an expression or a nested tag),
+    /// by the root whose pre-pass replaces it (Babel's `transformThis`).
+    pub this_sites: FxHashMap<NodeId, RootKey>,
+    /// The roots whose pre-pass captures `this`: where the traversal allocates and places
+    /// `_self$`.
+    pub this_capturers: rustc_hash::FxHashSet<RootKey>,
 }
 
 impl Plans {
@@ -89,7 +97,9 @@ pub struct Root {
     pub span: Span,
     pub node: PlanNode,
     pub site: RootSite,
-    pub this_capture: Option<ThisCapture>,
+    /// The root whose pre-pass replaces this root's `this` with the `_self$` capture: itself
+    /// when it has no parent or a non-arrow function stands between them, else its parent's.
+    pub this_owner: RootKey,
     /// Roots inside this root's expressions, in source order.
     pub nested: Vec<RootKey>,
     /// The root whose expressions hold this one.
@@ -115,17 +125,6 @@ pub enum RootSite {
     /// The expression body of an arrow that is a class property's value: the body becomes a
     /// block.
     ArrowClassField { property: NodeId },
-}
-
-/// Where a root's `this` is captured into `_self$`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ThisCapture {
-    /// `const _self$ = this;` before the statement (inside a class method).
-    BeforeStatement,
-    /// At the top of the enclosing function's body.
-    FunctionTop,
-    /// No enclosing function: the root's value is wrapped in a capturing arrow call.
-    Wrap,
 }
 
 #[derive(Debug)]
@@ -461,6 +460,8 @@ pub enum Callee {
     },
     /// `this`, in the root's own tag (anywhere else it is captured).
     This(Span),
+    /// A captured `this` (the `ThisExpression` node, in [`Plans::this_sites`]): `_self$`.
+    CapturedThis { node: NodeId, span: Span },
 }
 
 /// One component prop. Every entry carries its attribute's span.

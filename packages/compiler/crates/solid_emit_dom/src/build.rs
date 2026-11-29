@@ -52,6 +52,8 @@ pub struct Sources<'a, 'n> {
     /// Every root's layout, for the roots built from this root's own expressions (a lowered
     /// `<Show>`'s consequent).
     roots: &'n FxHashMap<solid_plan::RootKey, NodeLayout<'n>>,
+    /// The `_self$` each captured `this` is written as.
+    pub(crate) this_names: &'n FxHashMap<NodeId, String>,
     /// While a `<Show>` callback's body is built: a copy of `when`, and the `u()` calls each
     /// expression taken has replaced by one.
     substitution: Option<(Expression<'a>, Vec<NodeId>)>,
@@ -65,8 +67,10 @@ impl<'a, 'n> Sources<'a, 'n> {
         ast: &AstBuilder<'a>,
         nested: &'n mut dyn Nested<'a>,
         nested_spans: Vec<Span>,
-        roots: &'n FxHashMap<solid_plan::RootKey, NodeLayout<'n>>,
+        layout: &'n Layout<'n>,
     ) -> Self {
+        let roots = &layout.roots;
+        let this_names = &layout.this_names;
         Self {
             allocator: ast.allocator(),
             expressions: take_sources(root, ast),
@@ -74,6 +78,7 @@ impl<'a, 'n> Sources<'a, 'n> {
             nested,
             nested_spans,
             roots,
+            this_names,
             substitution: None,
         }
     }
@@ -107,6 +112,36 @@ impl<'a, 'n> Sources<'a, 'n> {
             }
             .visit_expression(expression);
         }
+        if !self.this_names.is_empty() {
+            self.substitute_this(expression);
+        }
+    }
+
+    /// Replaces each captured `this` in `expression` by its `_self$` (keeping its node id).
+    fn substitute_this(&self, expression: &mut Expression<'a>) {
+        struct SubstituteThis<'s, 'a> {
+            ast: AstBuilder<'a>,
+            names: &'s FxHashMap<NodeId, String>,
+        }
+        impl<'a> VisitMut<'a> for SubstituteThis<'_, 'a> {
+            fn visit_expression(&mut self, expression: &mut Expression<'a>) {
+                if let Expression::ThisExpression(this) = expression
+                    && let Some(name) = self.names.get(&this.node_id())
+                {
+                    let node = this.node_id();
+                    let replacement = identifier(&self.ast, this.span, name);
+                    replacement.set_node_id(node);
+                    *expression = replacement;
+                    return;
+                }
+                oxc_ast_visit::walk_mut::walk_expression(self, expression);
+            }
+        }
+        SubstituteThis {
+            ast: AstBuilder::new(self.allocator),
+            names: self.this_names,
+        }
+        .visit_expression(expression);
     }
 
     /// Lowers the roots inside `expression`, if it holds any.
@@ -219,6 +254,10 @@ impl<'a, 'n> Sources<'a, 'n> {
             properties.push(property);
         }
         object.properties = properties;
+        // Computed keys stayed in the shell.
+        if !self.this_names.is_empty() {
+            self.substitute_this(&mut whole);
+        }
         whole
     }
 
@@ -336,6 +375,25 @@ pub(crate) fn member<'a>(
         false,
         ast,
     )
+}
+
+/// `const name = this;`, every node spanned `span`.
+pub fn const_this<'a>(ast: &AstBuilder<'a>, span: Span, name: &str) -> Statement<'a> {
+    let declarator = VariableDeclarator::new(
+        span,
+        BindingPattern::new_binding_identifier(span, Ident::from_str_in(name, ast), ast),
+        None,
+        Some(Expression::new_this_expression(span, ast)),
+        false,
+        ast,
+    );
+    Statement::VariableDeclaration(VariableDeclaration::boxed(
+        span,
+        VariableDeclarationKind::Const,
+        ArenaVec::from_value_in(declarator, ast),
+        false,
+        ast,
+    ))
 }
 
 pub(crate) fn var_statement<'a>(
@@ -954,13 +1012,16 @@ pub(crate) fn show_ternary<'a>(
             };
             let roots = sources.roots;
             sources.nested.built_in_place();
-            let mut body_sources = Sources::new(
-                &mut body,
-                ast,
-                &mut *sources.nested,
-                sources.nested_spans.clone(),
+            let mut body_sources = Sources {
+                allocator: sources.allocator,
+                expressions: take_sources(&mut body, ast),
+                shells: FxHashMap::default(),
+                nested: &mut *sources.nested,
+                nested_spans: sources.nested_spans.clone(),
                 roots,
-            );
+                this_names: sources.this_names,
+                substitution: None,
+            };
             body_sources.substitution = Some((copy, callback.calls.clone()));
             build_node(ast, &roots[&key], memo, &mut body_sources).in_place(ast)
         }

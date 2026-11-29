@@ -41,7 +41,8 @@ mod shape;
 mod validate;
 
 pub use build::{
-    Built, Nested, Sources, build_delegate_events, build_node, build_prelude, iife, return_body,
+    Built, Nested, Sources, build_delegate_events, build_node, build_prelude, const_this, iife,
+    return_body,
 };
 use lower::Lowering;
 
@@ -463,6 +464,10 @@ pub struct Layout<'p> {
     pub templates: Vec<Template>,
     /// Delegated events in first-registration order, for `_$delegateEvents([...])`.
     pub delegated_events: Vec<String>,
+    /// The `this` captures, and where each goes.
+    pub captures: Vec<solid_plan::Capture>,
+    /// The name each captured `this` is written as, by its `ThisExpression` node.
+    pub this_names: FxHashMap<oxc_syntax::node::NodeId, String>,
 }
 
 pub struct DomEmitter<'o> {
@@ -495,8 +500,26 @@ impl<'o> DomEmitter<'o> {
             source,
             layout: Layout::default(),
         };
-        solid_plan::traverse(program, plans, &mut lowering)?;
-        let layout = lowering.layout;
+        let order = solid_plan::traverse(program, plans, &mut lowering)?;
+        let mut layout = lowering.layout;
+        if !order.captures.is_empty() {
+            let names: FxHashMap<RootKey, &str> = order
+                .captures
+                .iter()
+                .flat_map(|capture| {
+                    capture
+                        .roots
+                        .iter()
+                        .map(|&root| (root, capture.name.as_str()))
+                })
+                .collect();
+            layout.this_names = plans
+                .this_sites
+                .iter()
+                .filter_map(|(&node, owner)| Some((node, (*names.get(owner)?).to_owned())))
+                .collect();
+            layout.captures = order.captures;
+        }
         if self.options.validate {
             for template in &layout.templates {
                 if let Some(invalid) = validate::is_invalid_markup(&template.closed) {
@@ -531,6 +554,10 @@ struct RootLowering<'e, 'o, 'n, 't, 'p> {
 
 impl Lower for RootLowering<'_, '_, '_, '_, '_> {
     type Error = Refusal;
+
+    fn capture_name(&mut self) -> String {
+        self.names.fresh("_self$")
+    }
 
     fn lower(&mut self, key: RootKey, shape: bool) -> Result<solid_plan::Shape, Refusal> {
         let root = self.plans.root(key);
