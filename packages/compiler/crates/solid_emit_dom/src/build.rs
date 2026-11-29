@@ -1512,7 +1512,7 @@ pub(crate) fn named_pattern<'a>(
 }
 
 /// `(params) => { ...statements }`.
-fn arrow_with<'a>(
+pub(crate) fn arrow_with<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     params: Vec<FormalParameter<'a>>,
@@ -1656,7 +1656,7 @@ pub(crate) fn call_with<'a>(
 
 // Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
 #[allow(clippy::wildcard_enum_match_arm)]
-fn ref_statements<'a>(
+pub(crate) fn ref_statements<'a>(
     ast: &AstBuilder<'a>,
     reference: &RefCall,
     sources: &mut Sources<'a, '_>,
@@ -2118,7 +2118,7 @@ fn spread_statement<'a>(
 }
 
 /// `_p$?.name`.
-fn previous<'a>(ast: &AstBuilder<'a>, span: Span, name: &str) -> Expression<'a> {
+pub(crate) fn previous<'a>(ast: &AstBuilder<'a>, span: Span, name: &str) -> Expression<'a> {
     let member = StaticMemberExpression::boxed(
         span,
         identifier(ast, span, "_p$"),
@@ -2151,7 +2151,7 @@ fn property<'a>(
 /// callee; anything else is `() => value`.
 // Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
 #[allow(clippy::wildcard_enum_match_arm)]
-fn wrap_for_effect<'a>(
+pub(crate) fn wrap_for_effect<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     value: Expression<'a>,

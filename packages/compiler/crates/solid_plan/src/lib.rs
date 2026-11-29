@@ -524,6 +524,9 @@ pub struct Handler {
     pub plain: bool,
     /// `[handler, data]`: whether each part is plain.
     pub bound: Option<BoundHandler>,
+    /// A zero-argument call of a function expression (`(() => h)()`): what reads it can run the
+    /// function itself.
+    pub called_function: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -580,9 +583,16 @@ pub enum SpreadEntry {
         name: String,
         span: Span,
         value: SpreadValue,
+        /// A string value's literal span; the attribute's for any other value.
+        text_span: Span,
     },
     /// `$key`, the element's identity among keyed siblings.
-    Key { span: Span, value: SpreadValue },
+    Key {
+        span: Span,
+        value: SpreadValue,
+        /// A string value's literal span; the attribute's for any other value.
+        text_span: Span,
+    },
 }
 
 /// How a spread's source is passed.
@@ -615,6 +625,16 @@ pub enum SpreadValue {
         literal: Option<Confident>,
         /// The container's expression is a JSX element or fragment as written.
         jsx: bool,
+        /// The expression container's span.
+        container: Span,
+        /// A zero-argument call of a function expression.
+        called_function: bool,
+        /// With [`PlanOptions::universal`]: what Babel's in-place folding makes of the value
+        /// (a confident value that is not a literal, or an object's confident property values).
+        fold: Option<Fold>,
+        /// With [`PlanOptions::universal`]: a dynamic conditional or logical value's inline
+        /// transformation (`wrapConditionals`), its branches as written.
+        condition: Option<Condition>,
     },
 }
 

@@ -680,13 +680,26 @@ still names a `_ref$` and imports `applyRef`, and a class property's root lowers
 expression. A native element is a `NativeLayout`: the root's subtree flattened as legacy merges
 each element's results into its parent's, the declarations (`var _el$ =
 _$createElement("tag", { props })`, text nodes) first, then the calls (`insertNode` for each text
-run and nested element, then each hole's and component's `insert` with its anchor), the bare
-`createElement` call when nothing else is needed.
+run and nested element, each element's refs with the last written first, its `setProp`s and
+`spread`, then each hole's and component's `insert` with its anchor), then the root's one effect
+for every dynamic attribute of the subtree (`_$effect(() => v, (_v$, _$p) => …)`, or a block
+getter of `{ e: v1, t: v2 }` and a guarded write per slot), the bare `createElement` call when
+nothing else is needed. Attributes are props as written; a dynamic one (it reads something
+reactive, no static marker before it, an effect helper configured) is an effect slot, a static one
+an init prop folded as Babel folds it in place. A ref follows the DOM's protocol. A spread element
+passes its sources and running objects to `_$spread(el, props, hasChildren)` (one as it is,
+several as an array): a source behind a thunk when it reads something reactive (the marker
+ignored), the attributes after the first spread and every dynamic one in running objects (a
+getter, its condition's tests memoized inline), a static attribute before the first spread and
+any `prop:` attribute set on its own with `setProp` (or the effect).
 
 The plan carries what universal reads under `PlanOptions::universal`: every attribute as written
 (the removed 1.x forms and `_hk` are attributes like any other; `Element::removed` is still
-recorded), a handler's dynamism (`AttrSlot::Event::dynamic`, which the DOM never reads), a string
-attribute's literal span (`AttrSlot::Inline::text_span`), and a child hole's condition decided
+recorded), a handler's dynamism and whether it is a called function (`AttrSlot::Event::dynamic`,
+`Handler::called_function`, which the DOM never reads), a string attribute's literal span
+(`AttrSlot::Inline::text_span`, `SpreadEntry::{Prop, Key}::text_span`), a spread prop's in-place
+fold and inline condition (`SpreadValue::Expression::{fold, condition}`, with its container's
+span), and a child hole's condition decided
 on its branches as legacy has them when it decides: already lowered, an element or component a
 call, a fragment its value (`[]`, its one child's value, or an array of them; a dynamic child is a
 `memo` call, a thunk without a memo helper, `PlanOptions::memo_wrapper`). A fragment deeper in a

@@ -128,7 +128,9 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                     sources.push(source(*value, *dynamic, *plain_call));
                     continue;
                 }
-                SpreadEntry::Prop { name, span, value } => {
+                SpreadEntry::Prop {
+                    name, span, value, ..
+                } => {
                     if (name == "children" && element.flags.has_jsx_children)
                         || name == "ref"
                         || name.starts_with("prop:")
@@ -138,7 +140,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                     }
                     (name.as_str(), *span, value)
                 }
-                SpreadEntry::Key { span, value } => ("_key", *span, value),
+                SpreadEntry::Key { span, value, .. } => ("_key", *span, value),
             };
             // An anchor's link attributes stay sources: `ssrElement` collects them for the
             // render's link handler.

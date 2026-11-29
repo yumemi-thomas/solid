@@ -9,24 +9,36 @@
 //! (Babel's `transformElement` results merged into their parent's): creations, statements and
 //! the dynamic attributes of the root's one effect.
 //!
-//! Implemented: native roots with static attributes (as written: every name, duplicates and the
-//! removed 1.x forms kept, strings decoded, expressions folded), text nodes (merged with folded
-//! expressions, named when the element has several children), nested elements, component and
-//! fragment children, and holes (`insert` with its anchor, conditions memoized on the lowered
-//! branches). Refused: roots holding other roots, dynamic attributes, refs, spreads, `children`
-//! attributes and `<Show>` holes.
+//! Implemented: native roots with their attributes as written (every name, duplicates and the
+//! removed 1.x forms kept, strings decoded, expressions folded as Babel folds them in place),
+//! the root's one effect for the dynamic ones, the ref protocol (the DOM's), spreads (Babel's
+//! universal `processSpreads`: running objects with getters, `setProp` before the first spread
+//! and for `prop:` attributes), text nodes (merged with folded expressions, named when the
+//! element has several children), nested elements, component and fragment children, and holes
+//! (`insert` with its anchor, conditions memoized on the lowered branches). Refused: roots
+//! holding other roots, `children` attributes and `<Show>` holes.
 
 use oxc_allocator::Vec as ArenaVec;
-use oxc_ast::ast::Expression;
+use oxc_ast::ast::{
+    ArrayExpressionElement, BinaryOperator, BindingPattern, BindingProperty, Expression,
+    LogicalOperator, PropertyKey, Statement,
+};
 use oxc_ast::builder::AstBuilder;
 use oxc_span::Span;
-use solid_plan::{AttrSlot, Element, InlineValue, Insert, PlanExpr, PlanNode, Unsupported};
+use oxc_str::Ident;
+use solid_plan::{
+    AttrSlot, Condition, Element, ExprRef, Fold, InlineValue, Insert, PlanExpr, PlanNode, RefKind,
+    Spread, SpreadEntry, SpreadForm, SpreadValue, Unsupported,
+};
 
-use crate::build::{Built, Sources, call_named, identifier, string, var_statement};
-use crate::build_component::init_property;
+use crate::attrs::numbered_id;
+use crate::build::{
+    Built, Sources, call_named, identifier, named_pattern, parameter, string, var_statement,
+};
+use crate::build_component::{getter, init_property};
 use crate::lower::Lowering;
 use crate::{
-    AttrValue, DomOptions, HoleValue, InsertCall, Marker, NodeInsert, NodeLayout, Refusal,
+    AttrValue, DomOptions, HoleValue, InsertCall, Marker, NodeInsert, NodeLayout, RefCall, Refusal,
 };
 
 /// The options universal output reads.
@@ -108,12 +120,14 @@ pub struct NativeLayout<'p> {
     pub creations: Vec<Creation>,
     /// The calls that set the subtree up.
     pub calls: Vec<Call<'p>>,
+    /// The root's one effect, for the dynamic attributes of its whole subtree.
+    pub effect: Option<Effect>,
 }
 
 impl NativeLayout<'_> {
     /// Whether the root needs setup statements, or is just its `createElement` call.
     pub fn has_setup(&self) -> bool {
-        self.creations.len() > 1 || !self.calls.is_empty()
+        self.creations.len() > 1 || !self.calls.is_empty() || self.effect.is_some()
     }
 }
 
@@ -133,7 +147,7 @@ pub enum Created {
     Text(String),
 }
 
-/// A property of `createElement`'s props object: an attribute as written.
+/// A property of a props object: an attribute as written.
 #[derive(Debug)]
 pub struct Prop {
     pub span: Span,
@@ -151,6 +165,12 @@ pub enum Call<'p> {
         parent: String,
         child: Child,
     },
+    /// The ref protocol's statements (the DOM's).
+    Ref(RefCall),
+    /// `_$setProp(element, "key", value)`, an attribute of an element with a spread set once.
+    SetProp { element: String, prop: Prop },
+    /// `_$spread(element, props, hasChildren)`.
+    Spread(SpreadCall),
     /// `_$insert(parent, value[, anchor])` for a hole.
     Insert(InsertCall<'p>),
     /// `_$insert(parent, value[, anchor])` for a component or fragment child.
@@ -166,11 +186,70 @@ pub enum Child {
     Text(String),
 }
 
+/// `_$effect(getter, setter)`: each slot written with `_$setProp(el, "key", value, prev)` when
+/// it changes.
+#[derive(Debug)]
+pub struct Effect {
+    /// The effect helper's local (`_$effect`).
+    pub local: String,
+    pub slots: Vec<Slot>,
+}
+
+/// One dynamic attribute.
+#[derive(Debug)]
+pub struct Slot {
+    pub span: Span,
+    pub element: String,
+    pub key: String,
+    pub value: AttrValue,
+    /// A zero-argument call of a function expression: a lone slot's getter is the function.
+    pub called_function: bool,
+}
+
+/// The props an element with a spread passes to `spread`.
+#[derive(Debug)]
+pub struct SpreadCall {
+    pub span: Span,
+    pub element: String,
+    /// One source as it is, several as an array.
+    pub sources: Vec<SpreadSource>,
+    /// The element has JSX children, whitespace included.
+    pub has_children: bool,
+}
+
+#[derive(Debug)]
+pub enum SpreadSource {
+    /// A spread's value: as written, behind `() => { return value; }`, or a plain call's
+    /// callee (`form`), spanned `span`.
+    Value {
+        value: ExprRef,
+        span: Span,
+        form: SpreadForm,
+    },
+    /// The attributes written since the previous spread, as an object spanned `span`.
+    Object { span: Span, props: Vec<SpreadProp> },
+}
+
+#[derive(Debug)]
+pub enum SpreadProp {
+    Init(Prop),
+    /// `get key() { return value; }`, a condition's tests memoized inline (spanned like the
+    /// container).
+    Getter {
+        span: Span,
+        key: String,
+        value: ExprRef,
+        condition: Option<(Condition, Span)>,
+    },
+}
+
 /// One element's results, before its parent merges them.
 struct Native<'p> {
     id: String,
     creations: Vec<Creation>,
     calls: Vec<Call<'p>>,
+    /// The dynamic attributes of the element and its descendants, for the root's effect.
+    slots: Vec<Slot>,
 }
 
 /// A child of a native element as legacy plans it (`ChildPlan`): text runs merged.
@@ -181,6 +260,13 @@ enum Planned<'p> {
     Node(NodeLayout<'p>, Span),
 }
 
+/// What an attribute of an element without a spread becomes.
+enum Attribute {
+    Init(Prop),
+    Dynamic(Slot),
+    Ref(RefCall),
+}
+
 impl<'p> Lowering<'_, '_, '_, '_, 'p> {
     /// Lays out a universal root.
     pub(crate) fn native_root(
@@ -188,30 +274,66 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         element: &'p Element,
     ) -> Result<NativeLayout<'p>, Refusal> {
         let native = self.native(element)?;
+        let effect = if native.slots.is_empty() {
+            None
+        } else {
+            let options = self.emitter.options;
+            let wrapper = options
+                .effect_wrapper
+                .expect("dynamic slots need an effect");
+            let local = format!("_${wrapper}");
+            let rank = self.emitter.helper_rank("effect");
+            self.imports
+                .request(rank, options.module_name, wrapper, &local);
+            Some(Effect {
+                local,
+                slots: native.slots,
+            })
+        };
         Ok(NativeLayout {
             span: element.span,
             element: native.id,
             creations: native.creations,
             calls: native.calls,
+            effect,
         })
     }
 
     /// `lower_native_element`: the element's `_el$`, its attributes in source order, then its
-    /// children in order.
+    /// children in order. Its calls: the children's `insertNode`s, its refs (the last written
+    /// first), its `setProp`s and `spread`, then the children's inserts and calls.
     fn native(&mut self, element: &'p Element) -> Result<Native<'p>, Refusal> {
         let id = self.names.fresh("_el$");
         self.request("createElement");
-        if element.spread.is_some() {
-            return Err(Unsupported::new(element.span, "universal spread").into());
-        }
-        let mut props = Vec::with_capacity(element.attrs.len());
-        for slot in &element.attrs {
-            props.push(self.prop(slot)?);
+        let mut props = Vec::new();
+        let mut refs: Vec<RefCall> = Vec::new();
+        let mut writes = Vec::new();
+        let mut slots = Vec::new();
+        match &element.spread {
+            Some(spread) => {
+                // Only refs stay attributes beside a spread.
+                for slot in &element.attrs {
+                    if let Attribute::Ref(call) = self.attribute(slot, &id)? {
+                        refs.insert(0, call);
+                    }
+                }
+                self.native_spread(element, spread, &id, &mut writes, &mut slots)?;
+            }
+            None => {
+                for slot in &element.attrs {
+                    match self.attribute(slot, &id)? {
+                        Attribute::Init(prop) => props.push(prop),
+                        Attribute::Dynamic(slot) => slots.push(slot),
+                        // Legacy unshifts each ref's statements.
+                        Attribute::Ref(call) => refs.insert(0, call),
+                    }
+                }
+            }
         }
         let mut native = Native {
-            id,
+            id: id.clone(),
             creations: vec![Creation {
-                name: String::new(),
+                name: id,
                 span: element.span,
                 init: Created::Element {
                     tag: element.tag.clone(),
@@ -219,15 +341,21 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 },
             }],
             calls: Vec::new(),
+            slots,
         };
-        native.creations[0].name = native.id.clone();
-        self.native_children(element, &mut native)?;
+        let (appends, inserts) = self.native_children(element, &mut native)?;
+        native.calls = appends;
+        native.calls.extend(refs.into_iter().map(Call::Ref));
+        native.calls.extend(writes);
+        native.calls.extend(inserts);
         Ok(native)
     }
 
-    /// An attribute as an init prop: its name as written, its value folded.
-    fn prop(&mut self, slot: &'p AttrSlot) -> Result<Prop, Refusal> {
-        let (key, span, value, text_span) = match slot {
+    /// An attribute: an init prop (its name as written, its value folded), a dynamic slot of
+    /// the root's effect, or a ref.
+    fn attribute(&mut self, slot: &'p AttrSlot, element: &str) -> Result<Attribute, Refusal> {
+        let effect = self.emitter.options.effect_wrapper.is_some();
+        let (key, span, value, text_span, dynamic, called_function) = match slot {
             AttrSlot::Inline {
                 name,
                 value,
@@ -245,7 +373,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                     }
                     (InlineValue::Folded(_), None) => unreachable!("folded from an expression"),
                 };
-                (name, *span, value, *text_span)
+                (name, *span, value, *text_span, false, false)
             }
             AttrSlot::Write {
                 name,
@@ -254,30 +382,29 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 marked,
                 span,
                 object,
+                called_function,
                 ..
             } => {
-                if self.emitter.options.effect_wrapper.is_some() && *dynamic && !*marked {
-                    return Err(Unsupported::new(*span, "universal dynamic attribute").into());
-                }
                 let PlanExpr::Source(source) = value else {
                     unreachable!("a write's value comes from source");
                 };
-                let value = match object.as_deref() {
-                    Some(object) if object.folds() => AttrValue::Object {
-                        source: *source,
-                        keep: None,
-                        folds: object
-                            .properties
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(index, property)| {
-                                Some((index as u32, property.fold.clone()?))
-                            })
-                            .collect(),
-                    },
-                    _ => AttrValue::Source(*source),
-                };
-                (name, *span, value, *span)
+                let fold = object.as_deref().and_then(|object| {
+                    object.folds().then(|| {
+                        Fold::Object(
+                            object
+                                .properties
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(index, property)| {
+                                    Some((index as u32, property.fold.clone()?))
+                                })
+                                .collect(),
+                        )
+                    })
+                });
+                let value = folded_value(*source, fold.as_ref());
+                let dynamic = *dynamic && !*marked;
+                (name, *span, value, *span, dynamic, *called_function)
             }
             AttrSlot::Event {
                 name,
@@ -286,27 +413,182 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 dynamic,
                 ..
             } => {
-                if self.emitter.options.effect_wrapper.is_some() && *dynamic {
-                    return Err(Unsupported::new(*span, "universal dynamic attribute").into());
-                }
                 let PlanExpr::Source(source) = handler.value else {
                     unreachable!("a handler comes from source");
                 };
-                (name, *span, AttrValue::Source(source), *span)
+                let value = AttrValue::Source(source);
+                (name, *span, value, *span, *dynamic, handler.called_function)
             }
             AttrSlot::Ref(reference) => {
-                return Err(Unsupported::new(reference.span, "universal ref").into());
+                let PlanExpr::Source(value) = reference.value else {
+                    unreachable!("a ref comes from source");
+                };
+                self.request("ref");
+                let ref_id =
+                    (reference.kind != RefKind::Callable).then(|| self.names.fresh("_ref$"));
+                return Ok(Attribute::Ref(RefCall {
+                    span: reference.span,
+                    element: element.to_owned(),
+                    value,
+                    kind: reference.kind,
+                    ref_id,
+                }));
             }
             AttrSlot::Children(children) => {
                 return Err(Unsupported::new(children.span, "universal children attribute").into());
             }
         };
-        Ok(Prop {
+        if effect && dynamic {
+            self.request("setProp");
+            return Ok(Attribute::Dynamic(Slot {
+                span,
+                element: element.to_owned(),
+                key: key.clone(),
+                value,
+                called_function,
+            }));
+        }
+        Ok(Attribute::Init(Prop {
             span,
             key: key.clone(),
             value,
             text_span,
-        })
+        }))
+    }
+
+    /// `process_universal_spreads`: the spreads and the attributes after the first in running
+    /// objects, every dynamic attribute a getter; a static attribute before the first spread,
+    /// and any `prop:` attribute, set on its own (`setProp`, or the effect when dynamic).
+    fn native_spread(
+        &mut self,
+        element: &'p Element,
+        spread: &'p Spread,
+        id: &str,
+        writes: &mut Vec<Call<'p>>,
+        slots: &mut Vec<Slot>,
+    ) -> Result<(), Refusal> {
+        let effect = self.emitter.options.effect_wrapper.is_some();
+        let mut sources = Vec::new();
+        let mut running = Vec::new();
+        let mut first = false;
+        for entry in &spread.entries {
+            let (key, span, value, text_span) = match entry {
+                SpreadEntry::Source {
+                    value,
+                    span,
+                    dynamic,
+                    plain_call,
+                    ..
+                } => {
+                    first = true;
+                    if !running.is_empty() {
+                        sources.push(SpreadSource::Object {
+                            span: *span,
+                            props: std::mem::take(&mut running),
+                        });
+                    }
+                    // The static marker does not count here.
+                    let form = match (*dynamic, *plain_call) {
+                        (false, _) => SpreadForm::Raw,
+                        (true, true) => SpreadForm::Callee,
+                        (true, false) => SpreadForm::Thunk,
+                    };
+                    sources.push(SpreadSource::Value {
+                        value: *value,
+                        span: *span,
+                        form,
+                    });
+                    continue;
+                }
+                SpreadEntry::Prop {
+                    name,
+                    span,
+                    value,
+                    text_span,
+                } => (name.as_str(), *span, value, *text_span),
+                SpreadEntry::Key {
+                    span,
+                    value,
+                    text_span,
+                } => ("$key", *span, value, *text_span),
+            };
+            let (value, dynamic) = match value {
+                SpreadValue::Bare => (AttrValue::True, None),
+                SpreadValue::Text(text) => (AttrValue::Text(text.clone()), None),
+                SpreadValue::Expression {
+                    value,
+                    dynamic,
+                    container,
+                    fold,
+                    condition,
+                    called_function,
+                    ..
+                } => (
+                    folded_value(*value, fold.as_ref()),
+                    dynamic.then_some((*value, condition.as_ref(), *container, *called_function)),
+                ),
+            };
+            let attribute_path = key.starts_with("prop:");
+            if (first || dynamic.is_some()) && !attribute_path {
+                running.push(match dynamic {
+                    Some((value, condition, container, _)) => {
+                        if condition.is_some() {
+                            self.request_memo();
+                        }
+                        SpreadProp::Getter {
+                            span,
+                            key: key.to_owned(),
+                            value,
+                            condition: condition.map(|condition| (condition.clone(), container)),
+                        }
+                    }
+                    None => SpreadProp::Init(Prop {
+                        span,
+                        key: key.to_owned(),
+                        value,
+                        text_span,
+                    }),
+                });
+                continue;
+            }
+            if key == "children" {
+                return Err(Unsupported::new(span, "universal children attribute").into());
+            }
+            self.request("setProp");
+            if let (true, Some((.., called_function))) = (effect, dynamic) {
+                slots.push(Slot {
+                    span,
+                    element: id.to_owned(),
+                    key: key.to_owned(),
+                    value,
+                    called_function,
+                });
+            } else {
+                writes.push(Call::SetProp {
+                    element: id.to_owned(),
+                    prop: Prop {
+                        span,
+                        key: key.to_owned(),
+                        value,
+                        text_span,
+                    },
+                });
+            }
+        }
+        if !running.is_empty() {
+            sources.push(SpreadSource::Object {
+                span: element.span,
+                props: running,
+            });
+        }
+        self.request("spread");
+        writes.push(Call::Spread(SpreadCall {
+            span: element.span,
+            element: id.to_owned(),
+            sources,
+            has_children: element.flags.has_jsx_children,
+        }));
+        Ok(())
     }
 
     /// `lower_universal_children`: each child planned in order (text runs merged with folded
@@ -317,7 +599,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         &mut self,
         element: &'p Element,
         native: &mut Native<'p>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<(Vec<Call<'p>>, Vec<Call<'p>>), Refusal> {
         let mut planned: Vec<Planned<'p>> = Vec::with_capacity(element.children.len());
         for child in &element.children {
             match child {
@@ -400,6 +682,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 Planned::Native(child) => {
                     self.request("insertNode");
                     native.creations.extend(child.creations);
+                    native.slots.extend(child.slots);
                     appends.push(Call::InsertNode {
                         span,
                         parent: native.id.clone(),
@@ -420,9 +703,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 })),
             }
         }
-        native.calls.extend(appends);
-        native.calls.extend(inserts);
-        Ok(())
+        Ok((appends, inserts))
     }
 
     /// A hole as `insert` receives it: as written, behind a thunk, a zero-argument call's
@@ -462,6 +743,20 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
     }
 }
 
+/// A value as Babel's in-place folding leaves it: the literal it folds to, the object with its
+/// folded properties, or the expression as written.
+fn folded_value(source: ExprRef, fold: Option<&Fold>) -> AttrValue {
+    match fold {
+        Some(Fold::Literal(literal)) => AttrValue::Folded(literal.clone(), source),
+        Some(Fold::Object(folds)) => AttrValue::Object {
+            source,
+            keep: None,
+            folds: folds.clone(),
+        },
+        None => AttrValue::Source(source),
+    }
+}
+
 /// Appends text to the last text run, or starts one.
 fn push_text(planned: &mut Vec<Planned<'_>>, value: String) {
     if let Some(Planned::Text { value: last, .. }) = planned.last_mut() {
@@ -471,8 +766,8 @@ fn push_text(planned: &mut Vec<Planned<'_>>, value: String) {
     }
 }
 
-/// Builds a universal root: its `createElement` call alone, or its creations and statements
-/// with its `_el$` as the value.
+/// Builds a universal root: its `createElement` call alone, or its creations and calls with
+/// its `_el$` as the value.
 pub(crate) fn build<'a>(
     ast: &AstBuilder<'a>,
     layout: &NativeLayout<'_>,
@@ -484,18 +779,15 @@ pub(crate) fn build<'a>(
         let value = created(ast, &layout.creations[0], sources);
         return Built::value(value, span);
     }
-    let mut setup = Vec::with_capacity(layout.creations.len() + layout.calls.len());
-    for declaration in &layout.creations {
-        let init = created(ast, declaration, sources);
-        setup.push(var_statement(
-            ast,
-            declaration.span,
-            &declaration.name,
-            init,
-        ));
+    let mut setup = Vec::with_capacity(layout.creations.len() + layout.calls.len() + 1);
+    for creation in &layout.creations {
+        let init = created(ast, creation, sources);
+        setup.push(var_statement(ast, creation.span, &creation.name, init));
     }
-    for statement in &layout.calls {
-        setup.push(match statement {
+    for call in &layout.calls {
+        let statement =
+            |span, expression| Statement::new_expression_statement(span, expression, ast);
+        match call {
             Call::InsertNode {
                 span,
                 parent,
@@ -506,25 +798,229 @@ pub(crate) fn build<'a>(
                     Child::Named(name) => identifier(ast, span, name),
                     Child::Text(text) => text_node(ast, span, text),
                 };
-                let call = call_named(
-                    ast,
+                let arguments = vec![identifier(ast, span, parent), child];
+                setup.push(statement(
                     span,
-                    "_$insertNode",
-                    vec![identifier(ast, span, parent), child],
-                );
-                oxc_ast::ast::Statement::new_expression_statement(span, call, ast)
+                    call_named(ast, span, "_$insertNode", arguments),
+                ));
             }
-            Call::Insert(insert) => crate::build::insert_statement(ast, insert, memo, sources),
+            Call::Ref(reference) => {
+                setup.extend(crate::build::ref_statements(ast, reference, sources))
+            }
+            Call::SetProp { element, prop } => {
+                let value = prop_value(ast, prop, sources);
+                let call = set_prop(ast, prop.span, element, &prop.key, value, None);
+                setup.push(statement(prop.span, call));
+            }
+            Call::Spread(spread) => setup.push(spread_statement(ast, spread, memo, sources)),
+            Call::Insert(insert) => {
+                setup.push(crate::build::insert_statement(ast, insert, memo, sources));
+            }
             Call::InsertValue(insert) => {
-                crate::build::node_insert_statement(ast, insert, memo, sources)
+                setup.push(crate::build::node_insert_statement(
+                    ast, insert, memo, sources,
+                ));
             }
-        });
+        }
+    }
+    if let Some(effect) = &layout.effect {
+        setup.push(effect_statement(ast, effect, sources));
     }
     Built {
         value: identifier(ast, span, &layout.element),
         setup,
         span,
     }
+}
+
+/// A prop's value: a string spanned like its literal, `true` like the attribute.
+fn prop_value<'a>(
+    ast: &AstBuilder<'a>,
+    prop: &Prop,
+    sources: &mut Sources<'a, '_>,
+) -> Expression<'a> {
+    let span = if matches!(prop.value, AttrValue::Text(_)) {
+        prop.text_span
+    } else {
+        prop.span
+    };
+    crate::build::attr_value(ast, span, &prop.value, sources)
+}
+
+/// `_$setProp(element, "key", value[, prev])`, spanned `span`.
+fn set_prop<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    element: &str,
+    key: &str,
+    value: Expression<'a>,
+    previous: Option<Expression<'a>>,
+) -> Expression<'a> {
+    let mut arguments = vec![
+        identifier(ast, span, element),
+        string(ast, span, key),
+        value,
+    ];
+    arguments.extend(previous);
+    call_named(ast, span, "_$setProp", arguments)
+}
+
+/// `_$spread(element, props, hasChildren)`: one source as it is, several as an array.
+fn spread_statement<'a>(
+    ast: &AstBuilder<'a>,
+    spread: &SpreadCall,
+    memo: Option<&str>,
+    sources: &mut Sources<'a, '_>,
+) -> Statement<'a> {
+    let span = spread.span;
+    let mut values: Vec<Expression<'a>> = Vec::with_capacity(spread.sources.len());
+    for source in &spread.sources {
+        values.push(match source {
+            SpreadSource::Value { value, span, form } => {
+                let value = sources.take(*value);
+                match form {
+                    SpreadForm::Raw | SpreadForm::Marked => value,
+                    SpreadForm::Thunk => crate::build::thunk(ast, *span, value),
+                    SpreadForm::Callee => {
+                        let Expression::CallExpression(call) = value else {
+                            unreachable!("a callee spread is a call");
+                        };
+                        call.unbox().callee
+                    }
+                }
+            }
+            SpreadSource::Object { span, props } => {
+                let mut properties = ArenaVec::with_capacity_in(props.len(), ast);
+                for prop in props {
+                    properties.push(match prop {
+                        SpreadProp::Init(prop) => {
+                            let value = prop_value(ast, prop, sources);
+                            init_property(ast, prop.span, &prop.key, value)
+                        }
+                        SpreadProp::Getter {
+                            span,
+                            key,
+                            value,
+                            condition,
+                        } => {
+                            let value = sources.take(*value);
+                            let value = match condition {
+                                Some((condition, container)) => crate::build::condition_value(
+                                    ast, *container, value, condition, None, memo, &mut None,
+                                ),
+                                None => value,
+                            };
+                            getter(ast, *span, key, Vec::new(), value)
+                        }
+                    });
+                }
+                Expression::new_object_expression(*span, properties, ast)
+            }
+        });
+    }
+    let props = if values.len() == 1 {
+        values.pop().expect("one source")
+    } else {
+        let mut elements = ArenaVec::with_capacity_in(values.len(), ast);
+        elements.extend(values.into_iter().map(ArrayExpressionElement::from));
+        Expression::new_array_expression(span, elements, ast)
+    };
+    let has_children = Expression::new_boolean_literal(span, spread.has_children, ast);
+    let arguments = vec![identifier(ast, span, &spread.element), props, has_children];
+    Statement::new_expression_statement(span, call_named(ast, span, "_$spread", arguments), ast)
+}
+
+/// `wrap_dynamics`: one slot as `_$effect(() => v, (_v$, _$p) => { _$setProp(el, "k", _v$,
+/// _$p); })` (a called function's own function as the getter), several as
+/// `_$effect(() => { return { e: v1, t: v2 }; }, ({ e, t }, _p$) => { e !== _p$?.e &&
+/// _$setProp(el, "k", e, _p$?.e); … })`, spanned like the first slot.
+fn effect_statement<'a>(
+    ast: &AstBuilder<'a>,
+    effect: &Effect,
+    sources: &mut Sources<'a, '_>,
+) -> Statement<'a> {
+    let (span, getter, setter) = if let [slot] = effect.slots.as_slice() {
+        let span = slot.span;
+        let value = crate::build::attr_value(ast, span, &slot.value, sources);
+        let getter = crate::build::wrap_for_effect(ast, span, value, slot.called_function);
+        let write = set_prop(
+            ast,
+            span,
+            &slot.element,
+            &slot.key,
+            identifier(ast, span, "_v$"),
+            Some(identifier(ast, span, "_$p")),
+        );
+        let params = vec![
+            parameter(ast, span, named_pattern(ast, span, "_v$")),
+            parameter(ast, span, named_pattern(ast, span, "_$p")),
+        ];
+        let body = vec![Statement::new_expression_statement(span, write, ast)];
+        (
+            span,
+            getter,
+            crate::build::arrow_with(ast, span, params, body),
+        )
+    } else {
+        let span = effect.slots[0].span;
+        let mut values = ArenaVec::with_capacity_in(effect.slots.len(), ast);
+        let mut statements = Vec::with_capacity(effect.slots.len());
+        let mut names = Vec::with_capacity(effect.slots.len());
+        for (index, slot) in effect.slots.iter().enumerate() {
+            let name = numbered_id(index);
+            let slot_span = slot.span;
+            let value = crate::build::attr_value(ast, slot_span, &slot.value, sources);
+            values.push(init_property(ast, slot_span, &name, value));
+            let changed = Expression::new_binary_expression(
+                slot_span,
+                identifier(ast, slot_span, &name),
+                BinaryOperator::StrictInequality,
+                crate::build::previous(ast, slot_span, &name),
+                ast,
+            );
+            let write = set_prop(
+                ast,
+                slot_span,
+                &slot.element,
+                &slot.key,
+                identifier(ast, slot_span, &name),
+                Some(crate::build::previous(ast, slot_span, &name)),
+            );
+            let guarded = Expression::new_logical_expression(
+                slot_span,
+                changed,
+                LogicalOperator::And,
+                write,
+                ast,
+            );
+            statements.push(Statement::new_expression_statement(slot_span, guarded, ast));
+            names.push(name);
+        }
+        let object = Expression::new_object_expression(span, values, ast);
+        let getter = crate::build::thunk(ast, span, object);
+        let mut keys = ArenaVec::with_capacity_in(names.len(), ast);
+        keys.extend(names.iter().map(|name| {
+            BindingProperty::new(
+                span,
+                PropertyKey::new_static_identifier(span, Ident::from_str_in(name, ast), ast),
+                named_pattern(ast, span, name),
+                true,
+                ast,
+            )
+        }));
+        let pattern = BindingPattern::new_object_pattern(span, keys, None, ast);
+        let params = vec![
+            parameter(ast, span, pattern),
+            parameter(ast, span, named_pattern(ast, span, "_p$")),
+        ];
+        (
+            span,
+            getter,
+            crate::build::arrow_with(ast, span, params, statements),
+        )
+    };
+    let call = call_named(ast, span, &effect.local, vec![getter, setter]);
+    Statement::new_expression_statement(span, call, ast)
 }
 
 /// A declaration's call.

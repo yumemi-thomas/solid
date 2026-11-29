@@ -729,3 +729,11 @@ static-value checks to `--facts` (§6).
   nested root, so the §7 rule reaches compiled output only with inline nested roots (slice 7);
   `--facts` counts a question about a node holding a fragment in a native element's hole as a
   rewritten node.
+- **Slices 3–5 (as built):** the effect (one per root, slots in subtree order, a called
+  function's own function as a lone slot's getter, `effectWrapper` off making every attribute
+  static), element refs through the DOM's `RefCall` and `ref_statements` (the protocol and its
+  TS unwrapping are the same; groups in reverse order, after the `insertNode`s), and spreads.
+  The plan carries what the spread path reads beyond the DOM's: a prop's literal span, its
+  in-place fold and its inline condition (`SpreadValue::Expression::{fold, condition,
+  container, called_function}`, the fold and condition under `PlanOptions::universal`).
+  Refused: a `children` attribute (both paths), a `<Show>` hole.

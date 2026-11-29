@@ -932,6 +932,10 @@ impl Builder<'_, '_> {
                 _ => Ok(None),
             };
         }
+        let text_span = match &attribute.value {
+            Some(JSXAttributeValue::StringLiteral(literal)) => literal.span,
+            _ => span,
+        };
         let value = match &attribute.value {
             None => SpreadValue::Bare,
             Some(JSXAttributeValue::StringLiteral(literal)) => {
@@ -955,6 +959,7 @@ impl Builder<'_, '_> {
                         .map(|text| Confident::Str(text.to_owned())),
                     _ => None,
                 };
+                let universal = self.options.universal;
                 SpreadValue::Expression {
                     value: ExprRef(expression.node_id()),
                     dynamic: dynamic.is_dynamic(false, true),
@@ -964,6 +969,22 @@ impl Builder<'_, '_> {
                         container.expression,
                         JSXExpression::JSXElement(_) | JSXExpression::JSXFragment(_)
                     ),
+                    container: container.span,
+                    called_function: is_called_function(expression),
+                    fold: if universal {
+                        self.in_place_fold(expression)?
+                    } else {
+                        None
+                    },
+                    condition: if universal
+                        && self.options.wrap_conditionals
+                        && dynamic.is_dynamic(false, true)
+                        && is_condition_shape(expression)
+                    {
+                        Some(self.condition(expression)?)
+                    } else {
+                        None
+                    },
                 }
             }
             Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
@@ -971,9 +992,18 @@ impl Builder<'_, '_> {
             }
         };
         spread.entries.push(if name == "$key" {
-            SpreadEntry::Key { span, value }
+            SpreadEntry::Key {
+                span,
+                value,
+                text_span,
+            }
         } else {
-            SpreadEntry::Prop { name, span, value }
+            SpreadEntry::Prop {
+                name,
+                span,
+                value,
+                text_span,
+            }
         });
         Ok(None)
     }
@@ -1280,6 +1310,25 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// What Babel's `evaluateAndInline` makes of a value in place: a confident value that is not
+    /// a literal folds to one, an object's confident property values fold (nested objects too).
+    fn in_place_fold(&self, expression: &Expression<'_>) -> Result<Option<Fold>, Unsupported> {
+        if let Expression::ObjectExpression(object) = expression {
+            let object = self.object_value(object)?;
+            let folds: Vec<(u32, Fold)> = object
+                .properties
+                .iter()
+                .enumerate()
+                .filter_map(|(index, property)| Some((index as u32, property.fold.clone()?)))
+                .collect();
+            return Ok((!folds.is_empty()).then_some(Fold::Object(folds)));
+        }
+        Ok(match self.fold(expression)? {
+            Some((confident, false)) => Some(Fold::Literal(confident)),
+            Some((_, true)) | None => None,
+        })
+    }
+
     /// An attribute written at runtime: a ref, an event handler, or a write.
     fn runtime_attribute(
         &self,
@@ -1358,6 +1407,7 @@ impl Builder<'_, '_> {
                     resolvable,
                     plain: is_plain_handler(expression),
                     bound,
+                    called_function: is_called_function(expression),
                 },
                 delegated: false,
                 span,

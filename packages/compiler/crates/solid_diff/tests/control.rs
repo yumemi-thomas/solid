@@ -973,7 +973,14 @@ fn rebuilt_universal_transform_probes() {
             .unwrap_or_else(|| panic!("probe {name}"));
         rebuild_coverage(&task, input).unwrap()
     };
-    for probe in ["universal-text.tsx", "universal-class-fields.tsx"] {
+    for probe in [
+        "universal-text.tsx",
+        "universal-class-fields.tsx",
+        "universal-attrs.tsx",
+        "universal-effects.tsx",
+        "universal-refs.tsx",
+        "universal-spreads.tsx",
+    ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
     for (probe, reason) in [
@@ -992,10 +999,8 @@ fn rebuilt_universal_transform_probes() {
             "universal-declarators.tsx",
             "JSX under TypeScript wrappers beside a bare root",
         ),
-        ("universal-attrs.tsx", "universal dynamic attribute"),
-        ("universal-options.tsx", "universal dynamic attribute"),
-        ("universal-refs.tsx", "universal ref"),
-        ("universal-spreads.tsx", "universal spread"),
+        // A lowered `<Show>`'s body is a root of its own.
+        ("universal-options.tsx", "universal nested root"),
         (
             "universal-children-attribute.tsx",
             "universal children attribute",
