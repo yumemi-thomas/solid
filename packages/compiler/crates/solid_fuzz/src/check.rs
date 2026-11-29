@@ -1,0 +1,277 @@
+//! Running the comparison on fuzzed inputs, and shrinking what it finds.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use solid_diff::{
+    Coverage, Difference, Input, InputKind, Legacy, Rebuilt, Task, all_tasks, compare,
+    rebuild_coverage,
+};
+
+use crate::generate::{self, Rng};
+
+/// What an iteration starts from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Generate,
+    Mutate,
+    /// Even iterations generate, odd ones mutate.
+    Both,
+}
+
+pub struct Config<'a> {
+    pub seed: u64,
+    /// The first iteration index, and how many to run.
+    pub start: u64,
+    pub iterations: u64,
+    pub threads: usize,
+    pub mode: Mode,
+    pub tasks: &'a [Task],
+    /// The inputs `Mode::Mutate` starts from.
+    pub seeds: &'a [Input],
+}
+
+/// The tasks a short run compares: every mode, the options with their own code paths, and the
+/// other passes. [`all_tasks`] for a long run.
+pub fn gate_tasks() -> Vec<Task> {
+    const NAMES: &[&str] = &[
+        "jsx/dom",
+        "jsx/dom-hydratable",
+        "jsx/dom-hydratable-dev",
+        "jsx/ssr",
+        "jsx/ssr-hydratable",
+        "jsx/dom/source-map",
+        "jsx/dom/dev",
+        "jsx/dom/source-names",
+        "jsx/dom/no-wrap-conditionals",
+        "jsx/ssr/source-map",
+        "jsx/ssr/dev",
+        "jsx/ssr/hoist-props-off",
+        "lazy",
+        "refresh/vite",
+        "source-names",
+        "server-fn/server",
+        "server-fn/client",
+        "vite/client-dev",
+        "vite/ssr",
+    ];
+    all_tasks()
+        .into_iter()
+        .filter(|task| NAMES.contains(&task.name.as_str()))
+        .collect()
+}
+
+/// [`all_tasks`] when `all`, else [`gate_tasks`].
+pub fn all_tasks_or_gate(all: bool) -> Vec<Task> {
+    if all { all_tasks() } else { gate_tasks() }
+}
+
+/// The inputs mutation starts from: the JSX probes, fixtures and corpus files small enough to
+/// mutate quickly.
+pub fn seeds() -> Vec<Input> {
+    solid_diff::inputs::discover()
+        .into_iter()
+        .filter(|input| input.kind == InputKind::Jsx && input.source.len() <= 4_000)
+        .collect()
+}
+
+/// The input of iteration `index`.
+pub fn input(seed: u64, index: u64, mode: Mode, seeds: &[Input]) -> Input {
+    let mut rng = Rng::for_iteration(seed, index);
+    let mutate = match mode {
+        Mode::Generate => false,
+        Mode::Mutate => true,
+        Mode::Both => index % 2 == 1,
+    };
+    let (filename, source) = if mutate && !seeds.is_empty() {
+        let from = rng.pick(seeds);
+        (
+            from.filename.clone(),
+            generate::mutate(&mut rng, &from.source),
+        )
+    } else {
+        (format!("fuzz-{index}.tsx"), generate::module(&mut rng))
+    };
+    Input {
+        path: PathBuf::from(format!("fuzz/{seed:x}/{index}/{filename}")),
+        kind: InputKind::of(&filename),
+        filename,
+        source,
+    }
+}
+
+/// The differences on one input, or the panic message if a compiler panicked.
+pub fn check(input: &Input, tasks: &[Task]) -> Result<Vec<Difference>, String> {
+    catch_unwind(AssertUnwindSafe(|| {
+        compare(&Legacy, &Rebuilt, std::slice::from_ref(input), tasks, 1).differences
+    }))
+    .map_err(|payload| {
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+            .unwrap_or_else(|| "a panic".to_owned())
+    })
+}
+
+pub struct Finding {
+    pub index: u64,
+    pub input: Input,
+    pub outcome: Result<Vec<Difference>, String>,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Stats {
+    pub iterations: u64,
+    pub generated: u64,
+    pub mutated: u64,
+    /// Inputs the rebuild compiled itself, to templates or component calls, under `jsx/dom` and
+    /// `jsx/ssr` (the rest it refused, or they hold no JSX or are compile errors).
+    pub rebuilt_dom: u64,
+    pub rebuilt_ssr: u64,
+    /// Inputs legacy rejects under `jsx/dom`.
+    pub errors_dom: u64,
+    pub comparisons: u64,
+}
+
+/// Runs `config.iterations` iterations; the findings come back in iteration order.
+pub fn run(config: &Config<'_>) -> (Stats, Vec<Finding>) {
+    let all = all_tasks();
+    let dom = all.iter().find(|task| task.name == "jsx/dom").unwrap();
+    let ssr = all.iter().find(|task| task.name == "jsx/ssr").unwrap();
+    let next = AtomicU64::new(0);
+    let findings = Mutex::new(Vec::new());
+    let totals = Mutex::new(Stats::default());
+    std::thread::scope(|scope| {
+        for _ in 0..config.threads.max(1) {
+            scope.spawn(|| {
+                let mut stats = Stats::default();
+                loop {
+                    let offset = next.fetch_add(1, Ordering::Relaxed);
+                    if offset >= config.iterations {
+                        break;
+                    }
+                    let index = config.start + offset;
+                    let input = input(config.seed, index, config.mode, config.seeds);
+                    stats.iterations += 1;
+                    if input.filename.starts_with("fuzz-") {
+                        stats.generated += 1;
+                    } else {
+                        stats.mutated += 1;
+                    }
+                    let rebuilt = |task| {
+                        catch_unwind(AssertUnwindSafe(|| rebuild_coverage(task, &input)))
+                            .ok()
+                            .flatten()
+                            .is_some_and(|coverage| {
+                                matches!(coverage, Coverage::Templates | Coverage::Components)
+                            })
+                    };
+                    stats.rebuilt_dom += u64::from(rebuilt(dom));
+                    stats.rebuilt_ssr += u64::from(rebuilt(ssr));
+                    stats.comparisons += config
+                        .tasks
+                        .iter()
+                        .filter(|task| task.applies_to(&input))
+                        .count() as u64;
+                    let outcome = check(&input, config.tasks);
+                    if outcome.as_ref().is_ok_and(Vec::is_empty) {
+                        let legacy = solid_diff::Compiler::run(&Legacy, dom, &input);
+                        stats.errors_dom += u64::from(legacy.error.is_some());
+                        continue;
+                    }
+                    findings.lock().unwrap().push(Finding {
+                        index,
+                        input,
+                        outcome,
+                    });
+                }
+                let mut totals = totals.lock().unwrap();
+                totals.iterations += stats.iterations;
+                totals.generated += stats.generated;
+                totals.mutated += stats.mutated;
+                totals.rebuilt_dom += stats.rebuilt_dom;
+                totals.rebuilt_ssr += stats.rebuilt_ssr;
+                totals.errors_dom += stats.errors_dom;
+                totals.comparisons += stats.comparisons;
+            });
+        }
+    });
+    let mut findings = findings.into_inner().unwrap();
+    findings.sort_by_key(|finding| finding.index);
+    (totals.into_inner().unwrap(), findings)
+}
+
+/// What a finding is about: the panic, or its first (task, field).
+fn signature(outcome: &Result<Vec<Difference>, String>) -> Option<(String, &'static str)> {
+    match outcome {
+        Err(_) => Some(("panic".to_owned(), "panic")),
+        Ok(differences) => differences.first().map(|d| (d.task.clone(), d.field)),
+    }
+}
+
+/// A smaller input with the same finding: whole lines first, then ever smaller character
+/// chunks, kept while the first difference stays in the same task and field (or the panic
+/// stays). Only the finding's task is rerun.
+pub fn minimize(finding: &Finding, tasks: &[Task]) -> Input {
+    let Some(want) = signature(&finding.outcome) else {
+        return finding.input.clone();
+    };
+    let narrowed: Vec<Task> = all_tasks()
+        .into_iter()
+        .filter(|task| want.0 == "panic" || task.name == want.0)
+        .collect();
+    let tasks: &[Task] = if narrowed.is_empty() {
+        tasks
+    } else {
+        &narrowed
+    };
+    let keeps = |source: &str| {
+        let candidate = Input {
+            source: source.to_owned(),
+            ..finding.input.clone()
+        };
+        signature(&check(&candidate, tasks)).is_some_and(|got| got == want)
+    };
+    let mut source = finding.input.source.clone();
+    // Lines, then characters, in chunks halved down to one.
+    for unit_is_line in [true, false] {
+        let mut units: Vec<String> = if unit_is_line {
+            source.split_inclusive('\n').map(str::to_owned).collect()
+        } else {
+            source.chars().map(String::from).collect()
+        };
+        let mut chunk = (units.len() / 2).max(1);
+        loop {
+            let mut start = 0;
+            let mut removed = false;
+            while start < units.len() {
+                let end = (start + chunk).min(units.len());
+                let candidate: String = units[..start].concat() + &units[end..].concat();
+                if keeps(&candidate) {
+                    units.drain(start..end);
+                    removed = true;
+                } else {
+                    start = end;
+                }
+            }
+            if chunk == 1 && !removed {
+                break;
+            }
+            if !removed {
+                chunk = (chunk / 2).max(1);
+            }
+            // Large inputs: cap the character pass.
+            if !unit_is_line && units.len() > 4_000 {
+                break;
+            }
+        }
+        source = units.concat();
+    }
+    Input {
+        source,
+        ..finding.input.clone()
+    }
+}

@@ -1586,6 +1586,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "solid_fuzz"
+version = "0.0.0"
+dependencies = [
+ "solid_diff",
+]
+
+[[package]]
 name = "solid_html"
 version = "0.0.0"
 dependencies = [

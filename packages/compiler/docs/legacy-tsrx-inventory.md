@@ -508,7 +508,11 @@ Lines from `wc -l`, with test modules excluded in parentheses.
 Every slice ends with the corpus at zero moves (no ledger file is TSRX) and with `solid_diff`
 showing no new differences on the TSRX inputs it unlocks.
 
-**S0: gates (no TSRX compiled yet).**
+**S0: gates (no TSRX compiled yet).** Done on `rebuild-lane2-gates`: `.tsrx` probes classify
+as `Tsrx`, 39 `tsrx-*.tsrx` probes cover the list below (all refused, 0 differences, checked by
+`tsrx_probes_are_tsrx_and_refused`), and `solid_compile::Output` carries `css:
+Option<Stylesheet>` to `TransformResult.css`/`cssHash`. `solid_style` is not done (it needs
+approval).
 
 - Fix probe classification. `probes()` marks anything ending in `x` as `InputKind::Jsx`
   (`crates/solid_diff/src/inputs.rs:107-112`), so a `.tsrx` probe today would skip
