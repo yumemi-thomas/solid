@@ -306,12 +306,16 @@ of three times (a change in `solidjs/solid-vite-plugin`, after this lands).
 - **Rust fixtures** per crate: `crates/<crate>/tests/fixtures/<case>/input.tsx` and one
   `output.<mode>.js` per mode, run by a shared harness without Node.
 - **Corpus ledger**: the contract above.
+- **Differential harness** (`crates/solid_diff`): runs the legacy and the rebuilt exports over
+  every input (fixtures, this repository's Solid 2 code, the fetched corpus) and 54 tasks (each
+  mode, one variant per option, each pass, the Vite chain) and compares code, maps, CSS,
+  metadata and error messages byte for byte. `cargo run -p solid_diff --release`.
 - **Benchmarks**: `benches/compile.rs`, under CodSpeed in CI.
 - **Structure**: `tests/structure.rs` for crate dependencies and the `analyze` rule.
 
 ## Migration
 
-New crates are built beside the current `src/`. Each step ends with the corpus at zero moves.
+New crates are built beside `crates/solid_legacy` (today's code, moved unchanged). Each step ends with the corpus at zero moves.
 
 1. **Gates** (done, local): corpus, ledger, benchmarks.
 2. **Base**: `solid_kernel`, `solid_syntax` (TSX only), `solid_semantic` with `scoping`, `imports`,
@@ -320,7 +324,7 @@ New crates are built beside the current `src/`. Each step ends with the corpus a
    exports switch to it one at a time.
 4. **JSX DOM**: `solid_plan` and `DomEmitter`. `transform` with `generate: "dom"` switches.
 5. **SSR, universal, dynamic.**
-6. **TSRX** lowered directly; then the old `src/` is deleted.
+6. **TSRX** lowered directly; then `crates/solid_legacy` is deleted.
 
 Output changes we want (template order, the `xmlns` spread prop, unused SSR `var`s) are separate
 ledger commits after the step that makes them easy, never inside a step.
