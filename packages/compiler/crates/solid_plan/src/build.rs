@@ -202,6 +202,21 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// The plan of a root that is an element: a lowered `<Show>`'s wrapper fragment, or the
+    /// element. A nested root's own `this` tag is captured with its parent's.
+    pub(crate) fn root_plan(&self, element: &JSXElement<'_>) -> Result<PlanNode, Unsupported> {
+        match self.lowered_show(element) {
+            Some(lowering) if lowering.form == solid_semantic::ShowForm::Expression => {
+                self.show_wrapper(element, lowering).map(PlanNode::Fragment)
+            }
+            Some(_) => Err(Unsupported::new(
+                element.span,
+                "Show in an unexpected position",
+            )),
+            None => self.node(element, self.stack.is_empty()),
+        }
+    }
+
     /// Plans the roots nested in the expressions of the root `key` (an element's or fragment's
     /// attributes and children, through its inline elements and fragments).
     fn nested_roots(&mut self, key: RootKey, visit: impl FnOnce(&mut Self)) {
@@ -213,9 +228,8 @@ impl Builder<'_, '_> {
     }
 
     fn element_expressions<'a>(&mut self, element: &JSXElement<'a>) {
-        let show_body = self
-            .lowered_show(element)
-            .is_some_and(|lowering| lowering.children == solid_semantic::ShowChildren::Jsx);
+        let children = self.lowered_show(element).map(|lowering| lowering.children);
+        let show_body = children == Some(solid_semantic::ShowChildren::Jsx);
         for attribute in &element.opening_element.attributes {
             match attribute {
                 JSXAttributeItem::Attribute(attribute) => match &attribute.value {
@@ -232,6 +246,32 @@ impl Builder<'_, '_> {
                 },
                 JSXAttributeItem::SpreadAttribute(spread) => self.nested_in(&spread.argument),
             }
+        }
+        if children == Some(solid_semantic::ShowChildren::Callback) {
+            // A lowered callback's body is the consequent, a root of its own.
+            let key = RootKey::ShowCallbackBody {
+                show: element.node_id(),
+            };
+            let (plan, span) = match self.show_callback_body(element) {
+                Ok((plan, span)) => (Ok(plan), span),
+                Err(error) => (Err(error), element.span),
+            };
+            self.register(key, span, plan, RootSite::Expression);
+            if let Some(callback) = self
+                .shows
+                .and_then(|shows| shows.callback(element.node_id()))
+            {
+                self.plans.show_callbacks.insert(callback.container);
+            }
+            if let Some(body) = crate::show::callback_body(element) {
+                self.nested_roots(key, |builder| match body {
+                    crate::show::Jsx::Element(body) => builder.element_expressions(body),
+                    crate::show::Jsx::Fragment(body) => {
+                        builder.children_expressions(&body.children)
+                    }
+                });
+            }
+            return;
         }
         if show_body {
             // A lowered `<Show>`'s children are its consequent's fragment, a root of its own.
@@ -963,7 +1003,7 @@ impl Builder<'_, '_> {
     }
 
     /// `evaluate_confident` with the bindings the transform sees.
-    fn evaluate(
+    pub(crate) fn evaluate(
         &self,
         expression: &Expression<'_>,
         span: Span,
@@ -1438,17 +1478,7 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
 
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
         if self.error.is_none() {
-            // A nested root's own `this` tag is captured with its parent's.
-            let plan = match self.lowered_show(element) {
-                Some(lowering) if lowering.form == solid_semantic::ShowForm::Expression => {
-                    self.show_wrapper(element, lowering).map(PlanNode::Fragment)
-                }
-                Some(_) => Err(Unsupported::new(
-                    element.span,
-                    "Show in an unexpected position",
-                )),
-                None => self.node(element, self.stack.is_empty()),
-            };
+            let plan = self.root_plan(element);
             self.root(element.node_id(), element.span, plan);
             self.nested_roots(RootKey::Jsx(element.node_id()), |builder| {
                 builder.element_expressions(element);

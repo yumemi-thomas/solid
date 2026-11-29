@@ -198,7 +198,7 @@ pub fn analyze(module: &Module<'_>, needs: Needs, options: &Options<'_>) -> Fact
         });
     let jsx = needs
         .contains(Needs::JSX)
-        .then(|| jsx::analyze(module, &scoping, options));
+        .then(|| jsx::analyze(module, &scoping, options, show.as_ref()));
     let lazy = needs
         .contains(Needs::LAZY)
         .then(|| lazy::analyze(&module.program, &scoping));

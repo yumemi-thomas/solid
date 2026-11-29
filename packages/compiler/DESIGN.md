@@ -205,8 +205,16 @@ element's children, and classifies the ternary from its parts' contributions
 (`solid_plan::show::dynamics`, a nested fragment opaque); `solid-diff --facts` checks those
 answers against what legacy asks about the nodes it built (6,765 questions, 0 disagreements).
 The emitter builds the ternary from the moved `when` and `fallback` and the consequent root,
-built from the same moved expressions. A callback child (`{u => <b>{u().name}</b>}`, whose body
-legacy reads with `u()` replaced by `when`) is not modelled yet and refused.
+built from the same moved expressions. A callback child (`{u => <b>{u().name}</b>}`) lowers,
+as legacy's `callback_lowerable` decides (a plain-read `when`: `const` signal and memo getters,
+store members, literals and operators), to its body with each `u()` read as a copy of `when`:
+the JSX facts classify each `u()` as its `when`, so everything above it answers as legacy's
+rewritten body does; the body is the root `RootKey::ShowCallbackBody`; the builder moves the
+callback out and builds the body from a `Sources` of its own that replaces each planned `u()`
+by a copy of the moved `when` (keeping the call's node id) before its nested roots are spliced.
+Refused: a `when` that folds or reads a binding static evaluation reaches, a marked `when`, a
+bare read of the parameter, and a `u()` whose shape the plan reads unless `when` is a getter
+call too.
 
 ## The render plan
 

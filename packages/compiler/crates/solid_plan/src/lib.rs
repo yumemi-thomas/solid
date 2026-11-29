@@ -60,6 +60,8 @@ pub struct Plans {
     pub roots: FxHashMap<RootKey, Root>,
     /// The roots not nested in another root's expressions, in source order.
     pub top_level: Vec<RootKey>,
+    /// The `<Show>` callbacks lowered to their bodies, by their child container's expression.
+    pub show_callbacks: rustc_hash::FxHashSet<NodeId>,
 }
 
 impl Plans {
@@ -584,9 +586,22 @@ pub struct ShowTernary {
     pub show: NodeId,
     pub span: Span,
     pub when: ExprRef,
-    /// The children's fragment: the root [`RootKey::ShowBody`], lowered when the ternary is.
+    /// The children's fragment, the root [`RootKey::ShowBody`], or a callback's body, the root
+    /// [`RootKey::ShowCallbackBody`]: lowered when the ternary is.
     pub body: Option<RootKey>,
     pub fallback: Option<ExprRef>,
+    /// The callback whose body is the consequent.
+    pub callback: Option<ShowCallbackBody>,
+}
+
+/// A `<Show>` callback child `{u => body}`, lowered to its body with each `u()` a copy of
+/// `when`.
+#[derive(Debug)]
+pub struct ShowCallbackBody {
+    /// The callback, its child container's expression.
+    pub callback: ExprRef,
+    /// Each `u()` call in the body, replaced by a copy of `when`.
+    pub calls: Vec<NodeId>,
 }
 
 #[derive(Debug)]

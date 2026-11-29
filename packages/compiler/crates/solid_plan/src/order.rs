@@ -257,12 +257,15 @@ impl<'r, 'a> Jsx<'r, 'a> {
         }
     }
 
-    /// The root's container expressions, which its shape refers to.
-    fn containers(self) -> Containers<'r, 'a> {
+    /// The root's container expressions, which its shape refers to (and those of the
+    /// `<Show>` callbacks `callbacks` names, which lower to their bodies).
+    fn containers(self, callbacks: &FxHashSet<NodeId>) -> Containers<'r, 'a> {
         let mut found = Vec::new();
         match self {
-            Jsx::Element(element) => element_containers(element, &mut found),
-            Jsx::Fragment(fragment) => children_containers(&fragment.children, &mut found),
+            Jsx::Element(element) => element_containers(element, &mut found, callbacks),
+            Jsx::Fragment(fragment) => {
+                children_containers(&fragment.children, &mut found, callbacks);
+            }
         }
         Containers(found)
     }
@@ -299,6 +302,7 @@ impl<'r, 'a> Containers<'r, 'a> {
 fn element_containers<'r, 'a>(
     element: &'r JSXElement<'a>,
     found: &mut Vec<(NodeId, &'r Expression<'a>)>,
+    callbacks: &FxHashSet<NodeId>,
 ) {
     for attribute in &element.opening_element.attributes {
         match attribute {
@@ -308,9 +312,11 @@ fn element_containers<'r, 'a>(
                         found.push((expression.node_id(), expression));
                     }
                 }
-                Some(JSXAttributeValue::Element(element)) => element_containers(element, found),
+                Some(JSXAttributeValue::Element(element)) => {
+                    element_containers(element, found, callbacks);
+                }
                 Some(JSXAttributeValue::Fragment(fragment)) => {
-                    children_containers(&fragment.children, found);
+                    children_containers(&fragment.children, found, callbacks);
                 }
                 Some(JSXAttributeValue::StringLiteral(_)) | None => {}
             },
@@ -319,20 +325,40 @@ fn element_containers<'r, 'a>(
             }
         }
     }
-    children_containers(&element.children, found);
+    children_containers(&element.children, found, callbacks);
 }
 
 fn children_containers<'r, 'a>(
     children: &'r [JSXChild<'a>],
     found: &mut Vec<(NodeId, &'r Expression<'a>)>,
+    callbacks: &FxHashSet<NodeId>,
 ) {
     for child in children {
         match child {
-            JSXChild::Element(element) => element_containers(element, found),
-            JSXChild::Fragment(fragment) => children_containers(&fragment.children, found),
+            JSXChild::Element(element) => element_containers(element, found, callbacks),
+            JSXChild::Fragment(fragment) => {
+                children_containers(&fragment.children, found, callbacks);
+            }
             JSXChild::ExpressionContainer(container) => {
                 if let Some(expression) = container.expression.as_expression() {
                     found.push((expression.node_id(), expression));
+                    // A `<Show>` callback lowers to its body, whose containers its consequent
+                    // reads.
+                    if !callbacks.is_empty()
+                        && callbacks.contains(&expression.node_id())
+                        && let Expression::ArrowFunctionExpression(arrow) =
+                            expression.get_inner_expression()
+                    {
+                        match arrow.get_expression().map(Expression::get_inner_expression) {
+                            Some(Expression::JSXElement(body)) => {
+                                element_containers(body, found, callbacks);
+                            }
+                            Some(Expression::JSXFragment(body)) => {
+                                children_containers(&body.children, found, callbacks);
+                            }
+                            _ => {}
+                        }
+                    }
                 }
             }
             JSXChild::Spread(spread) => {
@@ -459,7 +485,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             return;
         };
         if deferred && self.holds_pending(jsx.span()) {
-            let containers = jsx.containers();
+            let containers = jsx.containers(&self.plans.show_callbacks);
             self.walk_out(&lowered.value, &containers, true);
         }
     }
@@ -602,7 +628,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
                         continue;
                     }
                     let lowered = self.lowered[&jsx.key()].clone();
-                    let root_containers = jsx.containers();
+                    let root_containers = jsx.containers(&self.plans.show_callbacks);
                     for statement in &lowered.setup {
                         self.walk_stmt(statement, &root_containers, true);
                     }
@@ -692,7 +718,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             return;
         }
         let lowered = self.lowered[&jsx.key()].clone();
-        let containers = jsx.containers();
+        let containers = jsx.containers(&self.plans.show_callbacks);
         self.walk_out(&lowered.value, &containers, true);
     }
 
@@ -790,7 +816,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
         let Some(Expression::JSXElement(element)) = arrow.get_expression() else {
             unreachable!("recorded for a JSX body");
         };
-        let containers = Jsx::Element(element).containers();
+        let containers = Jsx::Element(element).containers(&self.plans.show_callbacks);
         let items = lowered.setup.iter().map(Item::Generated).collect();
         self.process(items, &containers);
     }

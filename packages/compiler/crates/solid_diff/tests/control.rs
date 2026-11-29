@@ -465,14 +465,40 @@ fn rebuilt_transform_falls_back_per_module() {
     );
     // A string `fallback` keeps the component.
     assert_eq!(coverage("dom-components-show.tsx"), Coverage::Components);
-    // `<Show>` lowered to its ternary; a callback child is not modelled.
-    for probe in ["dom-show-forms.tsx", "dom-show-nested.tsx"] {
+    // `<Show>` lowered to its ternary, a callback child to its body.
+    for probe in [
+        "dom-show-forms.tsx",
+        "dom-show-nested.tsx",
+        "dom-show-callbacks.tsx",
+    ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
-    assert_eq!(
-        coverage("dom-show-callback.tsx"),
-        Coverage::Fallback("Show callback")
-    );
+    // A callback whose `when` is not a plain read keeps the component (its body a template).
+    assert_eq!(coverage("dom-show-callback.tsx"), Coverage::Templates);
+    for (probe, reason) in [
+        (
+            "dom-show-callback-bare.tsx",
+            "Show callback reading its parameter bare",
+        ),
+        (
+            "dom-show-callback-static.tsx",
+            "Show callback with a static when",
+        ),
+        (
+            "dom-show-callback-identifier.tsx",
+            "Show callback with a static when",
+        ),
+        (
+            "dom-show-callback-marked.tsx",
+            "Show callback with a marked when",
+        ),
+        (
+            "dom-show-callback-shape.tsx",
+            "Show callback reading when's shape",
+        ),
+    ] {
+        assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
+    }
     for (probe, reason) in [
         ("dom-nested-dropped.tsx", "JSX dropped from the output"),
         ("dom-nested-copied.tsx", "JSX in a copied expression"),

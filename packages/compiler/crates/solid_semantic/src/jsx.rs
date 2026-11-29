@@ -64,8 +64,16 @@ impl JsxFacts {
     }
 }
 
-pub(crate) fn analyze(module: &Module<'_>, scoping: &Scoping, options: &Options<'_>) -> JsxFacts {
+pub(crate) fn analyze(
+    module: &Module<'_>,
+    scoping: &Scoping,
+    options: &Options<'_>,
+    shows: Option<&crate::ShowFacts>,
+) -> JsxFacts {
     let mut collector = Collector {
+        substitutions: shows
+            .map(|shows| shows.substitutions().collect())
+            .unwrap_or_default(),
         module,
         scoping,
         marker: options.static_marker,
@@ -134,6 +142,8 @@ impl Bits {
 }
 
 struct Collector<'m, 'a> {
+    /// Each `u()` of a lowered `<Show>` callback, by the `when` legacy reads it as.
+    substitutions: FxHashMap<NodeId, NodeId>,
     module: &'m Module<'a>,
     scoping: &'m Scoping,
     marker: &'m str,
@@ -157,14 +167,34 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
 
     fn leave_node(&mut self, kind: AstKind<'a>) {
         let children = self.stack.pop().unwrap_or_default();
-        let (root, contribution) = self.classify(kind, children);
+        let substituted = if self.substitutions.is_empty() {
+            None
+        } else {
+            self.substitutions.get(&kind.node_id())
+        };
+        let (root, contribution) = match substituted {
+            // A lowered `<Show>` callback's `u()` is a copy of `when`, classified (and
+            // contributing) as `when` is; `when` is classified before the children.
+            Some(when) => {
+                let when = self.facts.nodes.get(when).copied().unwrap_or_default();
+                let bits = Bits {
+                    with_tags: when.with_tags,
+                    without_tags: when.without_tags,
+                    jsx: false,
+                };
+                (bits, bits)
+            }
+            None => self.classify(kind, children),
+        };
         if self.jsx_depth > 0 {
             let adjusted = self.namespace_member(kind, root);
             if adjusted.with_tags != root.with_tags || adjusted.without_tags != root.without_tags {
                 self.unadjusted.insert(kind.node_id(), root);
             }
             let root = adjusted;
-            let marked = self.module.is_marked(kind.span().start, self.marker);
+            // A copy of `when` lies where no comment precedes it.
+            let marked =
+                substituted.is_none() && self.module.is_marked(kind.span().start, self.marker);
             let opens_marked = match kind {
                 AstKind::JSXSpreadAttribute(spread) => self.module.opens_with_marker(
                     spread.span.start + 1,

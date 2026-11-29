@@ -9,7 +9,7 @@
 //! ternary, the fragments, `void 0`) comes from the facts of the parts ([`ShowDynamics`]).
 
 use oxc_ast::ast::*;
-use oxc_span::GetSpan;
+use oxc_span::{GetSpan, Span};
 use solid_semantic::{
     Dynamic, Fallback, JsxFacts, ShowChildren, ShowFacts, ShowForm, ShowLowering,
 };
@@ -17,7 +17,7 @@ use solid_semantic::{
 use crate::build::{Builder, is_condition_shape};
 use crate::{
     Condition, ExprRef, Fragment, FragmentChild, Hole, Insert, InsertKind, PlanExpr, RootKey,
-    ShowTernary, Unsupported,
+    ShowCallbackBody, ShowTernary, Unsupported,
 };
 
 /// How the nodes `lowerShow` produces for one `<Show>` classify.
@@ -29,6 +29,8 @@ pub struct ShowDynamics {
     pub body: Option<Dynamic>,
     /// `<>{ternary}</>`, around the ternary in the fragment and expression forms.
     pub wrapper: Option<Dynamic>,
+    /// The consequent reads something reactive, tags checked (what decides the memo).
+    pub consequent: bool,
 }
 
 /// The classification of a lowered `<Show>`'s generated nodes, from the facts of its parts:
@@ -52,6 +54,7 @@ pub fn dynamics(
             Fallback::Jsx(_) => (true, false),
         });
     }
+    let mut consequent = false;
     let body = match lowering.children {
         ShowChildren::Jsx => {
             // Asked about directly, a fragment with children is dynamic with tags checked;
@@ -68,6 +71,7 @@ pub fn dynamics(
             }
             // As the ternary's branch it is opaque.
             add((true, false));
+            consequent = true;
             Some(Dynamic {
                 with_tags: true,
                 without_tags: without,
@@ -76,9 +80,19 @@ pub fn dynamics(
                 opens_marked: false,
             })
         }
-        // A callback lowers to its body, an element: opaque as a branch.
+        // A callback lowers to its body, an element or fragment: opaque as a branch.
         ShowChildren::Callback => {
-            add((true, false));
+            let node = match callback_body(element)? {
+                Jsx::Element(body) => {
+                    add((true, false));
+                    body.node_id()
+                }
+                Jsx::Fragment(body) => {
+                    add((!body.children.is_empty(), false));
+                    body.node_id()
+                }
+            };
+            consequent = jsx.get(node)?.with_tags;
             None
         }
         ShowChildren::Empty => None,
@@ -101,7 +115,48 @@ pub fn dynamics(
         ternary,
         body,
         wrapper,
+        consequent,
     })
+}
+
+/// A callback child's body.
+#[derive(Clone, Copy)]
+pub(crate) enum Jsx<'b, 'a> {
+    Element(&'b JSXElement<'a>),
+    Fragment(&'b JSXFragment<'a>),
+}
+
+/// The body of a `<Show>`'s callback child, through parentheses and TypeScript wrappers.
+pub(crate) fn callback_body<'b, 'a>(element: &'b JSXElement<'a>) -> Option<Jsx<'b, 'a>> {
+    let arrow = element.children.iter().find_map(|child| match child {
+        JSXChild::ExpressionContainer(container) => {
+            match container.expression.as_expression()?.without_parentheses() {
+                Expression::ArrowFunctionExpression(arrow) => Some(arrow),
+                expression => match unwrap(expression) {
+                    Expression::ArrowFunctionExpression(arrow) => Some(arrow),
+                    _ => None,
+                },
+            }
+        }
+        _ => None,
+    })?;
+    match unwrap(arrow.get_expression()?) {
+        Expression::JSXElement(element) => Some(Jsx::Element(element)),
+        Expression::JSXFragment(fragment) => Some(Jsx::Fragment(fragment)),
+        _ => None,
+    }
+}
+
+fn unwrap<'b, 'a>(mut expression: &'b Expression<'a>) -> &'b Expression<'a> {
+    loop {
+        expression = match expression {
+            Expression::ParenthesizedExpression(inner) => &inner.expression,
+            Expression::TSAsExpression(inner) => &inner.expression,
+            Expression::TSSatisfiesExpression(inner) => &inner.expression,
+            Expression::TSNonNullExpression(inner) => &inner.expression,
+            _ => return expression,
+        }
+    }
 }
 
 /// What an expression contributes to the classification of the node holding it: its own
@@ -119,6 +174,34 @@ fn contribution(jsx: &JsxFacts, expression: &Expression<'_>) -> Option<(bool, bo
             (dynamic.with_tags, dynamic.without_tags)
         }
     })
+}
+
+/// An identifier static evaluation reaches: through operators, template literals,
+/// conditionals and literals, never into calls or members.
+fn has_evaluable_identifier(expression: &Expression<'_>) -> bool {
+    match expression {
+        Expression::Identifier(_) => true,
+        Expression::UnaryExpression(unary) => has_evaluable_identifier(&unary.argument),
+        Expression::BinaryExpression(binary) => {
+            has_evaluable_identifier(&binary.left) || has_evaluable_identifier(&binary.right)
+        }
+        Expression::LogicalExpression(logical) => {
+            has_evaluable_identifier(&logical.left) || has_evaluable_identifier(&logical.right)
+        }
+        Expression::ConditionalExpression(conditional) => {
+            has_evaluable_identifier(&conditional.test)
+                || has_evaluable_identifier(&conditional.consequent)
+                || has_evaluable_identifier(&conditional.alternate)
+        }
+        Expression::TemplateLiteral(template) => {
+            template.expressions.iter().any(has_evaluable_identifier)
+        }
+        Expression::ParenthesizedExpression(inner) => has_evaluable_identifier(&inner.expression),
+        Expression::TSAsExpression(inner) => has_evaluable_identifier(&inner.expression),
+        Expression::TSSatisfiesExpression(inner) => has_evaluable_identifier(&inner.expression),
+        Expression::TSNonNullExpression(inner) => has_evaluable_identifier(&inner.expression),
+        _ => false,
+    }
 }
 
 /// The expression of attribute `name`.
@@ -151,9 +234,10 @@ impl Builder<'_, '_> {
         lowering: &ShowLowering,
     ) -> Result<(ShowTernary, ShowDynamics), Unsupported> {
         let span = element.span;
-        if lowering.children == ShowChildren::Callback {
-            return Err(Unsupported::new(span, "Show callback"));
-        }
+        let callback = match lowering.children {
+            ShowChildren::Callback => Some(self.show_callback(element, lowering)?),
+            ShowChildren::Jsx | ShowChildren::Empty => None,
+        };
         let fallback = match lowering.fallback {
             None => None,
             Some(Fallback::Expression(node)) => Some(ExprRef(node)),
@@ -177,13 +261,62 @@ impl Builder<'_, '_> {
                 show: element.node_id(),
                 span,
                 when: ExprRef(lowering.when),
-                body: (lowering.children == ShowChildren::Jsx).then_some(RootKey::ShowBody {
-                    show: element.node_id(),
-                }),
+                body: match lowering.children {
+                    ShowChildren::Jsx => Some(RootKey::ShowBody {
+                        show: element.node_id(),
+                    }),
+                    ShowChildren::Callback => Some(RootKey::ShowCallbackBody {
+                        show: element.node_id(),
+                    }),
+                    ShowChildren::Empty => None,
+                },
                 fallback,
+                callback,
             },
             dynamics,
         ))
+    }
+
+    /// A callback child lowered to its body. Refused: a `when` that folds or reads a binding
+    /// static evaluation could see (its copies would fold where the body is lowered), a static
+    /// marker before `when`, a bare read of the parameter, and a `u()` whose shape decides
+    /// something unless `when` has the same shape (a getter call).
+    fn show_callback(
+        &self,
+        element: &JSXElement<'_>,
+        lowering: &ShowLowering,
+    ) -> Result<ShowCallbackBody, Unsupported> {
+        let span = element.span;
+        let callback = self
+            .shows
+            .and_then(|shows| shows.callback(element.node_id()))
+            .expect("a lowered callback");
+        let when = attribute(element, "when").expect("a lowered Show has a when");
+        if callback.bare > 0 {
+            return Err(Unsupported::new(
+                span,
+                "Show callback reading its parameter bare",
+            ));
+        }
+        if has_evaluable_identifier(when) || self.evaluate(when, when.span())?.is_some() {
+            return Err(Unsupported::new(span, "Show callback with a static when"));
+        }
+        if self
+            .jsx
+            .get(lowering.when)
+            .is_some_and(|dynamic| dynamic.marked)
+        {
+            return Err(Unsupported::new(span, "Show callback with a marked when"));
+        }
+        let call_shaped = matches!(when, Expression::CallExpression(call)
+            if call.arguments.is_empty() && matches!(call.callee, Expression::Identifier(_)));
+        if !call_shaped && !callback.neutral {
+            return Err(Unsupported::new(span, "Show callback reading when's shape"));
+        }
+        Ok(ShowCallbackBody {
+            callback: ExprRef(callback.container),
+            calls: callback.calls.clone(),
+        })
     }
 
     /// Babel's `transformCondition` on the ternary: the test memoized when a branch is dynamic.
@@ -198,7 +331,7 @@ impl Builder<'_, '_> {
             Some(fallback) => self.dynamic(fallback)?.is_dynamic(true, true),
             None => false,
         };
-        let branch_dynamic = dynamics.body.is_some() || fallback_dynamic;
+        let branch_dynamic = dynamics.consequent || fallback_dynamic;
         if !branch_dynamic || !self.dynamic(when)?.is_dynamic(false, false) {
             return Ok(Condition::Unchanged);
         }
@@ -306,6 +439,19 @@ impl Builder<'_, '_> {
             array_span: span,
             children: vec![self.show_child(element, lowering)?],
         })
+    }
+
+    /// The consequent of a callback child: its body, planned as a root.
+    pub(crate) fn show_callback_body(
+        &self,
+        element: &JSXElement<'_>,
+    ) -> Result<(crate::PlanNode, Span), Unsupported> {
+        match callback_body(element)
+            .ok_or_else(|| Unsupported::new(element.span, "Show callback"))?
+        {
+            Jsx::Element(body) => Ok((self.root_plan(body)?, body.span)),
+            Jsx::Fragment(body) => Ok((crate::PlanNode::Fragment(self.fragment(body)?), body.span)),
+        }
     }
 
     /// The consequent's fragment, `<>children</>`.

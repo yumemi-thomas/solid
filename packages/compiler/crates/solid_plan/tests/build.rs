@@ -274,16 +274,33 @@ fn show_lowers_to_a_ternary_while_lower_show_is_on() {
             .node,
         PlanNode::Component(_)
     ));
-    // A callback child is not modelled; `keyed` keeps the component.
-    assert_eq!(
+    // A callback child lowers to its body when `when` is a plain read (a signal's getter);
+    // a member of anything but a store keeps the component, and so does `keyed`.
+    let callback = plans_with(
+        "import { createSignal } from \"solid-js\"; const [x] = createSignal(); <Show when={x()}>{(u) => <b>{u()}</b>}</Show>;",
+        Some("@solidjs/web"),
+    )
+    .unwrap();
+    let body = callback
+        .roots
+        .keys()
+        .find(|key| matches!(key, RootKey::ShowCallbackBody { .. }))
+        .copied()
+        .expect("the callback's body is a root");
+    assert!(matches!(callback.root(body).node, PlanNode::Element(_)));
+    assert!(matches!(
         plans_with(
-            "<Show when={x}>{(u) => <b>{u()}</b>}</Show>;",
+            "<Show when={x.y}>{(u) => <b>{u()}</b>}</Show>;",
             Some("@solidjs/web")
         )
-        .unwrap_err()
-        .reason,
-        "Show callback"
-    );
+        .unwrap()
+        .roots
+        .values()
+        .next()
+        .unwrap()
+        .node,
+        PlanNode::Component(_)
+    ));
     assert!(matches!(
         plans_with("<Show when={x} keyed>x</Show>;", Some("@solidjs/web"))
             .unwrap()

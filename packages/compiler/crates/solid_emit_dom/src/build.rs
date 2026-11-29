@@ -52,6 +52,9 @@ pub struct Sources<'a, 'n> {
     /// Every root's layout, for the roots built from this root's own expressions (a lowered
     /// `<Show>`'s consequent).
     roots: &'n FxHashMap<solid_plan::RootKey, NodeLayout<'n>>,
+    /// While a `<Show>` callback's body is built: a copy of `when`, and the `u()` calls each
+    /// expression taken has replaced by one.
+    substitution: Option<(Expression<'a>, Vec<NodeId>)>,
 }
 
 impl<'a, 'n> Sources<'a, 'n> {
@@ -71,6 +74,38 @@ impl<'a, 'n> Sources<'a, 'n> {
             nested,
             nested_spans,
             roots,
+            substitution: None,
+        }
+    }
+
+    /// Replaces the planned `u()` calls in `expression` by copies of `when`.
+    fn substitute(&self, expression: &mut Expression<'a>) {
+        struct Substitute<'s, 'a> {
+            allocator: &'a oxc_allocator::Allocator,
+            when: &'s Expression<'a>,
+            calls: &'s [NodeId],
+        }
+        impl<'a> VisitMut<'a> for Substitute<'_, 'a> {
+            fn visit_expression(&mut self, expression: &mut Expression<'a>) {
+                if let Expression::CallExpression(call) = expression
+                    && self.calls.contains(&call.node_id())
+                {
+                    // The copy stands where the call was: the plan's references to it hold.
+                    let copy = self.when.clone_in(self.allocator);
+                    copy.set_node_id(call.node_id());
+                    *expression = copy;
+                    return;
+                }
+                oxc_ast_visit::walk_mut::walk_expression(self, expression);
+            }
+        }
+        if let Some((when, calls)) = &self.substitution {
+            Substitute {
+                allocator: self.allocator,
+                when,
+                calls,
+            }
+            .visit_expression(expression);
         }
     }
 
@@ -86,10 +121,17 @@ impl<'a, 'n> Sources<'a, 'n> {
         }
     }
 
-    fn remove(&mut self, value: ExprRef) -> Expression<'a> {
+    /// An expression as moved out of the root, before any substitution.
+    fn remove_raw(&mut self, value: ExprRef) -> Expression<'a> {
         self.expressions
             .remove(&value.0)
             .expect("every runtime value was taken from the root")
+    }
+
+    fn remove(&mut self, value: ExprRef) -> Expression<'a> {
+        let mut expression = self.remove_raw(value);
+        self.substitute(&mut expression);
+        expression
     }
 
     /// The expression, its nested roots lowered in place.
@@ -107,7 +149,7 @@ impl<'a, 'n> Sources<'a, 'n> {
         if self.shells.contains_key(&container.0) {
             return;
         }
-        let mut whole = self.remove(container);
+        let mut whole = self.remove_raw(container);
         let object = match &mut whole {
             Expression::ObjectExpression(object) => object,
             Expression::ArrayExpression(array) => match array.elements.last_mut() {
@@ -123,8 +165,9 @@ impl<'a, 'n> Sources<'a, 'n> {
                 ObjectPropertyKind::SpreadProperty(spread) => &mut spread.argument,
             };
             values.push(value.node_id());
-            self.expressions
-                .insert(value.node_id(), value.take_in(&self.allocator));
+            let mut part = value.take_in(&self.allocator);
+            self.substitute(&mut part);
+            self.expressions.insert(values[values.len() - 1], part);
         }
         self.shells.insert(container.0, (whole, values));
     }
@@ -879,7 +922,10 @@ pub fn build_prelude<'a>(
 
 /// `when ? <>children</> : fallback` for a lowered `<Show>`, `void 0` for a missing part, every
 /// generated node spanned like the element; the consequent's fragment is its own root, built
-/// from this root's expressions.
+/// from this root's expressions, and a callback's body one built from the callback's.
+// Matches on oxc's `ArrowFunctionBody` fall back for every expression; the lint is for plan
+// enums.
+#[allow(clippy::wildcard_enum_match_arm)]
 pub(crate) fn show_ternary<'a>(
     ast: &AstBuilder<'a>,
     ternary: &solid_plan::ShowTernary,
@@ -892,19 +938,60 @@ pub(crate) fn show_ternary<'a>(
         Expression::new_unary_expression(span, UnaryOperator::Void, zero, ast)
     };
     let test = sources.take(ternary.when);
-    let consequent = match ternary.body {
-        Some(key) => {
+    let consequent = match (ternary.body, &ternary.callback) {
+        (Some(key), Some(callback)) => {
+            // The callback's body, each `u()` a copy of `when`, built from its own containers.
+            let copy = test.clone_in(ast.allocator());
+            // An enclosing callback's `u()` reads are copies of its `when` in here too.
+            let Expression::ArrowFunctionExpression(arrow) =
+                without_wrappers(sources.remove(callback.callback))
+            else {
+                unreachable!("planned as an arrow");
+            };
+            let mut body = match arrow.unbox().body {
+                ArrowFunctionBody::FunctionBody(_) => unreachable!("planned with a JSX body"),
+                body => without_wrappers(body.into_expression()),
+            };
+            let roots = sources.roots;
+            sources.nested.built_in_place();
+            let mut body_sources = Sources::new(
+                &mut body,
+                ast,
+                &mut *sources.nested,
+                sources.nested_spans.clone(),
+                roots,
+            );
+            body_sources.substitution = Some((copy, callback.calls.clone()));
+            build_node(ast, &roots[&key], memo, &mut body_sources).in_place(ast)
+        }
+        (Some(key), None) => {
             let roots = sources.roots;
             sources.nested.built_in_place();
             build_node(ast, &roots[&key], memo, sources).in_place(ast)
         }
-        None => void(),
+        (None, _) => void(),
     };
     let alternate = match ternary.fallback {
         Some(fallback) => sources.take(fallback),
         None => void(),
     };
     Expression::new_conditional_expression(span, test, consequent, alternate, ast)
+}
+
+/// An expression through parentheses and the TypeScript wrappers a `<Show>` callback may
+/// carry.
+// Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
+#[allow(clippy::wildcard_enum_match_arm)]
+fn without_wrappers(mut expression: Expression<'_>) -> Expression<'_> {
+    loop {
+        expression = match expression {
+            Expression::ParenthesizedExpression(inner) => inner.unbox().expression,
+            Expression::TSAsExpression(inner) => inner.unbox().expression,
+            Expression::TSSatisfiesExpression(inner) => inner.unbox().expression,
+            Expression::TSNonNullExpression(inner) => inner.unbox().expression,
+            other => return other,
+        };
+    }
 }
 
 /// `{ name, loc }` for `sourceNames.bindings`.

@@ -197,7 +197,10 @@ fn nested_spans(plans: &Plans, root: &solid_plan::Root, spans: &mut Vec<Span>) {
     for &key in &root.nested {
         let nested = plans.root(key);
         spans.push(nested.span);
-        if matches!(key, RootKey::ShowBody { .. }) {
+        if matches!(
+            key,
+            RootKey::ShowBody { .. } | RootKey::ShowCallbackBody { .. }
+        ) {
             nested_spans(plans, nested, spans);
         }
     }

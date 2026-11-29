@@ -9,9 +9,13 @@
 //! - [`ShowForm::Expression`]: an expression outside any JSX expression container, as
 //!   `<>{ternary}</>`.
 //!
+//! A callback child (`{u => <b>{u().name}</b>}`) lowers to its body, each `u()` read as `when`,
+//! when legacy's `callback_lowerable` holds ([`ShowCallback`]).
+//!
 //! Anywhere else (inside an expression container or an attribute, a component's non-sole
 //! child), and for a `<Show>` with a spread, another attribute, `keyed`, a `when` that is not an
-//! expression, or a child that could be a function, it stays a component. The decisions are
+//! expression, a child that could be a function, or a callback legacy does not lower, it stays
+//! a component. The decisions are
 //! syntactic plus the import a tag resolves to; the rewrite of inner elements never changes an
 //! outer one's.
 
@@ -41,9 +45,26 @@ pub enum ShowChildren {
     Empty,
     /// Its children, in a fragment.
     Jsx,
-    /// A callback child (`{u => <b>{u().name}</b>}`), which legacy lowers to its body with `u()`
-    /// read as `when` when `when` is a plain read: not modelled, so the rebuild refuses it.
+    /// A callback child (`{u => <b>{u().name}</b>}`) legacy lowers to its body, each `u()` read
+    /// as a copy of `when` ([`ShowFacts::callback`]).
     Callback,
+}
+
+/// What a lowered `<Show>`'s callback child becomes: its body, with the parameter's reads
+/// replaced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShowCallback {
+    /// The body, a JSX element or fragment: the ternary's consequent.
+    pub body: NodeId,
+    /// The child container's expression (the arrow, as written).
+    pub container: NodeId,
+    /// Each `u()` call, read as a copy of `when`.
+    pub calls: Vec<NodeId>,
+    /// How many times the parameter is read bare (each becomes `() => { return when; }`).
+    pub bare: usize,
+    /// Every `u()` sits where its shape decides nothing: the object of a member, an argument,
+    /// an operand of a binary operator, a template literal's expression.
+    pub neutral: bool,
 }
 
 /// A `fallback` value.
@@ -68,11 +89,25 @@ pub struct ShowLowering {
 #[derive(Debug, Default)]
 pub struct ShowFacts {
     lowered: FxHashMap<NodeId, ShowLowering>,
+    callbacks: FxHashMap<NodeId, ShowCallback>,
 }
 
 impl ShowFacts {
     pub fn get(&self, element: NodeId) -> Option<&ShowLowering> {
         self.lowered.get(&element)
+    }
+
+    /// The callback child of a lowered `<Show>`.
+    pub fn callback(&self, element: NodeId) -> Option<&ShowCallback> {
+        self.callbacks.get(&element)
+    }
+
+    /// Each `u()` of a lowered callback, with the `when` it reads as.
+    pub fn substitutions(&self) -> impl Iterator<Item = (NodeId, NodeId)> + '_ {
+        self.callbacks.iter().flat_map(move |(show, callback)| {
+            let when = self.lowered[show].when;
+            callback.calls.iter().map(move |&call| (call, when))
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -91,11 +126,19 @@ pub(crate) fn analyze(
     module_name: &str,
     built_ins: &[&str],
 ) -> ShowFacts {
+    let imports = solid_imports(program, module_name);
     let mut collector = Collector {
+        program,
         scoping,
-        shows: show_imports(program, module_name),
+        shows: imports
+            .iter()
+            .filter(|(_, name)| *name == "Show")
+            .map(|(symbol, _)| *symbol)
+            .collect(),
+        imports,
         // An unbound `<Show>` is spelled in the source.
         builtin: built_ins.contains(&"Show") && source.contains("Show"),
+        reads: std::cell::OnceCell::new(),
         context: vec![Context::Statement],
         facts: ShowFacts::default(),
     };
@@ -105,9 +148,9 @@ pub(crate) fn analyze(
     collector.facts
 }
 
-/// The locals of the value imports of `Show` from the runtime.
-fn show_imports(program: &Program<'_>, module_name: &str) -> FxHashSet<SymbolId> {
-    let mut shows = FxHashSet::default();
+/// The value imports from the runtime: local symbol, imported name.
+fn solid_imports<'a>(program: &Program<'a>, module_name: &str) -> Vec<(SymbolId, &'a str)> {
+    let mut imports = Vec::new();
     for statement in &program.body {
         let Statement::ImportDeclaration(import) = statement else {
             continue;
@@ -124,14 +167,101 @@ fn show_imports(program: &Program<'_>, module_name: &str) -> FxHashSet<SymbolId>
         for specifier in import.specifiers.iter().flatten() {
             if let ImportDeclarationSpecifier::ImportSpecifier(specifier) = specifier
                 && !specifier.import_kind.is_type()
-                && specifier.imported.name() == "Show"
                 && let Some(symbol) = specifier.local.symbol_id.get()
             {
-                shows.insert(symbol);
+                imports.push((symbol, specifier.imported.name().as_str()));
             }
         }
     }
-    shows
+    imports
+}
+
+/// The bindings a copy of `when` reads the same as the original: `const` signal and memo
+/// getters, and `const` stores, never written.
+#[derive(Default)]
+struct Reads {
+    accessors: FxHashSet<SymbolId>,
+    stores: FxHashSet<SymbolId>,
+}
+
+impl Reads {
+    fn collect(program: &Program<'_>, scoping: &Scoping, imports: &[(SymbolId, &str)]) -> Self {
+        struct Find<'s, 'i> {
+            scoping: &'s Scoping,
+            imports: &'i [(SymbolId, &'i str)],
+            reads: Reads,
+        }
+        impl<'a> Visit<'a> for Find<'_, '_> {
+            fn visit_variable_declaration(&mut self, declaration: &VariableDeclaration<'a>) {
+                if declaration.kind == VariableDeclarationKind::Const {
+                    for declarator in &declaration.declarations {
+                        self.declarator(declarator);
+                    }
+                }
+                walk::walk_variable_declaration(self, declaration);
+            }
+        }
+        impl Find<'_, '_> {
+            fn declarator(&mut self, declarator: &VariableDeclarator<'_>) {
+                let Some(Expression::CallExpression(call)) = declarator.init.as_ref().map(unwrap)
+                else {
+                    return;
+                };
+                let Expression::Identifier(callee) = &call.callee else {
+                    return;
+                };
+                let Some(factory) = resolve(self.scoping, callee).and_then(|symbol| {
+                    self.imports
+                        .iter()
+                        .find(|(import, _)| *import == symbol)
+                        .map(|(_, name)| *name)
+                }) else {
+                    return;
+                };
+                let single = || match &declarator.id {
+                    BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
+                    _ => None,
+                };
+                let first = || match &declarator.id {
+                    BindingPattern::ArrayPattern(array) => match array.elements.first() {
+                        Some(Some(BindingPattern::BindingIdentifier(id))) => id.symbol_id.get(),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let (symbol, store) = match factory {
+                    "createMemo" => (single(), false),
+                    "createSignal" => (first(), false),
+                    "createProjection" => (single(), true),
+                    "createStore" | "createOptimisticStore" => (first(), true),
+                    _ => (None, false),
+                };
+                if let Some(symbol) = symbol
+                    && !self.scoping.symbol_is_mutated(symbol)
+                {
+                    if store {
+                        self.reads.stores.insert(symbol);
+                    } else {
+                        self.reads.accessors.insert(symbol);
+                    }
+                }
+            }
+        }
+        let mut find = Find {
+            scoping,
+            imports,
+            reads: Reads::default(),
+        };
+        find.visit_program(program);
+        find.reads
+    }
+}
+
+fn resolve(scoping: &Scoping, identifier: &IdentifierReference<'_>) -> Option<SymbolId> {
+    identifier
+        .reference_id
+        .get()
+        .and_then(|reference| scoping.get_reference(reference).symbol_id())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -141,11 +271,15 @@ enum Context {
     Statement,
 }
 
-struct Collector<'s> {
+struct Collector<'s, 'p> {
+    program: &'s Program<'p>,
     scoping: &'s Scoping,
     shows: FxHashSet<SymbolId>,
+    imports: Vec<(SymbolId, &'p str)>,
     /// `Show` is a built-in, so an unbound `<Show>` is the runtime's.
     builtin: bool,
+    /// Collected when the first callback child is met.
+    reads: std::cell::OnceCell<Reads>,
     context: Vec<Context>,
     facts: ShowFacts,
 }
@@ -211,7 +345,12 @@ fn is_never_function(expression: &Expression<'_>) -> bool {
     }
 }
 
-impl Collector<'_> {
+impl Collector<'_, '_> {
+    fn reads(&self) -> &Reads {
+        self.reads
+            .get_or_init(|| Reads::collect(self.program, self.scoping, &self.imports))
+    }
+
     fn is_show(&self, element: &JSXElement<'_>) -> bool {
         let JSXElementName::IdentifierReference(identifier) = &element.opening_element.name else {
             return false;
@@ -227,7 +366,7 @@ impl Collector<'_> {
     }
 
     /// Legacy's `ternary` checks: the parts, when the element lowers.
-    fn parts(&self, element: &JSXElement<'_>, form: ShowForm) -> Option<ShowLowering> {
+    fn parts(&mut self, element: &JSXElement<'_>, form: ShowForm) -> Option<ShowLowering> {
         if !self.is_show(element) {
             return None;
         }
@@ -285,8 +424,13 @@ impl Collector<'_> {
             }
             _ => None,
         };
+        let mut callback = None;
         let children = match sole {
-            Some(Expression::ArrowFunctionExpression(_)) => ShowChildren::Callback,
+            Some(Expression::ArrowFunctionExpression(arrow)) => {
+                let when_expression = attribute_expression(element, "when")?;
+                callback = Some(self.callback(arrow, when_expression)?);
+                ShowChildren::Callback
+            }
             Some(Expression::FunctionExpression(_)) => return None,
             Some(expression) if !is_never_function(expression) => return None,
             _ => {
@@ -307,12 +451,152 @@ impl Collector<'_> {
                 }
             }
         };
+        if let Some(mut callback) = callback {
+            callback.container = significant
+                .iter()
+                .find_map(|child| match child {
+                    JSXChild::ExpressionContainer(container) => container
+                        .expression
+                        .as_expression()
+                        .map(|value| value.node_id()),
+                    _ => None,
+                })
+                .expect("the callback's container");
+            self.facts.callbacks.insert(element.node_id(), callback);
+        }
         Some(ShowLowering {
             form,
             when,
             fallback,
             children,
         })
+    }
+
+    /// Legacy's `callback_lowerable`: one plain identifier parameter, never written, read only
+    /// as `u()` or as a value; a JSX body; a `when` read twice the same; no name `when` reads
+    /// declared by the callback. `None` keeps the component.
+    fn callback(
+        &self,
+        arrow: &ArrowFunctionExpression<'_>,
+        when: &Expression<'_>,
+    ) -> Option<ShowCallback> {
+        if arrow.r#async || arrow.params.items.len() != 1 || arrow.params.rest.is_some() {
+            return None;
+        }
+        let param = &arrow.params.items[0];
+        let BindingPattern::BindingIdentifier(id) = &param.pattern else {
+            return None;
+        };
+        if param.initializer.is_some() {
+            return None;
+        }
+        let symbol = id.symbol_id.get()?;
+        if self.scoping.symbol_is_mutated(symbol) {
+            return None;
+        }
+        let body = match &arrow.body {
+            ArrowFunctionBody::FunctionBody(_) => return None,
+            body => unwrap(body.as_expression()?),
+        };
+        let body = match body {
+            Expression::JSXElement(element) => element.node_id(),
+            Expression::JSXFragment(fragment) => fragment.node_id(),
+            _ => return None,
+        };
+        if !self.is_plain_read(when) {
+            return None;
+        }
+        let mut names = Names::default();
+        names.visit_expression(when);
+        let mut bindings = Bindings::default();
+        bindings.visit_arrow_function_expression(arrow);
+        if names.0.iter().any(|name| bindings.0.contains(name)) {
+            return None;
+        }
+        let mut reads = ParamReads {
+            scoping: self.scoping,
+            symbol,
+            calls: Vec::new(),
+            bare: 0,
+            neutral: true,
+            bad: false,
+            parents: Vec::new(),
+        };
+        reads.visit_arrow_function_expression(arrow);
+        let found = reads.calls.len() + reads.bare;
+        if reads.bad || found != self.scoping.get_resolved_reference_ids(symbol).len() {
+            return None;
+        }
+        Some(ShowCallback {
+            body,
+            // Set by the caller, which knows the container.
+            container: body,
+            calls: reads.calls,
+            bare: reads.bare,
+            neutral: reads.neutral,
+        })
+    }
+
+    /// A member chain (or plain read) rooted at a store.
+    fn store_rooted(&self, object: &Expression<'_>) -> bool {
+        match unwrap(object) {
+            Expression::Identifier(identifier) => resolve(self.scoping, identifier)
+                .is_some_and(|symbol| self.reads().stores.contains(&symbol)),
+            object @ (Expression::StaticMemberExpression(_)
+            | Expression::ComputedMemberExpression(_)
+            | Expression::ChainExpression(_)) => self.is_plain_read(object),
+            _ => false,
+        }
+    }
+
+    /// Whether reading an expression again gives the same value with nothing run in between.
+    fn is_plain_read(&self, expression: &Expression<'_>) -> bool {
+        match expression {
+            Expression::Identifier(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BigIntLiteral(_)
+            | Expression::StringLiteral(_) => true,
+            Expression::TemplateLiteral(template) => template.expressions.is_empty(),
+            Expression::ParenthesizedExpression(inner) => self.is_plain_read(&inner.expression),
+            Expression::TSAsExpression(inner) => self.is_plain_read(&inner.expression),
+            Expression::TSSatisfiesExpression(inner) => self.is_plain_read(&inner.expression),
+            Expression::TSNonNullExpression(inner) => self.is_plain_read(&inner.expression),
+            Expression::ChainExpression(chain) => match &chain.expression {
+                ChainElement::StaticMemberExpression(member) => self.store_rooted(&member.object),
+                ChainElement::ComputedMemberExpression(member) => {
+                    self.store_rooted(&member.object) && self.is_plain_read(&member.expression)
+                }
+                _ => false,
+            },
+            Expression::StaticMemberExpression(member) => self.store_rooted(&member.object),
+            Expression::ComputedMemberExpression(member) => {
+                self.store_rooted(&member.object) && self.is_plain_read(&member.expression)
+            }
+            Expression::CallExpression(call) => {
+                call.arguments.is_empty()
+                    && !call.optional
+                    && matches!(&call.callee, Expression::Identifier(callee)
+                        if resolve(self.scoping, callee)
+                            .is_some_and(|symbol| self.reads().accessors.contains(&symbol)))
+            }
+            Expression::UnaryExpression(unary) => {
+                unary.operator != UnaryOperator::Delete && self.is_plain_read(&unary.argument)
+            }
+            Expression::BinaryExpression(binary) => {
+                self.is_plain_read(&binary.left) && self.is_plain_read(&binary.right)
+            }
+            Expression::LogicalExpression(logical) => {
+                self.is_plain_read(&logical.left) && self.is_plain_read(&logical.right)
+            }
+            Expression::ConditionalExpression(conditional) => {
+                self.is_plain_read(&conditional.test)
+                    && self.is_plain_read(&conditional.consequent)
+                    && self.is_plain_read(&conditional.alternate)
+            }
+            _ => false,
+        }
     }
 
     fn lower_children(&mut self, children: &[JSXChild<'_>], form: ShowForm) {
@@ -326,7 +610,119 @@ impl Collector<'_> {
     }
 }
 
-impl<'a> Visit<'a> for Collector<'_> {
+/// The expression of attribute `name`.
+fn attribute_expression<'b, 'a>(
+    element: &'b JSXElement<'a>,
+    name: &str,
+) -> Option<&'b Expression<'a>> {
+    element.opening_element.attributes.iter().find_map(|item| {
+        let JSXAttributeItem::Attribute(attribute) = item else {
+            return None;
+        };
+        match (&attribute.name, &attribute.value) {
+            (
+                JSXAttributeName::Identifier(identifier),
+                Some(JSXAttributeValue::ExpressionContainer(container)),
+            ) if identifier.name == name => container.expression.as_expression(),
+            _ => None,
+        }
+    })
+}
+
+/// Every name an expression reads.
+#[derive(Default)]
+struct Names<'a>(FxHashSet<&'a str>);
+
+impl<'a> Visit<'a> for Names<'a> {
+    fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
+        self.0.insert(identifier.name.as_str());
+    }
+}
+
+/// Every name a function declares.
+#[derive(Default)]
+struct Bindings<'a>(FxHashSet<&'a str>);
+
+impl<'a> Visit<'a> for Bindings<'a> {
+    fn visit_binding_identifier(&mut self, identifier: &BindingIdentifier<'a>) {
+        self.0.insert(identifier.name.as_str());
+    }
+}
+
+/// The parameter's reads (legacy's `RefCounter`): `u()` calls and bare reads in expression
+/// position; any other (a shorthand property, an optional call) is bad. Notes whether each
+/// `u()` sits where its shape decides nothing.
+struct ParamReads<'s> {
+    scoping: &'s Scoping,
+    symbol: SymbolId,
+    calls: Vec<NodeId>,
+    bare: usize,
+    neutral: bool,
+    bad: bool,
+    /// Whether the expression being visited is in a neutral position, innermost last.
+    parents: Vec<bool>,
+}
+
+impl ParamReads<'_> {
+    fn is_param(&self, expression: &Expression<'_>) -> bool {
+        matches!(expression, Expression::Identifier(identifier)
+            if resolve(self.scoping, identifier) == Some(self.symbol))
+    }
+}
+
+impl<'a> Visit<'a> for ParamReads<'_> {
+    fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
+        if property.shorthand && self.is_param(&property.value) {
+            self.bad = true;
+        }
+        walk::walk_object_property(self, property);
+    }
+
+    fn visit_chain_expression(&mut self, chain: &ChainExpression<'a>) {
+        if let ChainElement::CallExpression(call) = &chain.expression
+            && self.is_param(&call.callee)
+        {
+            self.bad = true;
+        }
+        // `u()?.x`: the call is the member's object.
+        self.parents.push(true);
+        walk::walk_chain_expression(self, chain);
+        self.parents.pop();
+    }
+
+    fn visit_expression(&mut self, expression: &Expression<'a>) {
+        if self.is_param(expression) {
+            self.bare += 1;
+            return;
+        }
+        if let Expression::CallExpression(call) = expression
+            && call.arguments.is_empty()
+            && !call.optional
+            && self.is_param(&call.callee)
+        {
+            // Legacy counts the callee as a read of its own.
+            self.calls.push(call.node_id());
+            if !self.parents.last().copied().unwrap_or(false) {
+                self.neutral = false;
+            }
+            return;
+        }
+        let neutral = matches!(
+            expression,
+            Expression::StaticMemberExpression(_)
+                | Expression::ComputedMemberExpression(_)
+                | Expression::CallExpression(_)
+                | Expression::NewExpression(_)
+                | Expression::BinaryExpression(_)
+                | Expression::TemplateLiteral(_)
+        );
+        self.parents.push(neutral);
+        walk::walk_expression(self, expression);
+        self.parents.pop();
+    }
+}
+
+impl<'a> Visit<'a> for Collector<'_, '_> {
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
         self.context.push(Context::Statement);
         walk::walk_jsx_element(self, element);
