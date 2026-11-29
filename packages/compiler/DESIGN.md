@@ -302,8 +302,8 @@ The order is fixed in `solid_compile`: `lazy`, `refresh`, `server_fns`, `jsx`, `
 on or off through options. The `jsx` pass emits in `EmitOrder` and splices afterwards (see
 Emitters); every decision was made in the plan, before anything changed.
 
-`dce` keeps reference counts up to date as it removes code (`Scoping::delete_resolved_reference`),
-instead of printing and parsing again in a loop.
+`dce` starts from read counts the dead-code fact computed on the untouched tree and decrements
+them as it removes code, in rounds on the tree; it never re-analyzes or prints in between.
 
 ## Hosts
 
