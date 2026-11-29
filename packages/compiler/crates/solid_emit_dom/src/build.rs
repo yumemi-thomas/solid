@@ -20,7 +20,7 @@ use crate::build_component::{build_component, build_fragment};
 use crate::{
     AttrValue, Declaration, DeclarationInit, EffectCall, EventCall, EventForm, HoleValue,
     InsertCall, Label, Layout, Marker, NodeInsert, NodeLayout, Operation, RefCall, RootLayout,
-    Shape, WriteShape,
+    Shape, Walk, WriteShape,
 };
 use solid_plan::{Confident, ExprRef, RefKind};
 
@@ -473,12 +473,32 @@ fn build_template<'a>(
     sources: &mut Sources<'a, '_>,
 ) -> Built<'a> {
     let span = layout.span;
-    let template = call(
-        ast,
-        span,
-        identifier(ast, span, &layout.template),
-        ArenaVec::new_in(ast),
-    );
+    let template = if layout.hydrate {
+        // `_$getNextElement(_tmpl$)`, or `_$getNextElement()` without a template.
+        let arguments = layout.template.as_deref().map_or_else(
+            || ArenaVec::new_in(ast),
+            |template| {
+                ArenaVec::from_value_in(Argument::from(identifier(ast, span, template)), ast)
+            },
+        );
+        call(
+            ast,
+            span,
+            identifier(ast, span, "_$getNextElement"),
+            arguments,
+        )
+    } else {
+        let template = layout
+            .template
+            .as_deref()
+            .expect("a cloned root has a template");
+        call(
+            ast,
+            span,
+            identifier(ast, span, template),
+            ArenaVec::new_in(ast),
+        )
+    };
     if !layout.has_setup() {
         return Built::value(template, span);
     }
@@ -546,6 +566,15 @@ fn build_template<'a>(
             Operation::Spread(spread) => spread_statement(ast, spread, sources),
         });
     }
+    if layout.replay_events {
+        let replay = call(
+            ast,
+            span,
+            identifier(ast, span, "_$runHydrationEvents"),
+            ArenaVec::new_in(ast),
+        );
+        setup.push(Statement::new_expression_statement(span, replay, ast));
+    }
     Built {
         value: identifier(ast, span, element),
         setup,
@@ -554,8 +583,9 @@ fn build_template<'a>(
 }
 
 fn walk_statement<'a>(ast: &AstBuilder<'a>, declaration: &Declaration) -> Statement<'a> {
-    let walk = match &declaration.init {
-        DeclarationInit::Walk(walk) => walk,
+    let span = declaration.span;
+    let init = match &declaration.init {
+        DeclarationInit::Walk(walk) => walk_expression(ast, walk),
         DeclarationInit::Owner => {
             let owner = call(
                 ast,
@@ -565,15 +595,103 @@ fn walk_statement<'a>(ast: &AstBuilder<'a>, declaration: &Declaration) -> Statem
             );
             return var_statement(ast, SPAN, &declaration.name, owner);
         }
+        DeclarationInit::NextMatch { walk, tag } => {
+            let mut arguments = ArenaVec::with_capacity_in(2, ast);
+            arguments.push(Argument::from(walk_expression(ast, walk)));
+            arguments.push(Argument::from(string(ast, walk.span, tag)));
+            call(
+                ast,
+                walk.span,
+                identifier(ast, walk.span, "_$getNextMatch"),
+                arguments,
+            )
+        }
+        DeclarationInit::NextMarker { start, current } => {
+            // `var [end, current] = _$getNextMarker(start.nextSibling);`
+            let start = member(ast, span, identifier(ast, span, start), "nextSibling");
+            let init = call(
+                ast,
+                span,
+                identifier(ast, span, "_$getNextMarker"),
+                ArenaVec::from_value_in(Argument::from(start), ast),
+            );
+            let mut names = ArenaVec::with_capacity_in(2, ast);
+            for name in [&declaration.name, current] {
+                names.push(Some(BindingPattern::new_binding_identifier(
+                    span,
+                    Ident::from_str_in(name, ast),
+                    ast,
+                )));
+            }
+            let declarator = VariableDeclarator::new(
+                span,
+                BindingPattern::new_array_pattern(span, names, None, ast),
+                None,
+                Some(init),
+                false,
+                ast,
+            );
+            return Statement::VariableDeclaration(VariableDeclaration::boxed(
+                span,
+                VariableDeclarationKind::Var,
+                ArenaVec::from_value_in(declarator, ast),
+                false,
+                ast,
+            ));
+        }
     };
-    let mut lookup = identifier(ast, walk.span, &walk.base);
-    if walk.first_child {
-        lookup = member(ast, walk.span, lookup, "firstChild");
+    var_statement(ast, span, &declaration.name, init)
+}
+
+/// `base.firstChild.nextSibling...`; a checked walk's last step is `_$getFirstChild(base,
+/// "tag")` or `_$getNextSibling(<walk so far>, "tag")`.
+fn walk_expression<'a>(ast: &AstBuilder<'a>, walk: &Walk) -> Expression<'a> {
+    let span = walk.span;
+    let mut lookup = identifier(ast, span, &walk.base);
+    let Some(tag) = &walk.check else {
+        if walk.first_child {
+            lookup = member(ast, span, lookup, "firstChild");
+        }
+        for _ in 0..walk.siblings {
+            lookup = member(ast, span, lookup, "nextSibling");
+        }
+        return lookup;
+    };
+    let helper = if walk.first_child && walk.siblings == 0 {
+        "_$getFirstChild"
+    } else {
+        if walk.first_child {
+            lookup = member(ast, span, lookup, "firstChild");
+        }
+        for _ in 1..walk.siblings {
+            lookup = member(ast, span, lookup, "nextSibling");
+        }
+        "_$getNextSibling"
+    };
+    let mut arguments = ArenaVec::with_capacity_in(2, ast);
+    arguments.push(Argument::from(lookup));
+    arguments.push(Argument::from(string(ast, span, tag)));
+    call(ast, span, identifier(ast, span, helper), arguments)
+}
+
+/// `marker` (and the server-rendered nodes it starts from) as `insert`'s trailing arguments.
+fn push_marker<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    arguments: &mut ArenaVec<'a, Argument<'a>>,
+    marker: Option<&Marker>,
+) {
+    match marker {
+        Some(Marker::Node(name)) => arguments.push(Argument::from(identifier(ast, span, name))),
+        Some(Marker::Null) => {
+            arguments.push(Argument::from(Expression::new_null_literal(span, ast)));
+        }
+        Some(Marker::Hydration { end, current }) => {
+            arguments.push(Argument::from(identifier(ast, span, end)));
+            arguments.push(Argument::from(identifier(ast, span, current)));
+        }
+        None => {}
     }
-    for _ in 0..walk.siblings {
-        lookup = member(ast, walk.span, lookup, "nextSibling");
-    }
-    var_statement(ast, declaration.span, &declaration.name, lookup)
 }
 
 /// `_$insert(parent, value, marker)` for a component child.
@@ -585,16 +703,10 @@ fn node_insert_statement<'a>(
 ) -> Statement<'a> {
     let span = insert.span;
     let value = build_node(ast, &insert.node, memo, sources).in_place(ast);
-    let mut arguments = ArenaVec::with_capacity_in(3, ast);
+    let mut arguments = ArenaVec::with_capacity_in(4, ast);
     arguments.push(Argument::from(identifier(ast, span, &insert.parent)));
     arguments.push(Argument::from(value));
-    match &insert.marker {
-        Some(Marker::Node(name)) => arguments.push(Argument::from(identifier(ast, span, name))),
-        Some(Marker::Null) => {
-            arguments.push(Argument::from(Expression::new_null_literal(span, ast)));
-        }
-        None => {}
-    }
+    push_marker(ast, span, &mut arguments, insert.marker.as_ref());
     let call = call(ast, span, identifier(ast, span, "_$insert"), arguments);
     Statement::new_expression_statement(span, call, ast)
 }
@@ -624,16 +736,28 @@ fn insert_statement<'a>(
             hole_value(ast, insert, value, memo)
         }
     };
+    let value = match insert.scope {
+        None => value,
+        Some(scope) => {
+            let span = insert.value_span;
+            let value = match scope {
+                crate::Scope::Function => value,
+                crate::Scope::Call => {
+                    thunk(ast, span, call(ast, span, value, ArenaVec::new_in(ast)))
+                }
+            };
+            call(
+                ast,
+                span,
+                identifier(ast, span, "_$scope"),
+                ArenaVec::from_value_in(Argument::from(value), ast),
+            )
+        }
+    };
     let mut arguments = ArenaVec::with_capacity_in(5, ast);
     arguments.push(Argument::from(identifier(ast, span, &insert.parent)));
     arguments.push(Argument::from(value));
-    match &insert.marker {
-        Some(Marker::Node(name)) => arguments.push(Argument::from(identifier(ast, span, name))),
-        Some(Marker::Null) => {
-            arguments.push(Argument::from(Expression::new_null_literal(span, ast)));
-        }
-        None => {}
-    }
+    push_marker(ast, span, &mut arguments, insert.marker.as_ref());
     if let Some(label) = &insert.label {
         while arguments.len() < 4 {
             arguments.push(Argument::from(identifier(ast, span, "undefined")));

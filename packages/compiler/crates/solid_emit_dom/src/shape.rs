@@ -81,7 +81,7 @@ fn template(layout: &RootLayout<'_>) -> Shape {
     for operation in &layout.operations {
         match operation {
             Operation::ClaimElement { .. } | Operation::OwnerContext { .. } => {}
-            Operation::Insert(insert) => setup.push(Stmt::Expression(hole(insert))),
+            Operation::Insert(insert) => setup.push(Stmt::Expression(scoped(insert))),
             Operation::InsertNode(insert) => {
                 setup.push(Stmt::Expression(in_place(node(&insert.node))));
             }
@@ -102,6 +102,17 @@ fn template(layout: &RootLayout<'_>) -> Shape {
     Shape {
         setup,
         value: Out::none(),
+    }
+}
+
+/// `insert_statement`: the hole's value, in `_$scope(...)` when hydrating.
+fn scoped(insert: &InsertCall<'_>) -> Out {
+    let value = hole(insert);
+    match insert.scope {
+        None => value,
+        Some(crate::Scope::Function) => Out::Seq(vec![value]),
+        // `_$scope(() => { return value(); })`.
+        Some(crate::Scope::Call) => Out::Seq(vec![Out::returning(Out::Seq(vec![value]))]),
     }
 }
 

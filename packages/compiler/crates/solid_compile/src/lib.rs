@@ -341,9 +341,6 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
     if options.tsrx {
         return unsupported("TSRX syntax");
     }
-    if options.dom.hydratable {
-        return unsupported("hydratable output");
-    }
     let path = options.filename.unwrap_or("");
     let Ok(source_type) = solid_syntax::source_type(path) else {
         return unsupported("file extension");

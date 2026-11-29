@@ -185,6 +185,9 @@ pub struct ElementFlags {
     /// More than one child renders content (Babel's `checkLength`): whitespace-only text that
     /// starts with a line break does not count, a run of spaces does.
     pub several_children: bool,
+    /// A `$ServerOnly` attribute: the element renders on the server only, so a hydrating
+    /// client adopts it without a template.
+    pub server_only: bool,
 }
 
 /// Where an element's children come from.
@@ -629,6 +632,15 @@ pub struct Insert {
     /// The value is a function (`{() => x}`, TypeScript wrappers looked through): read later,
     /// like a dynamic hole, though nothing in it is dynamic now.
     pub function: bool,
+    /// What the hole hands on is a function expression as written, with no TypeScript wrapper
+    /// around it: the value of a [`Hole::Raw`], the callee of a [`Hole::Callee`]. A wrapper
+    /// that needs a function takes it as it is.
+    pub bare_function: bool,
+    /// The value can render nodes when it is read (Babel's `canChildSlotAllocateIds`): anything
+    /// but a value that is a primitive by its shape, looked through conditionals, logical
+    /// operands, sequences, assignments, arrays and TypeScript wrappers. A spread child always
+    /// can.
+    pub renders_nodes: bool,
     /// How the value is inserted when it is a hole.
     pub hole: Hole,
 }

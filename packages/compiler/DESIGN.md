@@ -313,6 +313,16 @@ literal default value, which legacy moves into its content the same way, is stil
 writes it as `spread(el, props, skipChildren)`, renames stateful `prop:` keys and wraps a
 `style` prop when styles are not inlined, and applies the refs after it.
 
+**Hydratable output** (as built) is the DOM emitter's alone; the plan only records three
+facts SSR shares: an element's `$ServerOnly` attribute (`ElementFlags::server_only`), whether a
+hole's value can render nodes when read (`Insert::renders_nodes`, Babel's
+`canChildSlotAllocateIds`) and whether what it hands on is a function as written
+(`Insert::bare_function`). From them and the options the emitter adopts roots
+(`_$getNextElement(_tmpl$)`, no template for document shells and server-only roots), marks
+holes with `<!$><!/>` pairs and `getNextMarker`, scopes holes (`_$scope`), finds `<html>`'s
+children with `getNextMatch`, checks dev walks' tags, replays delegated events and writes
+properties through `setProperty` (inventory §3.7).
+
 ## Emitters
 
 ```rust

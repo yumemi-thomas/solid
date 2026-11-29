@@ -357,6 +357,9 @@ impl Builder<'_, '_> {
             ));
         }
         let (ternary, dynamics) = self.show_ternary(element, lowering)?;
+        // `when ? <>children</> : fallback`, `void 0` for a missing part.
+        let renders_nodes = ternary.body.is_some()
+            || attribute(element, "fallback").is_some_and(crate::build::renders_nodes);
         let dynamic = dynamics.ternary.is_dynamic(false, true);
         let hole = if !dynamic {
             Hole::Raw
@@ -378,6 +381,8 @@ impl Builder<'_, '_> {
             follows_expression,
             spread: false,
             function: false,
+            bare_function: false,
+            renders_nodes,
             hole,
         })
     }

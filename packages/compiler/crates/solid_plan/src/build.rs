@@ -457,6 +457,7 @@ impl Builder<'_, '_> {
                 "loading" if matches!(tag.as_str(), "img" | "iframe") => flags.lazy_media = true,
                 "href" if tag == "a" => flags.claim_target = true,
                 "action" if tag == "form" => flags.claim_target = true,
+                "$ServerOnly" => flags.server_only = true,
                 _ => {}
             }
             match &attribute.name {
@@ -619,6 +620,8 @@ impl Builder<'_, '_> {
                         follows_expression: false,
                         spread: true,
                         function: false,
+                        bare_function: false,
+                        renders_nodes: true,
                         hole: if dynamic { Hole::Thunk } else { Hole::Raw },
                     }));
                 }
@@ -660,6 +663,8 @@ impl Builder<'_, '_> {
                     follows_expression: false,
                     spread: false,
                     function: false,
+                    bare_function: false,
+                    renders_nodes: false,
                     hole: Hole::Raw,
                 })
             }
@@ -742,6 +747,10 @@ impl Builder<'_, '_> {
         } else {
             Hole::Thunk
         };
+        let handed_on = match (&hole, expression) {
+            (Hole::Callee, Expression::CallExpression(call)) => &call.callee,
+            _ => expression,
+        };
         Ok(Insert {
             value: PlanExpr::Source(ExprRef(expression.node_id())),
             kind: if folded.is_some() {
@@ -757,6 +766,11 @@ impl Builder<'_, '_> {
             follows_expression,
             spread: false,
             function: is_function_shaped(expression),
+            bare_function: matches!(
+                handed_on,
+                Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+            ),
+            renders_nodes: renders_nodes(expression),
             hole,
         })
     }
@@ -1464,6 +1478,44 @@ fn is_function_shaped(mut expression: &Expression<'_>) -> bool {
             }
             _ => return false,
         };
+    }
+}
+
+/// Babel's `canChildSlotAllocateIds` for an expression: whether reading it can render nodes.
+/// Only a value that is a primitive by its shape cannot.
+pub(crate) fn renders_nodes(expression: &Expression<'_>) -> bool {
+    match expression {
+        Expression::TSAsExpression(cast) => renders_nodes(&cast.expression),
+        Expression::TSNonNullExpression(cast) => renders_nodes(&cast.expression),
+        Expression::TSSatisfiesExpression(cast) => renders_nodes(&cast.expression),
+        Expression::ParenthesizedExpression(paren) => renders_nodes(&paren.expression),
+        Expression::ConditionalExpression(conditional) => {
+            renders_nodes(&conditional.consequent) || renders_nodes(&conditional.alternate)
+        }
+        Expression::LogicalExpression(logical) => {
+            renders_nodes(&logical.left) || renders_nodes(&logical.right)
+        }
+        Expression::SequenceExpression(sequence) => {
+            sequence.expressions.last().is_some_and(renders_nodes)
+        }
+        Expression::AssignmentExpression(assignment) => renders_nodes(&assignment.right),
+        Expression::ArrayExpression(array) => array.elements.iter().any(|element| match element {
+            ArrayExpressionElement::SpreadElement(spread) => renders_nodes(&spread.argument),
+            ArrayExpressionElement::Elision(_) => false,
+            _ => element.as_expression().is_some_and(renders_nodes),
+        }),
+        Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BigIntLiteral(_)
+        | Expression::RegExpLiteral(_)
+        | Expression::StringLiteral(_)
+        | Expression::TemplateLiteral(_)
+        | Expression::UnaryExpression(_)
+        | Expression::BinaryExpression(_)
+        | Expression::PrivateInExpression(_)
+        | Expression::UpdateExpression(_) => false,
+        _ => true,
     }
 }
 

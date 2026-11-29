@@ -23,10 +23,12 @@
 //! getter or an array, `sourceNames.components` labels) and fragments are laid out as a tree
 //! ([`NodeLayout`]): a component's element children are template roots of their own, laid out
 //! (and their templates registered) where legacy lowers them, between the parent's names.
+//! Hydratable output adopts each root from the server-rendered DOM instead of cloning it
+//! (`getNextElement`, hole marker pairs, owner scopes, replayed events).
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
-use oxc_span::{SPAN, Span};
+use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use solid_kernel::{Diagnostic, Imports, Names};
 use solid_plan::{Component, Condition, ExprRef, Fragment, Lower, Plans, RootKey, Unsupported};
@@ -160,6 +162,12 @@ pub enum DeclarationInit {
     Walk(Walk),
     /// `_$getOwner()`: the creation-time owner the effect's claims run under.
     Owner,
+    /// Hydratable output: `var [<name>, current] = _$getNextMarker(start.nextSibling)`, the end
+    /// of the `<!$>`…`<!/>` pair whose start is `start`, and the nodes the server rendered
+    /// between them.
+    NextMarker { start: String, current: String },
+    /// Hydratable output: `_$getNextMatch(<walk>, "tag")`, a child of `<html>` found by its tag.
+    NextMatch { walk: Walk, tag: String },
 }
 
 /// `<base>.firstChild.nextSibling...` (or `<base>.nextSibling...` from an earlier walk).
@@ -169,6 +177,16 @@ pub struct Walk {
     pub base: String,
     pub first_child: bool,
     pub siblings: usize,
+    /// Dev hydratable output: the last step checks the element's tag
+    /// (`_$getFirstChild(base, "tag")` or `_$getNextSibling(<walk so far>, "tag")`).
+    pub check: Option<String>,
+}
+
+impl Walk {
+    /// Whether it is one `firstChild` or `nextSibling` read, which nothing else can observe.
+    pub fn is_single_step(&self) -> bool {
+        self.check.is_none() && usize::from(self.first_child) + self.siblings == 1
+    }
 }
 
 /// A creation-time statement of a root's setup.
@@ -360,8 +378,19 @@ pub struct InsertCall<'p> {
     /// The hole's span, which its wrappers carry.
     pub value_span: Span,
     pub shape: Shape,
+    /// Hydratable output: the value runs in an owner scope of its own (`_$scope(...)`).
+    pub scope: Option<Scope>,
     pub marker: Option<Marker>,
     pub label: Option<Label>,
+}
+
+/// How a hole's value is handed to `_$scope`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// It is a function, or an arrow called in place: as it is.
+    Function,
+    /// `() => { return value(); }`.
+    Call,
 }
 
 #[derive(Debug)]
@@ -399,6 +428,12 @@ pub enum Shape {
 pub enum Marker {
     Node(String),
     Null,
+    /// Hydratable output: the end of a `<!$>`…`<!/>` pair, and the server-rendered nodes the
+    /// insert starts from.
+    Hydration {
+        end: String,
+        current: String,
+    },
 }
 
 /// A `sourceNames.bindings` label: `{ name, loc }`.
@@ -413,8 +448,15 @@ pub struct Label {
 pub struct RootLayout<'p> {
     /// The root element's span, which its template call and setup carry.
     pub span: Span,
-    /// The `_tmpl$` the root clones.
-    pub template: String,
+    /// The `_tmpl$` the root clones; `None` for a hydrating root that has none (a document
+    /// shell or `$ServerOnly` element, adopted as the server rendered it).
+    pub template: Option<String>,
+    /// Hydratable output: the root is adopted from the server-rendered DOM
+    /// (`_$getNextElement(_tmpl$)`) instead of cloned.
+    pub hydrate: bool,
+    /// Hydratable output: `_$runHydrationEvents()` ends the setup, for a delegated event or a
+    /// spread in the root.
+    pub replay_events: bool,
     /// The root element's `_el$`, allocated for every native root.
     pub element: String,
     pub declarations: Vec<Declaration>,
@@ -454,7 +496,7 @@ pub struct FragmentLayout<'p> {
 impl RootLayout<'_> {
     /// Whether the root needs setup statements, or is just its template call.
     pub fn has_setup(&self) -> bool {
-        !self.declarations.is_empty() || !self.operations.is_empty()
+        !self.declarations.is_empty() || !self.operations.is_empty() || self.replay_events
     }
 }
 
@@ -489,9 +531,6 @@ impl<'o> DomEmitter<'o> {
         imports: &mut Imports,
         source: &str,
     ) -> Result<Layout<'p>, Refusal> {
-        if self.options.hydratable {
-            return Err(Unsupported::new(SPAN, "hydratable output").into());
-        }
         let mut lowering = RootLowering {
             emitter: self,
             plans,

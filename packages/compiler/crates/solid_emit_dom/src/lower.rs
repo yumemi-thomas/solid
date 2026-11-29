@@ -74,6 +74,9 @@ pub(crate) struct Lowering<'e, 'o, 'n, 't, 'p> {
     pending_walk: Option<String>,
     /// How many leading children the current parent drops (`<pre>`'s line break).
     dropped: usize,
+    /// Hydratable output: the root holds a delegated event or a spread, so its setup ends by
+    /// replaying the events the server-rendered DOM saw before hydration.
+    pub(crate) replay_events: bool,
 }
 
 impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
@@ -99,6 +102,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             last_walk: None,
             pending_walk: None,
             dropped: 0,
+            replay_events: false,
         }
     }
 
@@ -186,11 +190,26 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         } else {
             None
         };
-        self.request("template");
-        let template = register(self.templates, self.names, template, flag, element.span);
+        let hydrate = self.emitter.options.hydratable;
+        // A hydrating client adopts a document shell or a server-only element as the server
+        // rendered it: it never builds its markup.
+        let adopted =
+            hydrate && (element.flags.server_only || matches!(tag, "html" | "head" | "body"));
+        let template = (!adopted).then(|| {
+            self.request("template");
+            register(self.templates, self.names, template, flag, element.span)
+        });
+        if hydrate {
+            self.request("getNextElement");
+        }
+        if self.replay_events {
+            self.request("runHydrationEvents");
+        }
         Ok(RootLayout {
             span: element.span,
             template,
+            hydrate,
+            replay_events: self.replay_events,
             element: element_id,
             declarations,
             operations: self.operations,
@@ -233,11 +252,17 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         template: &mut TemplateHtml,
     ) -> Result<(), Refusal> {
         let emitter = self.emitter;
+        let hydratable = emitter.options.hydratable;
         let children = &element.children;
         let child_context = emitter.child_close_context(&element.tag, context);
-        let last = find_last_element(children);
-        // Two or more holes: each gets its own truthy marker (solidjs/solid#2830).
-        let per_slot = slot_count(children) > 1;
+        let last = find_last_element(children, hydratable);
+        // Two or more holes: each gets its own truthy marker (solidjs/solid#2830). Hydratable
+        // holes get a marker pair each instead.
+        let per_slot = !hydratable && slot_count(children) > 1;
+        // A hydrating client finds the children of `<html>` by tag (`getNextMatch`, from the
+        // previous one found): browsers normalize the document shell.
+        let match_tags = hydratable && element.tag == "html";
+        let mut previous_match: Option<String> = None;
         let dropped = leading_line_break(&element.tag, children);
         self.dropped = dropped;
         if dropped > 0 {
@@ -271,7 +296,8 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                     in_text_run = false;
                     let end = run_end(children, index);
                     // One hole boxed by text shares a `<!>` placeholder.
-                    let shared = (!per_slot
+                    let shared = (!hydratable
+                        && !per_slot
                         && has_static_text(&children[dropped..index])
                         && has_static_text(&children[end..]))
                     .then(|| {
@@ -325,7 +351,8 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                         let claimed = self.pending_walk.take();
                         if claimed.is_some() || detect_expressions(emitter, children, index) {
                             let name = claimed.unwrap_or_else(|| self.names.fresh("_el$"));
-                            let lookup = self.walk(child.span, element_id, node_index);
+                            let lookup =
+                                self.element_walk(child.span, element_id, node_index, &child.tag);
                             self.declarations.push(Declaration {
                                 name: name.clone(),
                                 span: element.span,
@@ -340,8 +367,12 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                             &child_context,
                             element_id,
                             node_index,
+                            match_tags.then(|| previous_match.take()),
                             template,
                         )?;
+                        if match_tags {
+                            previous_match = Some(child_id.clone());
+                        }
                         self.last_walk = Some((child_id, node_index));
                         node_index += 1;
                     }
@@ -417,14 +448,69 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 base: name.clone(),
                 first_child: false,
                 siblings: index - walk_index,
+                check: None,
             },
             _ => Walk {
                 span,
                 base: parent.to_owned(),
                 first_child: true,
                 siblings: index,
+                check: None,
             },
         }
+    }
+
+    /// The walk to a child element: in dev hydratable output its last step checks the tag.
+    fn element_walk(&mut self, span: Span, parent: &str, index: usize, tag: &str) -> Walk {
+        let mut walk = self.walk(span, parent, index);
+        let options = self.emitter.options;
+        if options.hydratable && options.dev {
+            self.request(if walk.first_child && walk.siblings == 0 {
+                "getFirstChild"
+            } else {
+                "getNextSibling"
+            });
+            walk.check = Some(tag.to_owned());
+        }
+        walk
+    }
+
+    /// Hydratable output: a `<!$><!/>` pair around the nodes the server rendered for a hole, a
+    /// walk to its start and `getNextMarker` to its end, unless the hole is its parent's only
+    /// child.
+    fn hydration_marker(
+        &mut self,
+        element: &Element,
+        element_id: &str,
+        node_index: &mut usize,
+        template: &mut TemplateHtml,
+    ) -> Option<Marker> {
+        if !element.flags.several_children {
+            return None;
+        }
+        template.push_both("<!$><!/>");
+        let start = self.names.fresh("_el$");
+        let lookup = self.walk(element.span, element_id, *node_index);
+        self.declarations.push(Declaration {
+            name: start.clone(),
+            span: element.span,
+            init: DeclarationInit::Walk(lookup),
+        });
+        let end = self.names.fresh("_el$");
+        let current = self.names.fresh("_el$");
+        self.request("getNextMarker");
+        self.declarations.push(Declaration {
+            name: end.clone(),
+            span: element.span,
+            init: DeclarationInit::NextMarker {
+                start,
+                current: current.clone(),
+            },
+        });
+        // What the server rendered between the pair is unknown: later walks start at its end.
+        self.last_walk = Some((end.clone(), *node_index + 1));
+        *node_index += 2;
+        Some(Marker::Hydration { end, current })
     }
 
     /// A dedicated `<!>` placeholder's walk; the template text is the caller's.
@@ -459,6 +545,9 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         node_index: &mut usize,
         template: &mut TemplateHtml,
     ) -> Option<Marker> {
+        if self.emitter.options.hydratable {
+            return self.hydration_marker(element, element_id, node_index, template);
+        }
         if per_slot {
             if !self.boxed_by_text(children, index)
                 && let Some(name) = self.claim_following_walk(children, index + 1)
@@ -531,6 +620,19 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             }
         };
         let accessor = insert.kind == InsertKind::Dynamic || insert.function;
+        // A hydrating hole read later that can render nodes gets an owner scope of its own.
+        let scope = (options.hydratable && accessor && insert.renders_nodes).then(|| {
+            self.request("scope");
+            let function = match shape {
+                Shape::Thunk | Shape::Condition { .. } => true,
+                Shape::Raw | Shape::Callee => insert.bare_function,
+            };
+            if function {
+                crate::Scope::Function
+            } else {
+                crate::Scope::Call
+            }
+        });
         let label = (options.binding_names && accessor).then(|| Label {
             name: format!("{}.children", element.tag),
             loc: options.location_base.map(|base| {
@@ -552,6 +654,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             value,
             value_span: insert.span,
             shape,
+            scope,
             marker,
             label,
         }));
@@ -565,6 +668,8 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         context: &CloseContext,
         parent_id: &str,
         node_index: usize,
+        // Under a hydrating `<html>`: the previous child found by its tag, if any.
+        match_after: Option<Option<String>>,
         parent: &mut TemplateHtml,
     ) -> Result<String, Refusal> {
         let tag = element.tag.as_str();
@@ -590,13 +695,40 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             push_close(&mut template.closed, tag);
         }
         parent.append(template);
-        let lookup = self.walk(element.span, parent_id, node_index);
+        let init = match match_after {
+            Some(previous) => {
+                self.request("getNextMatch");
+                let walk = match previous {
+                    Some(previous) => Walk {
+                        span: element.span,
+                        base: previous,
+                        first_child: false,
+                        siblings: 1,
+                        check: None,
+                    },
+                    None => Walk {
+                        span: element.span,
+                        base: parent_id.to_owned(),
+                        first_child: true,
+                        siblings: 0,
+                        check: None,
+                    },
+                };
+                DeclarationInit::NextMatch {
+                    walk,
+                    tag: tag.to_owned(),
+                }
+            }
+            None => {
+                DeclarationInit::Walk(self.element_walk(element.span, parent_id, node_index, tag))
+            }
+        };
         self.declarations.insert(
             position,
             Declaration {
                 name: element_id.clone(),
                 span: element.span,
-                init: DeclarationInit::Walk(lookup),
+                init,
             },
         );
         Ok(element_id)
@@ -619,8 +751,12 @@ fn slot_count(children: &[PlanNode]) -> usize {
 }
 
 /// The last child that ends the template content: text, a folded value or a native element. With
-/// two or more holes a trailing hole appends its own `<!>`, so nothing before it is last.
-fn find_last_element(children: &[PlanNode]) -> Option<usize> {
+/// two or more holes a trailing hole appends its own `<!>`, so nothing before it is last. In
+/// hydratable output every hole appends markup, so the last child is.
+fn find_last_element(children: &[PlanNode], hydratable: bool) -> Option<usize> {
+    if hydratable {
+        return children.len().checked_sub(1);
+    }
     let per_slot = slot_count(children) > 1;
     for (index, child) in children.iter().enumerate().rev() {
         let qualifies = match child {
@@ -727,8 +863,13 @@ fn prune_unused_walks(
             Operation::Insert(InsertCall { parent, marker, .. })
             | Operation::InsertNode(NodeInsert { parent, marker, .. }) => {
                 read.push(parent);
-                if let Some(Marker::Node(name)) = marker {
-                    read.push(name);
+                match marker {
+                    Some(Marker::Node(name)) => read.push(name),
+                    Some(Marker::Hydration { end, current }) => {
+                        read.push(end);
+                        read.push(current);
+                    }
+                    Some(Marker::Null) | None => {}
                 }
             }
             Operation::Effect(effect) => {
@@ -741,12 +882,16 @@ fn prune_unused_walks(
     let mut read: Vec<String> = read.into_iter().map(str::to_owned).collect();
     let mut kept = Vec::with_capacity(declarations.len());
     for declaration in declarations.into_iter().rev() {
-        if let DeclarationInit::Walk(walk) = &declaration.init {
-            let single_hop = usize::from(walk.first_child) + walk.siblings == 1;
-            if single_hop && !read.contains(&declaration.name) {
-                continue;
+        match &declaration.init {
+            DeclarationInit::Walk(walk) => {
+                if walk.is_single_step() && !read.contains(&declaration.name) {
+                    continue;
+                }
+                read.push(walk.base.clone());
             }
-            read.push(walk.base.clone());
+            DeclarationInit::NextMatch { walk, .. } => read.push(walk.base.clone()),
+            DeclarationInit::NextMarker { start, .. } => read.push(start.clone()),
+            DeclarationInit::Owner => {}
         }
         kept.push(declaration);
     }
@@ -781,7 +926,7 @@ impl DomEmitter<'_> {
         if tag != "noscript" {
             let child_context = self.child_close_context(tag, context);
             let children = &element.children;
-            let last = find_last_element(children);
+            let last = find_last_element(children, self.options.hydratable);
             let dropped = leading_line_break(tag, children);
             if dropped > 0 {
                 template.push_both("\n");

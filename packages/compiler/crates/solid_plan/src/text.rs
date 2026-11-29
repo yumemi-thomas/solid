@@ -89,6 +89,11 @@ fn read_code_point(number: &str) -> Option<(u32, &str)> {
     Some((code, digits[end..].strip_prefix(';')?))
 }
 
+/// Full HTML entity decoding (named, numeric and the semicolon-less legacy forms).
+pub fn decode_html_entities(value: &str) -> String {
+    htmlize::unescape(value).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,9 +115,4 @@ mod tests {
         );
         assert_eq!(decode_jsx_attribute_entities("&#55357;&#56832;"), "😀");
     }
-}
-
-/// Full HTML entity decoding (named, numeric and the semicolon-less legacy forms).
-pub fn decode_html_entities(value: &str) -> String {
-    htmlize::unescape(value).into_owned()
 }

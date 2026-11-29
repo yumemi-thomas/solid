@@ -165,6 +165,10 @@ impl DomEmitter<'_> {
     }
 
     fn disposition(&self, plan: &PlannedAttribute<'_>, tag: &str) -> Disposition {
+        // A hydrating client never renders a server-only element's markup.
+        if self.options.hydratable && plan.key == "$ServerOnly" {
+            return Disposition::Skip;
+        }
         let reserved = plan.synthesized != Synthesized::No || plan.key.starts_with("prop:");
         let runtime =
             reserved || is_child_property(&plan.key) || (tag == "select" && plan.key == "value");
@@ -271,14 +275,21 @@ impl DomEmitter<'_> {
         if name == "class" {
             return WriteShape::ClassName;
         }
+        let hydratable = self.options.hydratable;
         if dynamic && name == "textContent" {
-            return WriteShape::Data;
+            return if hydratable {
+                WriteShape::SetProperty("data".to_owned())
+            } else {
+                WriteShape::Data
+            };
         }
         let state = dom_with_state(tag, name);
         if is_child_property(name) || prop || state.is_some() {
             // `<select value>` waits for its options, and a checkable input's nullish value
-            // removes the attribute: both go through the runtime.
-            if (name == "value" && tag == "select")
+            // removes the attribute: both go through the runtime. So does every locked or child
+            // property when hydrating, so that hydration can adopt what the user typed before.
+            if (hydratable && (state.is_some() || !prop))
+                || (name == "value" && tag == "select")
                 || (checkable && (name == "value" || name == "defaultValue") && !literal)
             {
                 return WriteShape::SetProperty(name.to_owned());
@@ -412,6 +423,10 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 let delegated = options.delegate_events
                     && (is_delegated_event(&event) || options.delegated_events.contains(&event));
                 let form = if delegated {
+                    // The server-rendered DOM may have seen the event before hydration.
+                    if options.hydratable {
+                        self.replay_events = true;
+                    }
                     if !self.delegated_events.contains(&event) {
                         self.delegated_events.push(event.clone());
                     }
@@ -512,6 +527,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                         base: element_id.to_owned(),
                         first_child: true,
                         siblings: 0,
+                        check: None,
                     }),
                 });
                 *placeholder = true;
@@ -592,6 +608,10 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
     fn spread(&mut self, element: &'p Element, spread: &'p solid_plan::Spread, element_id: &str) {
         let options = self.emitter.options;
         self.request("spread");
+        // The props may hold delegated events.
+        if options.hydratable {
+            self.replay_events = true;
+        }
         let keys = spread
             .entries
             .iter()
