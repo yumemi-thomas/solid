@@ -102,7 +102,7 @@ the first name, then `_x$2`, `_x$3`, and so on.
 | Name                | Counter, allocation site                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `_tmpl$N`           | `template_index`, through `register_template_parts` (725-740) and `next_unique_template_id` (utils.rs:704-717). Called at the end of each template root (`finalize_template` 947-953), so templates register in **post-order** (a component child's template comes before its parent's), and for static-text children of spread elements (1964-1969). Dedup is on parts **after** ASCII conversion. Raw-text templates (children of a spread `<script>`/`<style>`, 1944-1946) are not converted.                                                    |
-| `_v$N`              | `value_index` (839-841) through `hoist_expression` (854-873). Every hole gets one, static or not, in this order: the hydration key (2161-2165), each attribute hole in plan order, the link-claim hole, the option hole, then child holes (`append_child_hole` 3079-3095). `ssr_nullable_attribute` **also takes a `_v$` from this counter for its arrow parameter** (2473), before the hole's own: `((_v$11) => _v$11 == null ? "" : …)` (fixture `ssr/attributeExpressions`).                                                                            |
+| `_v$N`              | `value_index` (839-841) through `hoist_expression` (854-873). Every **child** hole gets one, static or not; an **attribute** hole only when its value is dynamic (with tags, honoring the marker): a static one is passed in place (`_$ssr(_tmpl$, _$ssrAttribute("id", _$escape(x, true)))`). In this order: the hydration key (2161-2165), each attribute hole in plan order, the link-claim hole, the option hole, then child holes (`append_child_hole` 3079-3095). `ssr_nullable_attribute` **also takes a `_v$` from this counter for its arrow parameter** (2473), before the hole's own: `((_v$11) => _v$11 == null ? "" : …)` (fixture `ssr/attributeExpressions`).                                                                            |
 | `_ref$N`            | `ref_index` (843). Native refs: `var _ref$N = expr`, no markup (2337-2344). Component refs go through `RefPropertyContext::next_ref_id` (3878) into `shared/refs.rs`. One counter serves both.                                                                                                                                                                                                                                                                                                                                                           |
 | `_g$N`              | `group_index` (847), in `group_attribute_closures` (1025-1132) at the end of a top-level template. **Runs are numbered in reverse** (1080, 1104), so the last run gets the lowest number: `var _g$3 = …, _g$2 = …` (fixture `ssr/attributeExpressions`). The grouped closures keep the `_v$` numbers they already took, which leaves gaps.                                                                                                                                                                                                                |
 | `_c$N`              | `condition_index` (4151). Only the hoisted memo of a dynamic conditional child hole (`dynamic_child_value` 3061-3077 → shared/condition.rs:137). Component props and children inline their memos and take no name.                                                                                                                                                                                                                                                                                                                                        |
@@ -246,6 +246,12 @@ unwrapped from its single-return arrow (3707-3730).
       `((_v$) => …)()` (471-495).
   - A switch statement targets its function. Parameters target outside the function. With no
     frame, the names go to the program prelude (`hoisted_var_names`).
+- **A legacy bug in statement position.** The `var` is placed when `process_statements` is done
+  with the statement (`pending_statements`), but the first function body the walk enters before
+  that (a later declarator's function, `const a = <div>{x}</div>, b = () => { f(); }`, or one in a
+  value written in place, `onclick={() => { f(); }}`, which the deferred walk enters) runs
+  `process_statements` itself and takes the pending declaration: legacy declares the temps at the
+  top of that function, where the root cannot read them. The rebuild refuses such roots.
 - Component children are never in statement position: `component_child_depth` is raised in
   1425-1440. Their `var` goes to the scope that is current when the component is lowered: the
   scope around the component root, **not** the children getter the assignment ends up in.
@@ -744,6 +750,12 @@ Until slice 6, `hydratable` is refused, as DOM does today.
      components 1445, holes 241. Moving the helpers came first (step 1, 664 inputs: the modules
      without roots).
 2. **Holes and attributes on native elements.**
+   - Built: 1108 inputs (438 with templates, the new probes counted) on `ssr`,
+     `ssr/source-names`, `ssr/source-map` and `ssr/hoist-props-off`, 1117 on
+     `ssr/no-wrap-conditionals`. Left refused: memoized
+     conditions (10 first fallbacks), child properties (8), textarea values (4), bound selects,
+     link claims (25), and the stolen-setup bug above (1). Escaping is applied while building,
+     not decided in the layout (DESIGN.md, SSR output).
    - Child holes (escape, `_c$` conditions, `_v$` in statement and expression position, `var`
      placement) and dynamic attributes (`ssrAttribute`, nullable, objects, template literals,
      post bucket, `ssrGroup`).

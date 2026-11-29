@@ -157,11 +157,15 @@ impl Builder<'_, '_> {
                 Some(Expression::JSXFragment(fragment)) => fragment.node_id(),
                 _ => continue,
             };
+            let function_follows = declaration.declarations[index + 1..]
+                .iter()
+                .any(|later| holds_function_body(|find| find.visit_variable_declarator(later)));
             self.sites.insert(
                 node,
                 RootSite::VarInit {
                     statement: declaration.node_id(),
                     declarator: index,
+                    function_follows,
                 },
             );
         }
@@ -986,11 +990,18 @@ impl Builder<'_, '_> {
             value,
             kind: WriteKind::Attribute,
             dynamic: dynamic.is_dynamic(false, false),
+            dynamic_with_tags: dynamic.is_dynamic(true, false),
             span,
             marked: dynamic.marked,
             confident,
             fresh: is_fresh_value(expression),
             null: matches!(expression, Expression::NullLiteral(_)),
+            template: matches!(expression, Expression::TemplateLiteral(template)
+                if template.quasis.iter().all(|quasi| quasi.value.cooked
+                    .is_none_or(|cooked| cooked.as_str().is_some()))),
+            // A statement body needs a brace.
+            function_body: self.source[span.start as usize..span.end as usize].contains('{')
+                && holds_function_body(|find| find.visit_expression(expression)),
             called_function: is_called_function(expression),
             object,
             class_array,
@@ -1302,6 +1313,28 @@ fn string_value(value: Option<&JSXAttributeValue<'_>>) -> Option<String> {
         },
         JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_) => None,
     }
+}
+
+/// Whether a subtree holds a function whose body has statements (outside nested JSX, a root
+/// of its own).
+fn holds_function_body(visit: impl FnOnce(&mut FindFunctionBody)) -> bool {
+    let mut find = FindFunctionBody(false);
+    visit(&mut find);
+    find.0
+}
+
+struct FindFunctionBody(bool);
+
+impl<'a> Visit<'a> for FindFunctionBody {
+    fn visit_function_body(&mut self, body: &FunctionBody<'a>) {
+        if body.statements.is_empty() {
+            oxc_ast_visit::walk::walk_function_body(self, body);
+        } else {
+            self.0 = true;
+        }
+    }
+    fn visit_jsx_element(&mut self, _: &JSXElement<'a>) {}
+    fn visit_jsx_fragment(&mut self, _: &JSXFragment<'a>) {}
 }
 
 /// Whether a subtree holds JSX.

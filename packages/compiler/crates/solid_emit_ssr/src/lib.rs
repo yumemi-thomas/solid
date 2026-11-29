@@ -25,14 +25,16 @@
 use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use solid_kernel::{Diagnostic, Imports, Names};
-use solid_plan::{Lower, PlanNode, Plans, RootKey, Unsupported};
+use solid_plan::{ExprRef, Lower, ObjectValue, PlanNode, Plans, RootKey, Unsupported};
 
 mod attrs;
 pub mod build;
 mod lower;
 mod template;
 
-pub use build::{Built, build_node, build_prelude};
+mod escape;
+
+pub use build::{Builder, Built, build_node, build_prelude};
 
 pub struct SsrOptions<'o> {
     pub module_name: &'o str,
@@ -105,18 +107,125 @@ pub struct Template {
 
 /// What one root emits.
 #[derive(Debug)]
-pub enum NodeLayout {
-    Template(RootLayout),
+pub enum NodeLayout<'p> {
+    Template(RootLayout<'p>),
 }
 
-/// A native root: `_$ssr(_tmpl$N, ...values)`.
+/// A native root: `_$ssr(_tmpl$N, ...values)`, after the temps it assigns.
 #[derive(Debug)]
-pub struct RootLayout {
-    /// The root element's span, which its call carries.
+pub struct RootLayout<'p> {
+    /// The root element's span, which its call, declarations and assignments carry.
     pub span: Span,
+    /// When the root was lowered, among the module's roots: the order legacy declares the temps
+    /// of several roots in one scope.
+    pub order: usize,
     pub template: String,
     /// How many parts the template has: values are passed only to one of several.
     pub parts: usize,
+    /// The values joining the parts, in order.
+    pub values: Vec<Value<'p>>,
+    /// The temps, in the order they are assigned (stateful properties' last).
+    pub temps: Vec<Temp<'p>>,
+}
+
+/// One value of a template.
+#[derive(Debug)]
+pub enum Value<'p> {
+    /// A temp, read where its hole is (spanned like the hole; a group's unspanned).
+    Temp { name: String, span: Span },
+    /// An attribute that reads nothing reactive, written in place.
+    Attribute(Attribute<'p>),
+}
+
+/// `name = init`: a hole's value, evaluated before the template (Babel's `hoistExpression`).
+#[derive(Debug)]
+pub struct Temp<'p> {
+    pub name: String,
+    pub init: Init<'p>,
+}
+
+#[derive(Debug)]
+pub enum Init<'p> {
+    /// A child expression: escaped unless the element's text is raw, behind a thunk when it
+    /// reads something reactive.
+    Child {
+        value: ExprRef,
+        span: Span,
+        thunk: bool,
+        escape: bool,
+    },
+    /// An attribute that reads something reactive, behind a thunk: `() => { return v; }`, or
+    /// for a quoted value Babel's `inlineCallExpression` (a zero-argument call's plain callee).
+    Attribute(Attribute<'p>),
+    /// `_ref$ = value`: a native ref, evaluated and dropped.
+    Ref(ExprRef),
+    /// `_$ssrGroup(() => [...], n)`: a run of attribute thunks, their bodies inlined.
+    Group(Vec<Attribute<'p>>),
+}
+
+/// An attribute's value (`span` is the attribute's), as Babel's SSR `transformAttributes`
+/// writes it.
+#[derive(Debug)]
+pub struct Attribute<'p> {
+    pub span: Span,
+    pub form: AttributeForm<'p>,
+}
+
+#[derive(Debug)]
+pub enum AttributeForm<'p> {
+    /// `_$ssrAttribute("name", v)`, `v` escaped for an attribute (an object's values folded).
+    Escaped {
+        name: String,
+        value: ExprRef,
+        object: Option<&'p ObjectValue>,
+    },
+    /// `((p) => p == null ? "" : _$ssrAttribute("class", _$ssrClassName(p)))(v)`, or with
+    /// `_$ssrStyle` for `style`: the attribute omitted when its value is nullish.
+    Nullable {
+        class: bool,
+        parameter: String,
+        value: ExprRef,
+    },
+    /// The value between the quotes of ` key="…"`: a template literal, escaped.
+    Quoted(ExprRef),
+    /// A `style` object with no spread, its properties folded: `_$ssrStyleProperty("k:", v)`,
+    /// or `_$ssrStyleProperties(...)` for several, between quotes.
+    StyleObject {
+        value: ExprRef,
+        object: &'p ObjectValue,
+    },
+    /// `_$ssrStyle(v)` for a `style` object with a spread (its values folded), between quotes.
+    StyleSpread {
+        value: ExprRef,
+        object: &'p ObjectValue,
+    },
+    /// A `class` object with no spread (Babel's `transformClasslistObject`): the static
+    /// classes and `cond ? "key" : ""` per dynamic one, as a string, one value or a template
+    /// literal, between quotes.
+    ClassObject {
+        value: ExprRef,
+        object: &'p ObjectValue,
+    },
+    /// `_$ssrClassName(v)` for a `class` object with a spread (its values folded), between
+    /// quotes.
+    ClassSpread {
+        value: ExprRef,
+        object: &'p ObjectValue,
+    },
+}
+
+impl AttributeForm<'_> {
+    /// Between the quotes of a written ` key="…"` (else the whole attribute).
+    pub fn quoted(&self) -> bool {
+        match self {
+            AttributeForm::Escaped { .. } | AttributeForm::Nullable { .. } => false,
+            AttributeForm::Quoted(_)
+            | AttributeForm::StyleObject { .. }
+            | AttributeForm::StyleSpread { .. }
+            | AttributeForm::ClassObject { .. }
+            | AttributeForm::ClassSpread { .. } => true,
+        }
+    }
 }
 
 /// Registers a template's parts after the ASCII conversion, deduplicated on them (the first
@@ -140,8 +249,8 @@ pub(crate) fn register(
 }
 
 #[derive(Debug, Default)]
-pub struct Layout {
-    pub roots: FxHashMap<RootKey, NodeLayout>,
+pub struct Layout<'p> {
+    pub roots: FxHashMap<RootKey, NodeLayout<'p>>,
     pub templates: Vec<Template>,
 }
 
@@ -156,14 +265,14 @@ impl<'o> SsrEmitter<'o> {
 
     /// Lays out every root of `program` in the order legacy lowers them
     /// ([`solid_plan::traverse`]); a root's compile error is the first in that order.
-    pub fn layout(
+    pub fn layout<'p>(
         &self,
         program: &oxc_ast::ast::Program<'_>,
-        plans: &Plans,
+        plans: &'p Plans,
         names: &mut Names<'_>,
         imports: &mut Imports,
         source: &str,
-    ) -> Result<Layout, Refusal> {
+    ) -> Result<Layout<'p>, Refusal> {
         // Not yet: a root inside another's expressions (its escape position and where its
         // temps go depend on the parent's output), and the `this` capture.
         if let Some(root) = plans.roots.values().find(|root| root.parent.is_some()) {
@@ -192,7 +301,7 @@ struct RootLowering<'e, 'o, 'n, 't, 'p> {
     names: &'n mut Names<'t>,
     imports: &'n mut Imports,
     source: &'e str,
-    layout: Layout,
+    layout: Layout<'p>,
 }
 
 impl Lower for RootLowering<'_, '_, '_, '_, '_> {
@@ -205,14 +314,14 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
     fn lower(&mut self, key: RootKey, _shape: bool) -> Result<solid_plan::Shape, Refusal> {
         let root = self.plans.root(key);
         let layout = match &root.node {
-            PlanNode::Element(element) => lower::Lowering {
-                emitter: self.emitter,
-                names: self.names,
-                imports: self.imports,
-                templates: &mut self.layout.templates,
-                source: self.source,
-            }
-            .root(element)
+            PlanNode::Element(element) => lower::Lowering::new(
+                self.emitter,
+                self.names,
+                self.imports,
+                &mut self.layout.templates,
+                self.source,
+            )
+            .root(element, root.site, self.layout.roots.len())
             .map(NodeLayout::Template)?,
             PlanNode::Component(_) => {
                 return Err(Unsupported::new(root.span, "SSR component").into());
@@ -224,9 +333,16 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
                 unreachable!("not a root")
             }
         };
+        // Only whether a root has setup matters to the traversal of roots that hold none.
+        let setup = match &layout {
+            NodeLayout::Template(root) if !root.temps.is_empty() => {
+                vec![solid_plan::Stmt::Var(solid_plan::Out::none())]
+            }
+            NodeLayout::Template(_) => Vec::new(),
+        };
         self.layout.roots.insert(key, layout);
         Ok(solid_plan::Shape {
-            setup: Vec::new(),
+            setup,
             value: solid_plan::Out::none(),
         })
     }

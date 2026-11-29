@@ -370,21 +370,47 @@ Each emitter matches on the plan enums with no wildcard arm
 (`#![deny(clippy::wildcard_enum_match_arm)]`), so a new variant does not compile until all
 three handle it.
 
-**SSR output** (`solid_emit_ssr`, `docs/legacy-ssr-inventory.md`; as built, step 5 slice 1). A
-native root becomes `_$ssr(_tmpl$N)`, its template the string parts legacy writes
-(`ssr_template`): static attributes after SSR's planning (`$key` as `_key`, `xmlns` kept, every
-stateful default renamed to its attribute, then the dedupe), `prop:` and event handlers dropped
-with their values, text as written, folded values escaped (raw in an HTML `<script>`/`<style>`;
-`ElementFlags::foreign_raw_text`, Babel's `isInForeignContent`, is a plan flag computed by one
-walk only for modules that spell such a tag), closing tags always. Templates are registered
-after the ASCII conversion and deduplicated on the converted parts. Errors come as legacy raises
-them, in lowering order: a removed attribute when its element is reached, a fragment child when
-it is met, `validate` when the root is finished (on the markup's tag skeleton, under `<svg>`/
-`<math>` for a namespaced root, not for an `<html>` shell with a content hole). The splicer
-repeats the SSR walk's own rewrites: every class property arrow's expression body becomes a
-block. Refused for now: holes and runtime attributes, refs, child properties and the `children`
-attribute, textarea values, bound selects and options outside them, link-claim anchors, spreads,
-components, fragments, nested roots, `this` captures and `hydratable`.
+**SSR output** (`solid_emit_ssr`, `docs/legacy-ssr-inventory.md`; as built, step 5 slices 1
+and 2). A native root becomes `_$ssr(_tmpl$N, ...values)`, its template the string parts legacy
+writes (`ssr_template`): static attributes after SSR's planning (`$key` as `_key`, `xmlns` kept,
+every stateful default renamed to its attribute, then the dedupe), `prop:` and event handlers
+dropped with their values, text as written, folded values escaped (raw in an HTML
+`<script>`/`<style>`; `ElementFlags::foreign_raw_text`, Babel's `isInForeignContent`, is a plan
+flag from one walk made only when such an element is planned), closing tags always. Templates are
+registered after the ASCII conversion and deduplicated on the converted parts.
+
+Each child hole is a `_v$` temp (behind a thunk when it reads something reactive); a runtime
+attribute is written in place when it reads nothing reactive (tags count:
+`AttrSlot::Write::dynamic_with_tags`) and is a thunk in a temp otherwise: `_$ssrAttribute`, the
+nullable `class`/`style` wrapper (its parameter a `_v$` taken first), a quoted template literal
+(`Write::template`), `style` and `class` objects serialized property by property with Babel's
+folds applied; a ref is a `_ref$` temp the template does not read. Runs of two or more adjacent
+attribute thunks become `_$ssrGroup` temps, named from the last run; stateful properties' temps
+come last and never group. The layout records the temps and values; the splicer declares them:
+as one `var` before a statement root's statement (the declarators before it split off), or, for
+a root in an expression, assigned in a sequence before its value and declared bare where Babel's
+`Scope.push` puts them (the innermost block, a loop's body made a block, a switch's function, a
+function's parameters outside it, an arrow called in place as parameters, an expression arrow's
+body made a block, a class field arrow's body), each scope's names in lowering order
+(`RootLayout::order`).
+
+Escaping (Babel's `escapeExpression`) is a rewrite of each hole's value as it is built, not a
+layout decision: it allocates no name and creates no function or statement, so nothing the
+traversal or the names depend on changes; it decides only whether `_$escape` is imported, which
+the builder requests as it wraps (imports print in a fixed rank order, so when a request comes
+does not matter). A nested root in an escape position will need the same answer when it is laid
+out (`wont_escape`, slice 4); that is a layout question to answer then.
+
+Errors come as legacy raises them, in lowering order: a removed attribute when its element is
+reached, a fragment child when it is met, `validate` when the root is finished (on the markup's
+tag skeleton, under `<svg>`/`<math>` for a namespaced root, not for an `<html>` shell with a
+content hole). The splicer repeats the SSR walk's own rewrites: every class property arrow's
+expression body becomes a block. Refused: a statement root's temps when a function body legacy's
+walk enters first takes them (a legacy bug: it declares them where the root cannot read them;
+`RootSite::VarInit::function_follows`, `Write::function_body`), memoized conditions, child
+properties and the `children` attribute, textarea values, bound selects and options outside them,
+link-claim anchors, spreads, components, fragments, nested roots, `this` captures and
+`hydratable`.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
 import order and the delegated-event order follow the order legacy lowers roots in. Legacy gets

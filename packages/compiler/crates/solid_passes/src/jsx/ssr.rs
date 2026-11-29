@@ -13,9 +13,11 @@ use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_span::GetSpan;
 use oxc_syntax::node::NodeId;
 use oxc_syntax::scope::ScopeFlags;
-use solid_emit_ssr::{Layout, Refusal, SsrEmitter, SsrOptions, build_node, build_prelude};
+use solid_emit_ssr::{
+    Builder, Built, Layout, Refusal, SsrEmitter, SsrOptions, build_node, build_prelude,
+};
 use solid_kernel::{Imports, Names};
-use solid_plan::{Plans, RootKey};
+use solid_plan::{Plans, RootKey, RootSite};
 use solid_syntax::Module;
 
 use crate::PassCx;
@@ -41,7 +43,11 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
     };
 
     let mut splicer = Splicer {
-        ast: &cx.ast,
+        builder: Builder {
+            ast: &cx.ast,
+            imports: &mut imports,
+            module_name: options.module_name,
+        },
         plans,
         layout: &layout,
         frames: Vec::new(),
@@ -82,37 +88,95 @@ enum Scope {
     Field,
 }
 
-/// A scope being walked, and the temps it declares: each root's, by the order the root was
-/// lowered in (the order legacy pushed them).
-struct Frame<'f> {
+/// A scope being walked, and the temps it declares, each with when its root was lowered (the
+/// order legacy pushed them in).
+struct Frame<'a> {
     scope: Scope,
-    names: Vec<(usize, &'f [String])>,
+    names: Vec<(usize, &'a str)>,
 }
 
 struct Splicer<'a, 'f> {
-    ast: &'f AstBuilder<'a>,
-    #[allow(dead_code)]
+    builder: Builder<'f, 'a>,
     plans: &'f Plans,
-    layout: &'f Layout,
-    frames: Vec<Frame<'f>>,
+    layout: &'f Layout<'f>,
+    frames: Vec<Frame<'a>>,
     /// The temps declared at the top of the program.
-    program_vars: Vec<(usize, &'f [String])>,
+    program_vars: Vec<(usize, &'a str)>,
     /// The functions called in place being walked, by node.
     callees: Vec<NodeId>,
     spliced: usize,
 }
 
 impl<'a, 'f> Splicer<'a, 'f> {
-    /// Builds the root `expression` is, if it is one.
-    fn take(&mut self, expression: &Expression<'a>) -> Option<solid_emit_ssr::Built<'a>> {
+    /// Builds the root `expression` is, if it is one, moving its hole expressions out of it.
+    fn take(&mut self, expression: &mut Expression<'a>) -> Option<(RootSite, Built<'a>)> {
         let node = match expression {
             Expression::JSXElement(element) => element.node_id(),
             Expression::JSXFragment(fragment) => fragment.node_id(),
             _ => return None,
         };
-        let layout = self.layout.roots.get(&RootKey::Jsx(node))?;
+        let key = RootKey::Jsx(node);
+        let layout = self.layout.roots.get(&key)?;
         self.spliced += 1;
-        Some(build_node(self.ast, layout))
+        let site = self.plans.root(key).site;
+        Some((site, build_node(&mut self.builder, layout, expression)))
+    }
+
+    /// A root's value where it is, its temps declared where `Scope.push` puts them.
+    fn in_place(&mut self, built: Built<'a>) -> Expression<'a> {
+        for (name, _) in &built.temps {
+            self.declare(built.order, name);
+        }
+        built.in_place(self.builder.ast)
+    }
+
+    /// Lowers the roots initializing `declaration`'s declarators; returns the statements to
+    /// insert before it: a root's temps as one `var`, the declarators before it split into
+    /// their own statement first, since the temps may read them.
+    fn var_inits(
+        &mut self,
+        declaration: &mut VariableDeclaration<'a>,
+        exported: bool,
+    ) -> Vec<Statement<'a>> {
+        let ast = self.builder.ast;
+        let mut before = Vec::new();
+        let mut index = 0;
+        while index < declaration.declarations.len() {
+            let built = match &mut declaration.declarations[index].init {
+                Some(init) => self.take(init),
+                None => None,
+            };
+            if let Some((site, mut built)) = built {
+                debug_assert!(matches!(site, RootSite::VarInit { .. }));
+                if let Some(temps) = built.declaration(ast) {
+                    if index > 0 {
+                        let mut split = ArenaVec::with_capacity_in(index, ast);
+                        split.extend(declaration.declarations.drain(..index));
+                        let split = VariableDeclaration::boxed(
+                            declaration.span,
+                            declaration.kind,
+                            split,
+                            false,
+                            ast,
+                        );
+                        before.push(if exported {
+                            Statement::ExportDeclaration(ExportDeclaration::boxed(
+                                declaration.span,
+                                Declaration::VariableDeclaration(split),
+                                ast,
+                            ))
+                        } else {
+                            Statement::VariableDeclaration(split)
+                        });
+                        index = 0;
+                    }
+                    before.push(temps);
+                }
+                declaration.declarations[index].init = Some(built.value);
+            }
+            index += 1;
+        }
+        before
     }
 
     fn enter(&mut self, scope: Scope) {
@@ -123,16 +187,15 @@ impl<'a, 'f> Splicer<'a, 'f> {
     }
 
     /// Leaves a scope: the names it declares, in the order legacy pushed them.
-    fn leave(&mut self) -> Vec<&'f str> {
+    fn leave(&mut self) -> Vec<&'a str> {
         let frame = self.frames.pop().expect("entered");
         ordered(frame.names)
     }
 
-    /// Declares a root's temps (`order` is when the root was lowered) where Babel's `Scope.push`
-    /// puts them: the innermost block-like scope, outside a function for its parameters, the
+    /// Declares a root's temp (`order` is when the root was lowered) where Babel's `Scope.push`
+    /// puts it: the innermost block-like scope, outside a function for its parameters, the
     /// enclosing function for a switch, else the program.
-    #[allow(dead_code)]
-    fn declare(&mut self, order: usize, names: &'f [String]) {
+    fn declare(&mut self, order: usize, name: &'a str) {
         let mut index = self.frames.len();
         while index > 0 {
             index -= 1;
@@ -146,34 +209,34 @@ impl<'a, 'f> Splicer<'a, 'f> {
                         )
                     });
                     match target {
-                        Some(target) => self.frames[target].names.push((order, names)),
-                        None => self.program_vars.push((order, names)),
+                        Some(target) => self.frames[target].names.push((order, name)),
+                        None => self.program_vars.push((order, name)),
                     }
                     return;
                 }
                 Scope::FunctionBody | Scope::ArrowExpression | Scope::Block | Scope::Field => {
-                    self.frames[index].names.push((order, names));
+                    self.frames[index].names.push((order, name));
                     return;
                 }
             }
         }
-        self.program_vars.push((order, names));
+        self.program_vars.push((order, name));
     }
 
-    fn program_vars(&mut self) -> Vec<&'f str> {
+    fn program_vars(&mut self) -> Vec<&'a str> {
         ordered(std::mem::take(&mut self.program_vars))
     }
 
     /// Unshifts `var <names>;` into a statement list.
     fn unshift(&self, statements: &mut ArenaVec<'a, Statement<'a>>, names: &[&str]) {
-        if let Some(declaration) = solid_emit_ssr::build::bare_vars(self.ast, names) {
+        if let Some(declaration) = solid_emit_ssr::build::bare_vars(self.builder.ast, names) {
             statements.insert(0, declaration);
         }
     }
 
     /// Declares a loop scope's temps in its body, which becomes a block.
     fn unshift_into_loop(&self, body: &mut Statement<'a>, names: &[&str]) {
-        let Some(declaration) = solid_emit_ssr::build::bare_vars(self.ast, names) else {
+        let Some(declaration) = solid_emit_ssr::build::bare_vars(self.builder.ast, names) else {
             return;
         };
         if let Statement::BlockStatement(block) = body {
@@ -181,21 +244,20 @@ impl<'a, 'f> Splicer<'a, 'f> {
             return;
         }
         let span = body.span();
-        let original = body.take_in(self.ast);
-        let mut statements = ArenaVec::with_capacity_in(2, self.ast);
+        let original = body.take_in(self.builder.ast);
+        let mut statements = ArenaVec::with_capacity_in(2, self.builder.ast);
         statements.push(declaration);
         statements.push(original);
-        *body = Statement::BlockStatement(BlockStatement::boxed(span, statements, self.ast));
+        *body =
+            Statement::BlockStatement(BlockStatement::boxed(span, statements, self.builder.ast));
     }
 }
 
-/// The names of a scope's roots, in the order they were lowered.
-fn ordered(mut roots: Vec<(usize, &[String])>) -> Vec<&str> {
-    roots.sort_by_key(|(order, _)| *order);
-    roots
-        .into_iter()
-        .flat_map(|(_, names)| names.iter().map(String::as_str))
-        .collect()
+/// A scope's names, by when their roots were lowered (a stable sort: a root's own names keep
+/// their order).
+fn ordered(mut names: Vec<(usize, &str)>) -> Vec<&str> {
+    names.sort_by_key(|(order, _)| *order);
+    names.into_iter().map(|(_, name)| name).collect()
 }
 
 /// `return value;` as a function body, every node spanned `span`.
@@ -236,11 +298,41 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                 return;
             }
         }
-        if let Some(built) = self.take(expression) {
-            *expression = built.value;
+        if let Some((_, built)) = self.take(expression) {
+            *expression = self.in_place(built);
             return;
         }
         walk_mut::walk_expression(self, expression);
+    }
+
+    fn visit_statements(&mut self, statements: &mut ArenaVec<'a, Statement<'a>>) {
+        let ast = self.builder.ast;
+        let mut body = ArenaVec::with_capacity_in(statements.len(), ast);
+        for mut statement in statements.drain(..) {
+            match &mut statement {
+                Statement::VariableDeclaration(declaration) => {
+                    body.extend(self.var_inits(declaration, false));
+                }
+                Statement::ExportDeclaration(export) => {
+                    if let Declaration::VariableDeclaration(declaration) = &mut export.declaration {
+                        body.extend(self.var_inits(declaration, true));
+                    }
+                }
+                Statement::ReturnStatement(statement) => {
+                    if let Some(argument) = &mut statement.argument
+                        && let Some((site, mut built)) = self.take(argument)
+                    {
+                        debug_assert!(matches!(site, RootSite::Return { .. }));
+                        body.extend(built.declaration(ast));
+                        statement.argument = Some(built.value);
+                    }
+                }
+                _ => {}
+            }
+            self.visit_statement(&mut statement);
+            body.push(statement);
+        }
+        *statements = body;
     }
 
     fn visit_function(&mut self, function: &mut Function<'a>, _flags: ScopeFlags) {
@@ -277,12 +369,12 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
             for name in names {
                 let pattern = BindingPattern::new_binding_identifier(
                     span,
-                    oxc_str::Ident::from_str_in(name, self.ast),
-                    self.ast,
+                    oxc_str::Ident::from_str_in(name, self.builder.ast),
+                    self.builder.ast,
                 );
                 arrow.params.items.push(FormalParameter::new(
                     span,
-                    ArenaVec::new_in(self.ast),
+                    ArenaVec::new_in(self.builder.ast),
                     pattern,
                     None,
                     None,
@@ -290,7 +382,7 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                     None,
                     false,
                     false,
-                    self.ast,
+                    self.builder.ast,
                 ));
             }
             return;
@@ -298,11 +390,15 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
         if let Some(value) = arrow.get_expression_mut() {
             // Babel's `ensureBlock`: `() => value` becomes `{ var …; return value; }`.
             let span = value.span();
-            let value = value.take_in(self.ast);
-            let mut statements = ArenaVec::with_capacity_in(2, self.ast);
-            statements.extend(solid_emit_ssr::build::bare_vars(self.ast, &names));
-            arrow.body =
-                ArrowFunctionBody::FunctionBody(return_body(self.ast, span, statements, value));
+            let value = value.take_in(self.builder.ast);
+            let mut statements = ArenaVec::with_capacity_in(2, self.builder.ast);
+            statements.extend(solid_emit_ssr::build::bare_vars(self.builder.ast, &names));
+            arrow.body = ArrowFunctionBody::FunctionBody(return_body(
+                self.builder.ast,
+                span,
+                statements,
+                value,
+            ));
         } else if let ArrowFunctionBody::FunctionBody(body) = &mut arrow.body {
             self.unshift(&mut body.statements, &names);
         }
@@ -375,11 +471,15 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                 let value = arrow.get_expression_mut().expect("an expression body");
                 self.visit_expression(value);
                 let names = self.leave();
-                let value = value.take_in(self.ast);
-                let mut statements = ArenaVec::with_capacity_in(2, self.ast);
-                statements.extend(solid_emit_ssr::build::bare_vars(self.ast, &names));
-                arrow.body =
-                    ArrowFunctionBody::FunctionBody(return_body(self.ast, span, statements, value));
+                let value = value.take_in(self.builder.ast);
+                let mut statements = ArenaVec::with_capacity_in(2, self.builder.ast);
+                statements.extend(solid_emit_ssr::build::bare_vars(self.builder.ast, &names));
+                arrow.body = ArrowFunctionBody::FunctionBody(return_body(
+                    self.builder.ast,
+                    span,
+                    statements,
+                    value,
+                ));
             }
             Some(value) => self.visit_expression(value),
             None => {}

@@ -671,7 +671,7 @@ fn rebuilt_ssr_transform_compiles_real_inputs() {
                 }
                 eprintln!("{}: {templates} real inputs with templates", task.name);
                 assert!(
-                    templates >= 150,
+                    templates >= 380,
                     "{}: only {templates} real inputs compiled with templates",
                     task.name
                 );
@@ -700,6 +700,11 @@ fn rebuilt_ssr_transform_probes() {
         "ssr-static-attributes.tsx",
         "ssr-static-text.tsx",
         "ssr-static-links.tsx",
+        "ssr-holes-escape.tsx",
+        "ssr-holes-scopes.tsx",
+        "ssr-holes-statements.tsx",
+        "ssr-attrs-runtime.tsx",
+        "ssr-attrs-objects.tsx",
         "dom-static-sites.tsx",
         "dom-static-dedup.tsx",
         "dom-static-unicode.tsx",
@@ -722,4 +727,14 @@ fn rebuilt_ssr_transform_probes() {
         coverage("ssr-static-link-claim.tsx"),
         Coverage::Fallback("SSR link claim")
     );
+    for probe in [
+        "ssr-holes-stolen-setup.tsx",
+        "ssr-holes-stolen-setup-value.tsx",
+    ] {
+        assert_eq!(
+            coverage(probe),
+            Coverage::Fallback("SSR setup a function body takes"),
+            "{probe}"
+        );
+    }
 }
