@@ -1,0 +1,337 @@
+# Compiler rebuild: design note
+
+Status: draft for discussion. Nothing here is built yet except the gates (`corpus/`,
+`benches/`).
+
+## Goal
+
+Rebuild `@solidjs/compiler` with the features it has today, so that adding a feature touches one
+place instead of three. Concretely:
+
+- A new JSX attribute kind, child kind or built-in is one plan variant. The compiler refuses to
+  build until every output mode handles it.
+- A new whole-file pass is one `Pass` implementation. It runs in every host without new napi
+  exports, parses or Vite wiring.
+- A new syntax frontend lowers into the same tree, and every pass works on it.
+- A new warning is one `Diagnostic`.
+
+Non-goals: bundling, minifying, type checking, linting, and matching `@solidjs/babel-plugin`.
+Babel parity is not a constraint on this design. The native compiler's own output is the
+contract (see below), and the Babel plugin can follow it or be retired later.
+
+## The contract
+
+The corpus ledger (`corpus/`) records today's native output for 3,566 real-world files and
+13 tasks. The rebuild is held to it:
+
+1. While a component is being rebuilt, its output must hash to what the ledger holds. The old
+   code stays in the tree as the oracle until the new code matches it.
+2. An intended output change is its own commit: one kind of change (for example "templates are
+   declared in source order"), applied with `corpus.mjs run --update`, with the ledger diff
+   showing every file it touched. Behavior changes never ride along with a refactor.
+3. The CodSpeed benchmarks (`benches/compile.rs`) may not regress against `main`.
+
+## Crates
+
+One Cargo workspace under `packages/compiler/crates/`. A crate may depend only on crates in rows
+above it in this table, never on a sibling in its own row. `tests/structure.rs` checks this with
+`cargo metadata`.
+
+| Crate                                                      | Knows                                        | Depends on                     |
+| ---------------------------------------------------------- | -------------------------------------------- | ------------------------------ |
+| `solid_kernel`                                             | documents, spans, diagnostics, names, output | oxc_span, oxc_allocator        |
+| `solid_syntax`                                             | parsing TSX/JSX and TSRX into one tree       | kernel, oxc*parser, tsrx*\*    |
+| `solid_semantic`                                           | facts about the untouched tree               | kernel, syntax, oxc_semantic   |
+| `solid_plan`                                               | the mode-neutral `RenderPlan`                | kernel, syntax, semantic       |
+| `solid_emit_dom`, `solid_emit_ssr`, `solid_emit_universal` | one output mode each                         | kernel, syntax, semantic, plan |
+| `solid_passes`                                             | lazy, refresh, server functions, DCE, jsx    | everything above               |
+| `solid_compile`                                            | the pipeline and its options                 | everything above               |
+| `solid_node`, `solid_wasm`, `solid_dev`                    | hosts: decode options, call the pipeline     | compile                        |
+
+The published npm package keeps its name and its exports; `solid_node` builds the same
+`.node` binary that `solidjs-compiler` builds today.
+
+## The pipeline
+
+```text
+source ─▶ parse ─▶ analyze ─▶ plan ─▶ passes (in order, one tree) ─▶ print ─▶ Output
+          syntax   semantic   plan    passes                         kernel
+          └──────── read-only ────────┘└──────── changes the tree ──┘
+```
+
+Two phases, enforced by types:
+
+1. **Analyze.** `analyze(&Module, &Needs) -> Facts` and `plan(&Module, &Facts) -> Plans` run once,
+   on the untouched tree, before any change. They take `&Module` only.
+2. **Change.** Passes take `&mut Module` and `&Facts`. They never call `analyze`;
+   `solid_passes` does not depend on the functions that build facts, only on the fact types
+   (the structure test checks the `use` paths).
+
+Facts and plans own their data. They refer to the tree by `NodeId` and `SymbolId`, never by
+reference, so Rust refuses any fact that borrows the tree while a pass changes it. Every node
+the parser produces gets its `NodeId` from `oxc_semantic`; nodes that passes create later have
+no facts about them, by design.
+
+```rust
+pub fn compile(source: &str, options: &CompileOptions) -> Output {
+    let allocator = Allocator::default();
+    let document = Document::new(source, &options.filename);
+    let mut diagnostics = Diagnostics::default();
+
+    let Some(mut module) = syntax::parse(&allocator, &document, &mut diagnostics) else {
+        return Output::failed(diagnostics);
+    };
+    let passes = options.passes();                       // e.g. [Lazy, Refresh, Jsx]
+    let needs = passes.iter().fold(Needs::empty(), |n, p| n | p.needs());
+    let facts = semantic::analyze(&module, needs, &mut diagnostics);
+    let plans = needs.contains(Needs::PLANS).then(|| plan::build(&module, &facts, &mut diagnostics));
+
+    let mut cx = PassCx::new(&allocator, &document, &facts, plans.as_ref(), &mut diagnostics);
+    for pass in &passes {
+        pass.run(&mut module, &mut cx);
+        if cx.diagnostics.has_errors() { break; }
+    }
+    kernel::print(&module, cx.finish(), options)          // one codegen, one source map
+}
+```
+
+## Kernel
+
+```rust
+pub struct Document<'s> { pub source: &'s str, pub path: String, lines: LineIndex }
+
+pub struct Diagnostic {
+    pub code: &'static str,          // "solid/removed-classlist", stable, documented
+    pub severity: Severity,          // Error | Warning
+    pub span: Span,
+    pub message: String,
+    pub notes: Vec<(Span, String)>,
+}
+
+/// One allocator for generated names. Today names are invented in four places
+/// (dom/ids.rs, universal/helpers.rs, ssr/props.rs, refresh/transform.rs).
+pub struct Names { taken: FxHashSet<CompactStr>, counters: FxHashMap<&'static str, u32> }
+impl Names { pub fn fresh(&mut self, prefix: &'static str) -> CompactStr; }
+
+/// Helper imports requested by any pass; printed once, deduplicated, in a stable order.
+pub struct Imports { by_module: IndexMap<CompactStr, IndexMap<CompactStr, CompactStr>> }
+
+pub struct Output {
+    pub code: String, pub map: Option<SourceMap>, pub css: Option<Css>,
+    pub server_functions: Vec<ServerFunction>, pub diagnostics: Vec<Diagnostic>,
+}
+```
+
+`Names` is seeded from `Scoping` (every binding and unresolved reference in the file), so a
+generated name can never shadow user code. `Imports` replaces each transform's
+`prepend_helpers`.
+
+## Syntax
+
+```rust
+pub struct Module<'a> {
+    pub program: Program<'a>,
+    pub source_type: SourceType,
+    pub comments: &'a [Comment],             // /*@static*/ markers come from here, not raw bytes
+    pub tsrx: Option<TsrxTable>,             // TSRX-only metadata, keyed by NodeId
+}
+```
+
+- TSX/JSX: `oxc_parser`, as today.
+- TSRX: the tsrx parser's `FlatTape` is lowered straight into an oxc 0.144 `Program` with the
+  `AstBuilder`. Control-flow blocks, style blocks and authored spans go into `TsrxTable`. There
+  is no per-leaf text projection and no reparse. The style compiler moves to `solid_syntax::style`.
+- `syntax` is the only crate that reads source bytes.
+
+## Facts
+
+```rust
+bitflags! { pub struct Needs: u16 {
+    const SCOPING = 1; const IMPORTS = 2; const JSX = 4; const COMPONENTS = 8;
+    const SERVER = 16; const LAZY = 32; const PLANS = 64;
+}}
+
+pub struct Facts {
+    pub scoping: Scoping,                    // oxc_semantic, built once
+    imports: Option<SolidImports>,           // built-ins, module names, renderer routing
+    jsx: Option<JsxFacts>,                   // static/dynamic per expression, static values
+    components: Option<ComponentFacts>,      // component identity and signatures (refresh)
+    server: Option<ServerFacts>,             // "use server" functions and their captures
+    lazy: Option<LazySites>,                 // lazy(() => import()) calls
+}
+impl Facts {
+    pub fn jsx(&self) -> &JsxFacts { self.jsx.as_ref().expect("pass did not declare Needs::JSX") }
+    // one accessor per fact
+}
+```
+
+Each fact is one module with one `compute` function. Facts may read other facts (`jsx` reads
+`imports` and `scoping`); `analyze` computes them in dependency order. Adding a fact means
+adding a flag, a field, a module and an accessor.
+
+The classification rules move here from `shared/classify.rs`; the hand-written scope stack in
+`shared/bindings.rs` and the per-transform `push_var_scope` calls are replaced by `Scoping`.
+
+## The render plan
+
+The plan describes what a JSX root _means_, independent of output mode. It is built for every JSX
+root, nested ones included, before anything changes.
+
+```rust
+pub struct Plans { roots: FxHashMap<NodeId, Root> }      // keyed by the JSXElement/Fragment
+
+pub struct Root { pub node: PlanNode, pub needs_hydration_key: bool }
+
+pub enum PlanNode {
+    Element(Element),
+    Component(Component),
+    Text(CompactStr),                    // static text, entities decoded
+    Insert(Insert),                      // {expr} in child position
+    Fragment(Vec<PlanNode>),
+}
+
+pub struct Element {
+    pub tag: CompactStr,
+    pub namespace: Namespace,            // Html | Svg | MathMl; xmlns handled once, here
+    pub static_attrs: Vec<(CompactStr, StaticValue)>,
+    pub slots: Vec<Slot>,
+    pub children: Vec<PlanNode>,
+    pub custom_element: bool,
+}
+
+pub enum Slot {
+    Attr     { name: CompactStr, value: ExprRef, dynamic: bool },
+    Prop     { name: CompactStr, value: ExprRef, dynamic: bool },
+    Class    { value: ExprRef, shape: ClassShape },        // string | object | array
+    Style    { value: ExprRef, shape: StyleShape },
+    Event    { name: CompactStr, handler: ExprRef, delegated: bool },
+    Ref      { value: ExprRef, shape: RefShape },          // TS wrappers already looked through
+    Spread   { value: ExprRef, merged_with: Vec<usize> },  // indexes of slots folded into it
+}
+
+pub struct Component {
+    pub callee: Callee,                  // Ident(SymbolId) | Member(ExprRef) | BuiltIn(BuiltIn)
+    pub props: Vec<PropEntry>,           // static, dynamic getter, spread, ref; in source order
+    pub children: Option<Box<PlanNode>>,
+}
+
+pub struct Insert { pub value: ExprRef, pub kind: InsertKind }   // Static | Dynamic | Memo
+
+/// A sub-expression of the original JSX, found again at splice time by its id.
+pub struct ExprRef(pub NodeId);
+```
+
+The plan holds no oxc references and no output-mode decisions: no template strings, no walk
+paths, no hydration markers. Those belong to the emitters.
+
+## Emitters
+
+```rust
+pub trait Emitter<'a> {
+    /// Replaces one JSX root. `jsx` is the original node, moved out of the tree (`TakeIn::take_in`); the emitter
+    /// moves the expressions it needs out of it by `ExprRef`.
+    fn emit_root(&mut self, root: &Root, jsx: Expression<'a>, cx: &mut EmitCx<'a, '_>) -> Expression<'a>;
+}
+```
+
+- `DomEmitter`: template HTML, walks, effects, delegated events.
+- `SsrEmitter`: string arrays, escaping, hydration keys.
+- `UniversalEmitter`: renderer calls.
+- `dynamic` is not a fourth emitter: it routes each `Element` to the DOM or universal emitter by
+  tag, using `SolidImports`' renderer table.
+
+Each emitter matches on `PlanNode`, `Slot` and `InsertKind` with no wildcard arm. The emitter
+crates set `#![deny(clippy::wildcard_enum_match_arm)]`, so a new variant does not compile until
+all three handle it.
+
+## Passes
+
+```rust
+pub trait Pass {
+    fn name(&self) -> &'static str;
+    fn needs(&self) -> Needs;
+    fn run<'a>(&self, module: &mut Module<'a>, cx: &mut PassCx<'a, '_>);
+}
+
+pub struct PassCx<'a, 'f> {
+    pub ast: AstBuilder<'a>,
+    pub facts: &'f Facts,
+    pub plans: Option<&'f Plans>,
+    pub names: Names,
+    pub imports: Imports,
+    pub diagnostics: &'f mut Diagnostics,
+    pub server_functions: Vec<ServerFunction>,
+}
+```
+
+The order is fixed in `solid_compile`: `lazy`, `refresh`, `server_fns`, `jsx`, `dce`. Each pass is
+on or off through options. The `jsx` pass walks the tree bottom-up (`oxc_traverse`, exit
+handlers), so a nested root is replaced before the root that contains it, and the outer emitter
+moves an already lowered expression. That is safe because every decision about the outer root
+was made in the plan, before anything changed.
+
+`dce` keeps reference counts up to date as it removes code (`Scoping::delete_resolved_reference`),
+instead of printing and parsing again in a loop.
+
+## Hosts
+
+`solid_node` decodes napi options into `CompileOptions` and calls `compile`. The existing exports
+stay, each as a pipeline with one pass:
+
+| Export                | Passes                                               |
+| --------------------- | ---------------------------------------------------- |
+| `transformLazy`       | `lazy`                                               |
+| `transformRefresh`    | `refresh`                                            |
+| `transformDirectives` | `server_fns`, `dce`                                  |
+| `transform`           | `jsx`, plus any requested in the new `passes` option |
+
+The Vite plugin can then call `transform(code, { passes: { lazy, refresh }, ... })` once instead
+of three times (a change in `solidjs/solid-vite-plugin`, after this lands).
+
+`solid_dev` is a command line for working on the compiler:
+`solid-dev App.tsx --mode ssr --dump facts|plan|output`.
+
+## Adding a feature
+
+- **A new JSX slot** (say `prop:` comes back): add `Slot::Prop` handling in `plan::build`, then
+  follow the compile errors through the three emitters. Add a fixture per mode.
+- **A new built-in** (like `Repeat`): add it to `BuiltIn` and to `SolidImports`; the plan routes
+  it as `Callee::BuiltIn`; each emitter matches it.
+- **A new pass** (say `"use client"` islands): implement `Pass`, declare its `Needs`, add it to
+  the order in `solid_compile`, add an option. Every host gets it.
+- **A new warning**: push a `Diagnostic` with a new code; document the code in `DIAGNOSTICS.md`.
+
+## Tests
+
+- **Rust fixtures** per crate: `crates/<crate>/tests/fixtures/<case>/input.tsx` and one
+  `output.<mode>.js` per mode, run by a shared harness without Node.
+- **Corpus ledger**: the contract above.
+- **Benchmarks**: `benches/compile.rs`, under CodSpeed in CI.
+- **Structure**: `tests/structure.rs` for crate dependencies and the `analyze` rule.
+
+## Migration
+
+New crates are built beside the current `src/`. Each step ends with the corpus at zero moves.
+
+1. **Gates** (done, local): corpus, ledger, benchmarks.
+2. **Base**: `solid_kernel`, `solid_syntax` (TSX only), `solid_semantic` with `scoping`, `imports`,
+   `jsx`. Checked by comparing classification with `shared/classify.rs` on the corpus.
+3. **Small passes**: `lazy`, `refresh`, `server_fns`, `dce` on the new pipeline. The old napi
+   exports switch to it one at a time.
+4. **JSX DOM**: `solid_plan` and `DomEmitter`. `transform` with `generate: "dom"` switches.
+5. **SSR, universal, dynamic.**
+6. **TSRX** lowered directly; then the old `src/` is deleted.
+
+Output changes we want (template order, the `xmlns` spread prop, unused SSR `var`s) are separate
+ledger commits after the step that makes them easy, never inside a step.
+
+## Open questions
+
+- **Plan cost.** The plan is one more allocation per JSX root. It should be cheaper than today's
+  repeated parses, but step 4 must show it on CodSpeed before the DOM path switches.
+- **`oxc_traverse`.** It keeps `Scoping` correct while passes add bindings, at some cost per node.
+  The alternative is `VisitMut` plus `Names`, which needs no scope updates if only the generated
+  names are new. Measure both in step 3.
+- **TSRX lowering.** The `FlatTape` → oxc 0.144 lowering is unproven. Step 6 starts with a spike.
+- **Client/SSR sharing.** Parse, facts and plans do not depend on the output mode, so a host cache
+  could serve both compiles of a file. Deferred until the pipeline exists and we can measure it.
