@@ -192,61 +192,71 @@ The classification rules move here from `shared/classify.rs`; the hand-written s
 ## The render plan
 
 The plan describes what a JSX root _means_, independent of output mode. It is built for every JSX
-root, nested ones included, before anything changes.
+root, nested ones included, before anything changes. `docs/legacy-dom-inventory.md` lists every
+decision the legacy DOM transform makes and where; the types below cover them.
 
 ```rust
-pub struct Plans { roots: FxHashMap<NodeId, Root> }      // keyed by the JSXElement/Fragment
+pub struct Plans { pub roots: FxHashMap<RootKey, Root> }
 
-pub struct Root { pub node: PlanNode, pub needs_hydration_key: bool }
+/// Source roots, and the roots legacy synthesized before classifying (`<Show>` lowering).
+pub enum RootKey { Jsx(NodeId), ShowBody { show: NodeId }, ShowCallbackBody { show: NodeId } }
 
-pub enum PlanNode {
-    Element(Element),
-    Component(Component),
-    Text(CompactStr),                    // static text, entities decoded
-    Insert(Insert),                      // {expr} in child position
-    Fragment(Vec<PlanNode>),
+pub struct Root {
+    pub node: PlanNode,
+    pub site: RootSite,                  // Expression | VarInit | Return | ClassField | …
+    pub this_capture: Option<ThisCapture>,
+    pub nested: Vec<RootKey>,            // roots inside this root's expressions, source order
 }
+
+pub enum PlanNode { Element(Element), Component(Component), Text(CompactStr), Insert(Insert),
+                    Fragment(Vec<PlanNode>), Foreign(NodeId) }
 
 pub struct Element {
+    pub node: NodeId,
     pub tag: CompactStr,
-    pub namespace: Namespace,            // Html | Svg | MathMl; xmlns handled once, here
-    pub static_attrs: Vec<(CompactStr, StaticValue)>,
-    pub slots: Vec<Slot>,
+    pub attrs: Vec<AttrSlot>,            // after normalization, in emission order
+    pub spread: Option<Spread>,
     pub children: Vec<PlanNode>,
-    pub custom_element: bool,
+    pub children_source: ChildrenSource, // JSX | `children` attribute | textarea `value` | …
+    pub flags: ElementFlags,             // void, xml wrapper, importNode, custom element, claim, …
 }
 
-pub enum Slot {
-    Attr     { name: CompactStr, value: ExprRef, dynamic: bool },
-    Prop     { name: CompactStr, value: ExprRef, dynamic: bool },
-    Class    { value: ExprRef, shape: ClassShape },        // string | object | array
-    Style    { value: ExprRef, shape: StyleShape },
-    Event    { name: CompactStr, handler: ExprRef, delegated: bool },
-    Ref      { value: ExprRef, shape: RefShape },          // TS wrappers already looked through
-    Spread   { value: ExprRef, merged_with: Vec<usize> },  // indexes of slots folded into it
+pub enum AttrSlot {
+    Inline { name: CompactStr, value: Option<CompactStr> },
+    Write  { name: CompactStr, value: PlanExpr, kind: WriteKind, dynamic: bool },
+    Event  { name: CompactStr, handler: Handler, delegated: bool },
+    Ref(RefShape),
 }
 
-pub struct Component {
-    pub callee: Callee,                  // Ident(SymbolId) | Member(ExprRef) | BuiltIn(BuiltIn)
-    pub props: Vec<PropEntry>,           // static, dynamic getter, spread, ref; in source order
-    pub children: Option<Box<PlanNode>>,
-}
+pub struct Component { pub node: NodeId, pub callee: Callee, pub props: Vec<PropEntry>,
+                       pub children: ComponentChildren }
 
-pub struct Insert { pub value: ExprRef, pub kind: InsertKind }   // Static | Dynamic | Memo
+pub struct Insert { pub value: PlanExpr, pub kind: InsertKind }  // Static | Dynamic{condition} | …
 
-/// A sub-expression of the original JSX, found again at splice time by its id.
+/// What an output expression comes from. A source expression may be used more than once
+/// (`<Show>`'s `when`), so emitters clone as well as move.
+pub enum PlanExpr { Source(ExprRef), Folded(StaticValue), Synth(Synth) }
 pub struct ExprRef(pub NodeId);
 ```
 
 The plan holds no oxc references and no output-mode decisions: no template strings, no walk
-paths, no hydration markers. Those belong to the emitters.
+paths, no hydration markers, no names. Those belong to the emitters.
+
+**Static values** are a fact, but not a position-free one. In legacy a binding folds into a
+template only after its statement was processed, the DOM and SSR transforms process statements
+in different orders, and a name with no visible binding falls back to the module's constant of
+that name. The fact therefore answers "the static value visible at this reference, in this
+mode", computed on the untouched tree.
 
 ## Emitters
 
 ```rust
 pub trait Emitter<'a> {
-    /// Replaces one JSX root. `jsx` is the original node, moved out of the tree (`TakeIn::take_in`); the emitter
-    /// moves the expressions it needs out of it by `ExprRef`.
+    /// The nested roots of `root` in the order they appear in this mode's output, each with
+    /// the phase it is lowered in (inside the statement, or at the end of the container).
+    fn nested_order(&self, root: &Root, plans: &Plans) -> Vec<(RootKey, Phase)>;
+
+    /// Emits one root. Nested roots become placeholders, filled when they are spliced.
     fn emit_root(&mut self, root: &Root, jsx: Expression<'a>, cx: &mut EmitCx<'a, '_>) -> Expression<'a>;
 }
 ```
@@ -255,11 +265,18 @@ pub trait Emitter<'a> {
 - `SsrEmitter`: string arrays, escaping, hydration keys.
 - `UniversalEmitter`: renderer calls.
 - `dynamic` is not a fourth emitter: it routes each `Element` to the DOM or universal emitter by
-  tag, using `SolidImports`' renderer table.
+  tag, using the renderer table.
 
-Each emitter matches on `PlanNode`, `Slot` and `InsertKind` with no wildcard arm. The emitter
-crates set `#![deny(clippy::wildcard_enum_match_arm)]`, so a new variant does not compile until
-all three handle it.
+Each emitter matches on the plan enums with no wildcard arm
+(`#![deny(clippy::wildcard_enum_match_arm)]`), so a new variant does not compile until all
+three handle it.
+
+**Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
+import order and the delegated-event order follow the order roots are emitted in: outer root
+first, nested roots after, in each mode's output order. So the `jsx` pass first computes an
+`EmitOrder` from the plans and the emitter's `nested_order` (a read-only walk), emits roots in
+that order top-down with one shared `Names` and `Imports`, and only then splices the results
+into the tree, inner roots into their placeholders. Errors are reported in emit order too.
 
 ## Passes
 
@@ -282,10 +299,8 @@ pub struct PassCx<'a, 'f> {
 ```
 
 The order is fixed in `solid_compile`: `lazy`, `refresh`, `server_fns`, `jsx`, `dce`. Each pass is
-on or off through options. The `jsx` pass walks the tree bottom-up (`oxc_traverse`, exit
-handlers), so a nested root is replaced before the root that contains it, and the outer emitter
-moves an already lowered expression. That is safe because every decision about the outer root
-was made in the plan, before anything changed.
+on or off through options. The `jsx` pass emits in `EmitOrder` and splices afterwards (see
+Emitters); every decision was made in the plan, before anything changed.
 
 `dce` keeps reference counts up to date as it removes code (`Scoping::delete_resolved_reference`),
 instead of printing and parsing again in a loop.
