@@ -832,6 +832,17 @@ Until slice 6, `hydratable` is refused, as DOM does today.
      helper unwraps a call by shape (refused, no SSR task has the helper off); a module-level
      statement root's temps go into its `this` capture's arrow (§5.7).
 5. **Spreads and the SSR-only elements.**
+   - Built so far: link claims (after slice 3b): 4390 of 4683 inputs on `ssr` (was 4320), the
+     static anchors' `_lk$` objects in the prelude, the dynamic ones' `_lv$` temps declared bare
+     with the root's in-place temps.
+   - Not taken yet, each needing more than the emitter: the child properties (`innerHTML`,
+     `textContent`, `innerText`) and the `children` attribute need the plan to keep every one of
+     the four with its position (SSR's last one wins, where the DOM promotes `children` alone) and
+     to plan a redirected value as a child, with its condition; a textarea's value is the same
+     redirect, any value (the plan refuses a literal one today); a bound `<select>` and its
+     `<option>`s thread `_$ssrIn` through every hole builder of the template; spreads are the
+     whole `ssrElement` path (props arrays, the baked tail, `_sk$` skips, the ref thunk,
+     children). A native spread element is refused before analysis, from the plan's precheck.
    - `ssrElement` (props arrays, tail, `_sk$`, ref thunk, children), `<select>`/`<option>`,
      link claims, foreign `<script>`/`<style>`.
    - DOM's first fallbacks for spreads were 94 to 130 files.

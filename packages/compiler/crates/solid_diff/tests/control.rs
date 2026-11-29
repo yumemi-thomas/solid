@@ -803,10 +803,7 @@ fn rebuilt_ssr_transform_probes() {
     ] {
         assert_eq!(coverage(probe), Coverage::NoTemplates, "{probe}");
     }
-    assert_eq!(
-        coverage("ssr-static-link-claim.tsx"),
-        Coverage::Fallback("SSR link claim")
-    );
+    assert_eq!(coverage("ssr-static-link-claim.tsx"), Coverage::Templates);
     for probe in [
         "ssr-holes-stolen-setup.tsx",
         "ssr-holes-stolen-setup-value.tsx",

@@ -7,7 +7,7 @@ use solid_semantic::static_value::format_number;
 
 use crate::lower::Lowering;
 use crate::template::Parts;
-use crate::{Attribute, AttributeForm, Init, Refusal};
+use crate::{Attribute, AttributeForm, Init, LinkEntry, Refusal};
 
 /// An attribute after the SSR planning.
 pub(crate) struct Planned<'p> {
@@ -51,8 +51,9 @@ impl solid_html::NamedAttribute for Planned<'_> {
 
 /// The SSR attribute planning: `$key` becomes `_key` (server markup identity), the stateful
 /// properties' special case renames every default to its attribute (a textarea's default is
-/// its content), then the last attribute of a name wins. No style or class splitting.
-pub(crate) fn plan(element: &Element) -> Result<Vec<Planned<'_>>, Refusal> {
+/// its content), then the last attribute of a name wins. No style or class splitting. Also
+/// whether the element is a link-claim anchor.
+pub(crate) fn plan(element: &Element) -> Result<(Vec<Planned<'_>>, bool), Refusal> {
     let mut attributes = Vec::with_capacity(element.attrs.len());
     for slot in &element.attrs {
         let (key, span, value) = match slot {
@@ -83,10 +84,53 @@ pub(crate) fn plan(element: &Element) -> Result<Vec<Planned<'_>>, Refusal> {
         return Err(Unsupported::new(element.span, "SSR textarea value").into());
     }
     solid_html::dedupe(&mut attributes);
-    if element.tag == "a" && is_link_claim_candidate(&attributes) {
-        return Err(Unsupported::new(element.span, "SSR link claim").into());
+    let link_claim = element.tag == "a" && is_link_claim_candidate(&attributes);
+    Ok((attributes, link_claim))
+}
+
+/// Whether the attribute is one a link claim reads.
+fn is_link_attribute(key: &str) -> bool {
+    matches!(
+        key,
+        "href" | "target" | "rel" | "download" | "link" | "aria-current"
+    )
+}
+
+/// A link-claim anchor's hole, after its attributes (Babel's `linkEntries`): `_$ssrLinkClaim`
+/// of the hoisted object of its static link attributes, or of an object reading each dynamic
+/// one's temp, behind a groupable thunk when one of those reads something reactive.
+pub(crate) fn link_claim(
+    lowering: &mut Lowering<'_, '_, '_, '_, '_>,
+    span: Span,
+    entries: Vec<(String, LinkEntry, bool)>,
+    parts: &mut Parts,
+) {
+    lowering.request("ssrLinkClaim");
+    let dynamic = entries.iter().any(|(_, _, dynamic)| *dynamic);
+    let statics: Option<Vec<(String, String)>> = entries
+        .iter()
+        .map(|(key, entry, _)| match entry {
+            LinkEntry::Static(text) => Some((key.clone(), text.clone())),
+            LinkEntry::Temp(_) => None,
+        })
+        .collect();
+    let hoisted = statics.map(|statics| lowering.link_object(statics));
+    let attribute = Attribute {
+        span,
+        form: AttributeForm::LinkClaim {
+            hoisted,
+            entries: entries
+                .into_iter()
+                .map(|(key, entry, _)| (key, entry))
+                .collect(),
+        },
+        link: None,
+    };
+    if dynamic {
+        lowering.hoist(parts, span, Init::Attribute(attribute), true, false);
+    } else {
+        lowering.inline_attribute(parts, attribute);
     }
-    Ok(attributes)
 }
 
 /// Writes one planned attribute: a static one into the markup; `prop:` and event handlers are
@@ -97,36 +141,59 @@ pub(crate) fn append<'p>(
     tag: &str,
     attribute: &Planned<'p>,
     parts: &mut Parts,
+    mut links: Option<&mut Vec<(String, LinkEntry, bool)>>,
 ) -> Result<(), Refusal> {
     let key = attribute.key.as_str();
+    // A candidate anchor's link attribute is recorded for its hole: a static one as the string
+    // it carries, a dynamic one as the temp its hole assigns.
+    let link = links.is_some() && is_link_attribute(key);
+    let mut record = |text: String| {
+        if link && let Some(links) = links.as_deref_mut() {
+            links.push((key.to_owned(), LinkEntry::Static(text), false));
+        }
+    };
     let reserved = key
         .split_once(':')
         .is_some_and(|(prefix, _)| prefix == "prop");
     let child = solid_html::is_child_property(key);
     match &attribute.value {
         Value::Bare if reserved || child || key == "$ServerOnly" => {}
-        Value::Bare => push_bare(parts, key),
+        Value::Bare => {
+            record(String::new());
+            push_bare(parts, key);
+        }
         // A `prop:` value or a child property takes the runtime branch even when static.
         Value::Text(_) | Value::Folded(_) if reserved => {}
         Value::Text(_) | Value::Folded(_) if child => {
             return Err(Unsupported::new(attribute.span, "SSR child property").into());
         }
         Value::Text(_) | Value::Folded(_) if key == "$ServerOnly" => {}
-        Value::Text(text) => push_static(
-            parts,
-            key,
-            &solid_html::normalize_attribute_value(key, text),
-        ),
-        Value::Folded(Confident::Bool(true)) => push_bare(parts, key),
-        Value::Folded(Confident::Bool(false)) => {}
-        Value::Folded(Confident::Str(text)) => {
+        Value::Text(text) => {
+            record((*text).to_owned());
             push_static(
                 parts,
                 key,
                 &solid_html::normalize_attribute_value(key, text),
             );
         }
-        Value::Folded(Confident::Num(number)) => push_static(parts, key, &format_number(*number)),
+        Value::Folded(Confident::Bool(true)) => {
+            record(String::new());
+            push_bare(parts, key);
+        }
+        Value::Folded(Confident::Bool(false)) => {}
+        Value::Folded(Confident::Str(text)) => {
+            record(text.clone());
+            push_static(
+                parts,
+                key,
+                &solid_html::normalize_attribute_value(key, text),
+            );
+        }
+        Value::Folded(Confident::Num(number)) => {
+            let text = format_number(*number);
+            record(text.clone());
+            push_static(parts, key, &text);
+        }
         Value::Runtime(AttrSlot::Event { .. }) => {}
         Value::Runtime(AttrSlot::Ref(shape)) => {
             let PlanExpr::Source(value) = &shape.value else {
@@ -154,6 +221,16 @@ pub(crate) fn append<'p>(
             };
             let dynamic = *dynamic_with_tags && !marked;
             lowering.inline_function |= *function_body && !dynamic;
+            // A link attribute's value is evaluated once into a temp the link hole reads.
+            let link = match links {
+                Some(links) if link => {
+                    let temp = lowering.names.fresh("_lv$");
+                    lowering.bare_temp(&temp);
+                    links.push((key.to_owned(), LinkEntry::Temp(temp.clone()), dynamic));
+                    Some(temp)
+                }
+                Some(_) | None => None,
+            };
             write(
                 lowering,
                 tag,
@@ -163,6 +240,7 @@ pub(crate) fn append<'p>(
                 object.as_deref(),
                 *template,
                 dynamic,
+                link,
                 parts,
             )?;
         }
@@ -182,6 +260,7 @@ fn write<'p>(
     object: Option<&'p solid_plan::ObjectValue>,
     template: bool,
     dynamic: bool,
+    link: Option<String>,
     parts: &mut Parts,
 ) -> Result<(), Refusal> {
     let spread = object.is_some_and(|object| {
@@ -248,7 +327,7 @@ fn write<'p>(
         parts.push_str(key);
         parts.push_str("=\"");
     }
-    let attribute = Attribute { span, form };
+    let attribute = Attribute { span, form, link };
     if dynamic {
         // A stateful property is assigned after the other temps, and never grouped.
         let post = !quoted

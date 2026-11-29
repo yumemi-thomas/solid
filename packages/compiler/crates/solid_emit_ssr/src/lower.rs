@@ -21,6 +21,8 @@ pub(crate) struct Lowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) names: &'n mut Names<'t>,
     pub(crate) imports: &'n mut Imports,
     templates: &'n mut Vec<Template>,
+    /// The link-attribute objects of static link-claim anchors, and their names.
+    link_objects: &'n mut Vec<(String, Vec<(String, String)>)>,
     /// The temps of the root's templates lowered in place, in the order legacy pushes them.
     bare: &'n mut Vec<String>,
     pub(crate) source: &'e str,
@@ -51,6 +53,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         names: &'n mut Names<'t>,
         imports: &'n mut Imports,
         templates: &'n mut Vec<Template>,
+        link_objects: &'n mut Vec<(String, Vec<(String, String)>)>,
         bare: &'n mut Vec<String>,
         source: &'e str,
     ) -> Self {
@@ -59,6 +62,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             names,
             imports,
             templates,
+            link_objects,
             bare,
             source,
             values: Vec::new(),
@@ -82,9 +86,26 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             self.names,
             self.imports,
             self.templates,
+            self.link_objects,
             self.bare,
             self.source,
         )
+    }
+
+    /// A temp declared bare in the scope around the root as it is allocated (a link
+    /// attribute's `_lv$`, which Babel pushes while the attribute is transformed).
+    pub(crate) fn bare_temp(&mut self, name: &str) {
+        self.bare.push(name.to_owned());
+    }
+
+    /// The name of a static anchor's link-attribute object, registered once per set of entries.
+    pub(crate) fn link_object(&mut self, entries: Vec<(String, String)>) -> String {
+        if let Some((name, _)) = self.link_objects.iter().find(|(_, e)| *e == entries) {
+            return name.clone();
+        }
+        let name = self.names.fresh("_lk$");
+        self.link_objects.push((name.clone(), entries));
+        name
     }
 
     /// Imports the memo helper (when `memoWrapper` is on).
@@ -323,9 +344,14 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         if tag == "option" && select != Select::Unbound {
             return Err(Unsupported::new(element.span, "SSR option").into());
         }
-        let attributes = attrs::plan(element)?;
+        let (attributes, link_claim) = attrs::plan(element)?;
+        // A link-claim anchor's link attributes, as its link hole reads them.
+        let mut links = link_claim.then(Vec::new);
         for attribute in &attributes {
-            attrs::append(self, tag, attribute, parts)?;
+            attrs::append(self, tag, attribute, parts, links.as_mut())?;
+        }
+        if let Some(entries) = links {
+            attrs::link_claim(self, element.span, entries, parts);
         }
         parts.push_str(">");
         if solid_html::is_void_element(tag) {

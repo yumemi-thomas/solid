@@ -18,8 +18,8 @@ use solid_plan::{Confident, ConfidentValue, ExprRef, Fold, ObjectKey, ObjectValu
 use crate::condition::{hoisted_condition_value, memo_thunk};
 use crate::escape::{Escaper, Literals};
 use crate::{
-    Attribute, AttributeForm, ChildForm, ChildValue, Init, Layout, NodeLayout, RootLayout,
-    TemplateLayout, Value, build_component, helper_rank,
+    Attribute, AttributeForm, ChildForm, ChildValue, Init, Layout, LinkEntry, NodeLayout,
+    RootLayout, TemplateLayout, Value, build_component, helper_rank,
 };
 
 /// A root's value, and the temps it assigns first (`name = init`), in order: declared before
@@ -618,6 +618,7 @@ fn attribute_value<'a>(cx: &mut Cx<'_, 'a>, attribute: &Attribute<'_>) -> Expres
             if let Some(object) = object {
                 value = fold_object(ast, value, object);
             }
+            let mut value = link_assignment(ast, span, attribute.link.as_deref(), value);
             cx.escaper.escape(&mut value, true, Literals::Top);
             call_with(
                 ast,
@@ -669,9 +670,31 @@ fn attribute_value<'a>(cx: &mut Cx<'_, 'a>, attribute: &Attribute<'_>) -> Expres
             )
         }
         AttributeForm::Quoted(value) => {
-            let mut value = cx.sources.take(*value);
+            let value = cx.sources.take(*value);
+            // A link attribute's template literal is escaped whole, as the value it assigns.
+            let mut value = link_assignment(ast, span, attribute.link.as_deref(), value);
             cx.escaper.escape(&mut value, true, Literals::Top);
             value
+        }
+        AttributeForm::LinkClaim { hoisted, entries } => {
+            let object = match hoisted {
+                Some(name) => identifier(ast, span, name),
+                None => Expression::new_object_expression(
+                    span,
+                    ArenaVec::from_iter_in(
+                        entries.iter().map(|(key, entry)| {
+                            let value = match entry {
+                                LinkEntry::Static(text) => string(ast, span, text),
+                                LinkEntry::Temp(temp) => identifier(ast, span, temp),
+                            };
+                            build_component::property(ast, span, key, value)
+                        }),
+                        ast,
+                    ),
+                    ast,
+                ),
+            };
+            call_with(ast, span, "_$ssrLinkClaim", [object])
         }
         AttributeForm::StyleSpread { value, object } => {
             let value = fold_object(ast, cx.sources.take(*value), object);
@@ -689,6 +712,29 @@ fn attribute_value<'a>(cx: &mut Cx<'_, 'a>, attribute: &Attribute<'_>) -> Expres
             let value = fold_object(ast, cx.sources.take(*value), object);
             class_object(ast, span, value, object, &mut cx.escaper)
         }
+    }
+}
+
+/// `temp = value` for a link-claim anchor's link attribute, its value as it is otherwise.
+fn link_assignment<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    temp: Option<&str>,
+    value: Expression<'a>,
+) -> Expression<'a> {
+    match temp {
+        Some(temp) => Expression::new_assignment_expression(
+            span,
+            AssignmentOperator::Assign,
+            AssignmentTarget::AssignmentTargetIdentifier(IdentifierReference::boxed(
+                span,
+                Ident::from_str_in(temp, ast),
+                ast,
+            )),
+            value,
+            ast,
+        ),
+        None => value,
     }
 }
 
@@ -1199,6 +1245,20 @@ pub fn build_prelude<'a>(
         };
         let name = Ident::from_str_in(&template.name, ast).as_str();
         statements.push(var_declaration(ast, span, [(name, Some(init))]));
+    }
+    for (name, entries) in &layout.link_objects {
+        let object = Expression::new_object_expression(
+            span,
+            ArenaVec::from_iter_in(
+                entries.iter().map(|(key, value)| {
+                    build_component::property(ast, span, key, string(ast, span, value))
+                }),
+                ast,
+            ),
+            ast,
+        );
+        let name = Ident::from_str_in(name, ast).as_str();
+        statements.push(var_declaration(ast, span, [(name, Some(object))]));
     }
     statements.extend(shapes);
     statements

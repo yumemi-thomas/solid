@@ -252,6 +252,18 @@ pub enum ChildForm<'p> {
 pub struct Attribute<'p> {
     pub span: Span,
     pub form: AttributeForm<'p>,
+    /// A link-claim anchor's dynamic link attribute: the temp its value is assigned to as it is
+    /// evaluated (`_lv$ = value`), which the anchor's link hole reads.
+    pub link: Option<String>,
+}
+
+/// A link attribute of a link-claim anchor, as its link hole reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkEntry {
+    /// The string the attribute carries (a bare one's is empty).
+    Static(String),
+    /// The temp its hole assigns.
+    Temp(String),
 }
 
 #[derive(Debug)]
@@ -295,13 +307,21 @@ pub enum AttributeForm<'p> {
         value: ExprRef,
         object: &'p ObjectValue,
     },
+    /// `_$ssrLinkClaim(_lk$N)` for an anchor whose link attributes are static (their object
+    /// hoisted, one per set of entries), else `_$ssrLinkClaim({ href: _lv$, … })`.
+    LinkClaim {
+        hoisted: Option<String>,
+        entries: Vec<(String, LinkEntry)>,
+    },
 }
 
 impl AttributeForm<'_> {
     /// Between the quotes of a written ` key="…"` (else the whole attribute).
     pub fn quoted(&self) -> bool {
         match self {
-            AttributeForm::Escaped { .. } | AttributeForm::Nullable { .. } => false,
+            AttributeForm::Escaped { .. }
+            | AttributeForm::Nullable { .. }
+            | AttributeForm::LinkClaim { .. } => false,
             AttributeForm::Quoted(_)
             | AttributeForm::StyleObject { .. }
             | AttributeForm::StyleSpread { .. }
@@ -335,6 +355,9 @@ pub(crate) fn register(
 pub struct Layout<'p> {
     pub roots: FxHashMap<RootKey, RootLayout<'p>>,
     pub templates: Vec<Template>,
+    /// The link-attribute objects of static link-claim anchors, deduplicated on their entries:
+    /// `var _lk$N = { href: "/a" };` after the templates.
+    pub link_objects: Vec<(String, Vec<(String, String)>)>,
     /// Each `const _self$ = this;` and where it goes.
     pub captures: Vec<solid_plan::Capture>,
     /// The `_self$` each captured `this` is written as, by node.
@@ -423,6 +446,7 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
             self.names,
             self.imports,
             &mut self.layout.templates,
+            &mut self.layout.link_objects,
             &mut bare,
             self.source,
         );

@@ -214,6 +214,7 @@ fn hoisted_condition(
 /// `attribute_value`: the value inside its helper call (or between its quotes).
 fn attribute_value(attribute: &Attribute<'_>) -> Out {
     let value = match &attribute.form {
+        AttributeForm::LinkClaim { .. } => return Out::Seq(vec![Out::none()]),
         AttributeForm::Escaped { value, .. }
         | AttributeForm::Nullable { value, .. }
         | AttributeForm::Quoted(value)

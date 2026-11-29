@@ -735,6 +735,15 @@ fn key<'a>(ast: &AstBuilder<'a>, span: Span, name: &str, identifier: bool) -> Pr
 }
 
 /// `name: value`.
+pub(crate) fn property<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    name: &str,
+    value: Expression<'a>,
+) -> ObjectPropertyKind<'a> {
+    init_property(ast, span, name, value)
+}
+
 fn init_property<'a>(
     ast: &AstBuilder<'a>,
     span: Span,

@@ -457,6 +457,15 @@ takes its `_v$`, and escaped unless the element's text is raw. A component `ref`
 an expression (`ref`, `ref="x"`) is a prop as written in the plan (`PropEntry::is_literal_ref`):
 SSR passes it, the DOM's ref protocol drops it.
 
+A link-claim anchor (Babel's `isLinkClaimCandidate` on the planned attributes) gets one hole
+after its attributes: `_$ssrLinkClaim(_lk$N)` when its link attributes (`href`, `target`, `rel`,
+`download`, `link`, `aria-current`) are static, their object registered once per set of entries
+and declared after the templates; otherwise each dynamic one is assigned, as its hole evaluates
+it, to a `_lv$` declared bare where the root's in-place temps are (pushed as it is allocated, so
+before its template's temps), and the hole is `_$ssrLinkClaim({ href: _lv$, … })`, behind a
+groupable thunk when one of them reads something reactive. A link attribute's template literal is
+escaped whole, as the value it assigns.
+
 The props object builders (`build_component.rs`) mirror `solid_emit_dom`'s rather than share a
 crate with it: a crate below both emitters would turn the DOM's small builders into cross-crate
 calls on its hot path (the workspace builds without LTO), and the universal emitter, the third
@@ -508,7 +517,7 @@ Also refused: a nested template of one part with temps (a ref) where escaping ma
 which legacy writes as its name and drops the temps; one dynamic component child wrapped without
 a memo helper, whose getter takes the body of any call with a function first argument; child
 properties and the `children` attribute, textarea values, bound selects and options outside
-them, link-claim anchors, spreads, and `hydratable`; under `hoistProps`, a component ref (whose
+them, spreads, and `hydratable`; under `hoistProps`, a component ref (whose
 ref method reads `Array.isArray`) in a module with a binding named `Array`. A spread on a native element is
 refused before analysis: the plan's syntactic precheck reports the first one it walks past
 (`Prechecked::native_spread`, a fact about the syntax, not a mode decision), and the SSR pipeline
