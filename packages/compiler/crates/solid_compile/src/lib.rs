@@ -6,7 +6,8 @@
 use oxc_allocator::Allocator;
 pub use solid_kernel::Diagnostic;
 use solid_kernel::{Diagnostics, Document, SourceType};
-use solid_passes::{Lazy, Pass, PassCx};
+pub use solid_passes::Bundler;
+use solid_passes::{Lazy, Pass, PassCx, Refresh};
 use solid_semantic::{Needs, Options};
 
 pub struct Output {
@@ -24,6 +25,7 @@ enum WhenUnchanged {
 
 struct Run<'p> {
     passes: &'p [&'p dyn Pass],
+    analysis: Options<'p>,
     source_type: SourceType,
     source_map: bool,
     when_unchanged: WhenUnchanged,
@@ -37,7 +39,7 @@ fn run(source: &str, path: &str, run: Run<'_>) -> Result<Output, Diagnostic> {
         .passes
         .iter()
         .fold(Needs::default(), |needs, pass| needs | pass.needs());
-    let facts = solid_semantic::analyze(&module, needs, &Options::default());
+    let facts = solid_semantic::analyze(&module, needs, &run.analysis);
     let mut diagnostics = Diagnostics::default();
     let mut cx = PassCx::new(&allocator, &facts, &mut diagnostics);
     for pass in run.passes {
@@ -88,7 +90,48 @@ pub fn transform_lazy(source: &str, options: &LazyOptions<'_>) -> Result<Output,
         filename,
         Run {
             passes: &[&Lazy],
+            analysis: Options::default(),
             source_type: solid_syntax::lenient_source_type(filename),
+            source_map: options.source_map,
+            when_unchanged: WhenUnchanged::ReturnSource,
+        },
+    )
+}
+
+pub struct RefreshOptions<'o> {
+    /// Names the module in `location` metadata (relative to the working directory) and the
+    /// source map; without one there are no locations.
+    pub filename: Option<&'o str>,
+    pub bundler: Bundler,
+    pub fix_render: bool,
+    pub granular: bool,
+    /// The runtime module, `solid-refresh` by default (`solid-js/refresh` ships the same ABI).
+    pub import_source: Option<&'o str>,
+    pub source_map: bool,
+}
+
+/// The solid-refresh HMR pass on its own (`transformRefresh`).
+pub fn transform_refresh(source: &str, options: &RefreshOptions<'_>) -> Result<Output, Diagnostic> {
+    let refresh = Refresh {
+        bundler: options.bundler,
+        fix_render: options.fix_render,
+        granular: options.granular,
+        location_base: options
+            .filename
+            .map(|filename| solid_kernel::location::relative_path(None, filename)),
+        import_source: options.import_source.unwrap_or("solid-refresh").to_owned(),
+    };
+    let path = options.filename.unwrap_or("module.tsx");
+    run(
+        source,
+        path,
+        Run {
+            passes: &[&refresh],
+            analysis: Options {
+                refresh: refresh.analysis(),
+                ..Options::default()
+            },
+            source_type: solid_syntax::lenient_source_type(path),
             source_map: options.source_map,
             when_unchanged: WhenUnchanged::ReturnSource,
         },

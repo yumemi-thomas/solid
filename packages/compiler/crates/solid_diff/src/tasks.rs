@@ -33,6 +33,7 @@ pub const LEGACY: Exports = Exports {
 /// The rebuild: ported exports from the rebuilt pipeline, the rest still legacy.
 pub const REBUILT: Exports = Exports {
     lazy: |code, options| solidjs_compiler::rebuilt::transform_lazy(&code, options.as_ref()),
+    refresh: |code, options| solidjs_compiler::rebuilt::transform_refresh(&code, options.as_ref()),
     ..LEGACY
 };
 
@@ -289,6 +290,13 @@ pub fn all_tasks() -> Vec<Task> {
         task(
             "refresh/source-map",
             TaskKind::Refresh(|o| o.source_map = Some(true)),
+        ),
+        task(
+            "refresh/no-filename",
+            TaskKind::Refresh(|o| {
+                o.filename = None;
+                o.source_map = Some(true);
+            }),
         ),
         task(
             "server-fn/server",

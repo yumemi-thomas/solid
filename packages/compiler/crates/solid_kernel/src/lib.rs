@@ -1,6 +1,9 @@
 //! Documents, spans, diagnostics and printing: the vocabulary every other crate shares. It knows
 //! nothing about Solid.
 
+pub mod hash;
+pub mod location;
+
 pub use oxc_span::{SourceType, Span};
 
 /// One source file.

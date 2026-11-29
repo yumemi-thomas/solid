@@ -116,3 +116,43 @@ fn rebuilt_lazy_rewrites_real_inputs() {
         );
     }
 }
+
+/// The rebuilt `refresh` export is exercised: under every option variant it rewrites real
+/// inputs (registrations, render fixes, reloads), and agrees with legacy on each of them.
+#[test]
+fn rebuilt_refresh_rewrites_real_inputs() {
+    let inputs = solid_diff::inputs::discover();
+    for task in all_tasks()
+        .into_iter()
+        .filter(|t| t.name.starts_with("refresh/"))
+    {
+        let mut rewritten = 0;
+        let mut errors = 0;
+        for input in inputs.iter().filter(|input| task.applies_to(input)) {
+            let rebuilt = solid_diff::Rebuilt.run(&task, input);
+            assert_eq!(
+                rebuilt,
+                Legacy.run(&task, input),
+                "{} on {:?}",
+                task.name,
+                input.path
+            );
+            if rebuilt.error.is_some() {
+                errors += 1;
+            } else if rebuilt.code != input.source {
+                rewritten += 1;
+            }
+        }
+        // `esm` and `webpack5` are not bundlers the pass knows: every input is the same error.
+        if matches!(task.name.as_str(), "refresh/esm" | "refresh/webpack5") {
+            assert_eq!(rewritten, 0, "{}", task.name);
+            assert!(errors > 1_000, "{}: only {errors} errors", task.name);
+        } else {
+            assert!(
+                rewritten >= 1_000,
+                "{}: only {rewritten} inputs rewritten",
+                task.name
+            );
+        }
+    }
+}

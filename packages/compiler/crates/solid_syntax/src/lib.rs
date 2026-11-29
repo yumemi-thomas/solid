@@ -3,6 +3,8 @@
 //! This is the only crate that reads source bytes. Questions that need the text around a node,
 //! such as "is this expression preceded by a `/*@static*/` comment", are answered here.
 
+pub mod babel;
+
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{Comment, Program};
 use oxc_parser::{ParseOptions, Parser};

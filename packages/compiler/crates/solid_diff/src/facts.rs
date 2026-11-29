@@ -148,6 +148,7 @@ fn compare_input(
             Needs::JSX,
             &Options {
                 static_marker: marker,
+                ..Options::default()
             },
         );
         let jsx = facts.jsx();

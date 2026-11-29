@@ -118,7 +118,25 @@ pub fn transform_refresh(
     code: String,
     options: Option<TransformRefreshOptions>,
 ) -> Result<TransformResult> {
-    solid_legacy::transform_refresh(code, options)
+    let filename = options.as_ref().and_then(|o| o.filename.clone());
+    route(
+        "transformRefresh",
+        filename.as_deref(),
+        || rebuilt::transform_refresh(&code, options.as_ref()),
+        || solid_legacy::transform_refresh(code.clone(), options.as_ref().map(clone_refresh)),
+    )
+}
+
+fn clone_refresh(options: &TransformRefreshOptions) -> TransformRefreshOptions {
+    TransformRefreshOptions {
+        filename: options.filename.clone(),
+        bundler: options.bundler.clone(),
+        fix_render: options.fix_render,
+        granular: options.granular,
+        jsx: options.jsx,
+        import_source: options.import_source.clone(),
+        source_map: options.source_map,
+    }
 }
 
 /// The `sourceNames.primitives` pass — names `createSignal`/`createMemo`/
