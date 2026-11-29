@@ -13,6 +13,8 @@ pub mod refresh;
 pub use jsx::{Dynamic, JsxFacts};
 pub use lazy::{LazySite, LazySites};
 pub use refresh::{Component, RefreshFacts, RefreshMode, RefreshOptions, Registration, Signature};
+pub mod source_names;
+pub use source_names::{OptionsSlot, SourceName, SourceNames};
 
 /// Which facts a caller needs. Analysis computes only these (and what they depend on).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,6 +25,7 @@ impl Needs {
     pub const JSX: Self = Self(2);
     pub const LAZY: Self = Self(4);
     pub const REFRESH: Self = Self(8);
+    pub const SOURCE_NAMES: Self = Self(32);
 
     pub fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
@@ -56,6 +59,7 @@ pub struct Facts {
     jsx: Option<JsxFacts>,
     lazy: Option<LazySites>,
     refresh: Option<RefreshFacts>,
+    source_names: Option<SourceNames>,
 }
 
 impl Facts {
@@ -76,6 +80,12 @@ impl Facts {
             .as_ref()
             .expect("analysis was not asked for Needs::REFRESH")
     }
+
+    pub fn source_names(&self) -> &SourceNames {
+        self.source_names
+            .as_ref()
+            .expect("analysis was not asked for Needs::SOURCE_NAMES")
+    }
 }
 
 /// Computes the facts `needs` asks for. Scopes are always built: every other fact reads them.
@@ -94,10 +104,14 @@ pub fn analyze(module: &Module<'_>, needs: Needs, options: &Options<'_>) -> Fact
     let refresh = needs
         .contains(Needs::REFRESH)
         .then(|| refresh::analyze(module, &scoping, &options.refresh));
+    let source_names = needs
+        .contains(Needs::SOURCE_NAMES)
+        .then(|| source_names::analyze(&module.program, &scoping));
     Facts {
         scoping,
         jsx,
         lazy,
         refresh,
+        source_names,
     }
 }

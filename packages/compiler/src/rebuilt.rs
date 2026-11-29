@@ -1,7 +1,9 @@
 //! The rebuilt pipeline behind the napi option and result types.
 
 use napi::{Error, Result};
-use solid_legacy::{TransformLazyOptions, TransformRefreshOptions, TransformResult};
+use solid_legacy::{
+    TransformLazyOptions, TransformRefreshOptions, TransformResult, TransformSourceNamesOptions,
+};
 
 fn to_napi(output: solid_compile::Output) -> TransformResult {
     TransformResult {
@@ -56,6 +58,21 @@ pub fn transform_refresh(
         source_map: options.and_then(|o| o.source_map).unwrap_or(false),
     };
     solid_compile::transform_refresh(code, &options)
+        .map(to_napi)
+        .map_err(error)
+}
+
+pub fn transform_source_names(
+    code: &str,
+    options: Option<&TransformSourceNamesOptions>,
+) -> Result<TransformResult> {
+    let options = solid_compile::SourceNamesOptions {
+        filename: options.and_then(|o| o.filename.as_deref()),
+        locations: options.and_then(|o| o.locations).unwrap_or(true),
+        root: options.and_then(|o| o.root.as_deref()),
+        source_map: options.and_then(|o| o.source_map).unwrap_or(false),
+    };
+    solid_compile::transform_source_names(code, &options)
         .map(to_napi)
         .map_err(error)
 }

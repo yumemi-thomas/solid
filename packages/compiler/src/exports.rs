@@ -149,7 +149,27 @@ pub fn transform_source_names(
     code: String,
     options: Option<TransformSourceNamesOptions>,
 ) -> Result<TransformResult> {
-    solid_legacy::transform_source_names(code, options)
+    let filename = options.as_ref().and_then(|o| o.filename.clone());
+    route(
+        "transformSourceNames",
+        filename.as_deref(),
+        || rebuilt::transform_source_names(&code, options.as_ref()),
+        || {
+            solid_legacy::transform_source_names(
+                code.clone(),
+                options.as_ref().map(clone_source_names),
+            )
+        },
+    )
+}
+
+fn clone_source_names(options: &TransformSourceNamesOptions) -> TransformSourceNamesOptions {
+    TransformSourceNamesOptions {
+        filename: options.filename.clone(),
+        locations: options.locations,
+        root: options.root.clone(),
+        source_map: options.source_map,
+    }
 }
 
 #[napi]

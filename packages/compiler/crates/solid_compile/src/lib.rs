@@ -7,7 +7,7 @@ use oxc_allocator::Allocator;
 pub use solid_kernel::Diagnostic;
 use solid_kernel::{Diagnostics, Document, SourceType};
 pub use solid_passes::Bundler;
-use solid_passes::{Lazy, Pass, PassCx, Refresh};
+use solid_passes::{Lazy, Pass, PassCx, Refresh, SourceNames};
 use solid_semantic::{Needs, Options};
 
 pub struct Output {
@@ -134,6 +134,52 @@ pub fn transform_refresh(source: &str, options: &RefreshOptions<'_>) -> Result<O
             source_type: solid_syntax::lenient_source_type(path),
             source_map: options.source_map,
             when_unchanged: WhenUnchanged::ReturnSource,
+        },
+    )
+}
+
+pub struct SourceNamesOptions<'o> {
+    /// Decides the dialect and names the file in `loc` and in the map. Without one, no `loc`.
+    pub filename: Option<&'o str>,
+    /// Write each call's `loc` after its `name`.
+    pub locations: bool,
+    /// The directory `loc` paths are relative to; the working directory when `None`.
+    pub root: Option<&'o str>,
+    pub source_map: bool,
+}
+
+/// The reactive-primitive naming pass on its own (`transformSourceNames`).
+pub fn transform_source_names(
+    source: &str,
+    options: &SourceNamesOptions<'_>,
+) -> Result<Output, Diagnostic> {
+    // Nothing can import a primitive: return the input without parsing it.
+    if !solid_semantic::source_names::PRIMITIVE_SOURCES
+        .iter()
+        .any(|module| source.contains(module))
+    {
+        return Ok(Output {
+            code: source.to_owned(),
+            map: None,
+            diagnostics: Vec::new(),
+        });
+    }
+    let location_base = options
+        .filename
+        .filter(|_| options.locations)
+        .map(|filename| solid_kernel::location::relative_path(options.root, filename));
+    let path = options.filename.unwrap_or("input.tsx");
+    run(
+        source,
+        path,
+        Run {
+            passes: &[&SourceNames {
+                location_base: location_base.as_deref(),
+            }],
+            source_type: solid_syntax::lenient_source_type(path),
+            source_map: options.source_map,
+            when_unchanged: WhenUnchanged::ReturnSource,
+            analysis: Options::default(),
         },
     )
 }

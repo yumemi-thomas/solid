@@ -15,7 +15,10 @@ pub mod lazy;
 pub mod refresh;
 
 pub use lazy::Lazy;
+pub mod source_names;
+
 pub use refresh::{Bundler, Refresh};
+pub use source_names::SourceNames;
 
 pub trait Pass {
     fn name(&self) -> &'static str;
