@@ -553,6 +553,13 @@ module whose frontend fails returns legacy's exact message; any successful TSRX 
 `ssr/lazyDestructuring`, `ssr/lazyScopes`) in every ported task, plus the parse and semantic
 error probes.
 
+Open before S2 starts: where the frontend code lives. Its error path needs legacy's engine
+call and diagnostic formatting (`tsrx/mod.rs`), the tape walker (`tape.rs`, 206 lines) and the
+semantic IR (`semantic.rs`, 1,261 lines), whose walk raises the lazy-destructuring error after
+other checks in tape order. Option (c) moves them rather than copying them, which means legacy
+would import them from a shared crate (as decided for `solid_style`); legacy is frozen as the
+oracle meanwhile, so this needs the same kind of decision before S2.
+
 **S3: control flow (option (c) without templates or styles).** Code blocks, `@if` chains,
 `@for`, `@switch` and `@try`. It refuses:
 
