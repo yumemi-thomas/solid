@@ -8,6 +8,7 @@
 //! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task, and why `jsx/dom`, `jsx/ssr` and `jsx/ssr/hoist-props-off` fall back
 //! solid-diff --bench [--task <prefix>] [--plain]                      # time rebuilt vs legacy `transform` where the rebuild compiles
 //! solid-diff --try <file> [--task <prefix>]                          # legacy's output and the rebuild's verdict, per DOM task
+//! solid-diff --errors                                                # errors by kind: raised by the rebuild, or left to legacy
 //! ```
 //!
 //! `--inputs-from <file>` keeps only the inputs whose paths the file lists, one per line;
@@ -244,6 +245,37 @@ fn main() -> ExitCode {
             && report.props_disagreed.is_empty()
             && report.props_unanswered.is_empty()
         {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
+    if args.iter().any(|arg| arg == "--errors") {
+        let report = solid_diff::errors::error_parity(&inputs, &tasks, threads);
+        println!(
+            "errors: {} raised by the rebuild and equal to legacy's, {} left to legacy (refused modules, the typecheck projection), {} different",
+            report.rebuilt(),
+            report.fallback(),
+            report.differed()
+        );
+        println!(
+            "{:>7} {:>8} {:>6}  kind (task families) e.g.",
+            "rebuilt", "fallback", "differ"
+        );
+        let mut classes: Vec<_> = report.classes.iter().collect();
+        classes.sort_by_key(|(_, class)| std::cmp::Reverse((class.rebuilt, class.fallback)));
+        for (kind, class) in classes {
+            println!(
+                "{:>7} {:>8} {:>6}  {kind} ({})  e.g. {}",
+                class.rebuilt,
+                class.fallback,
+                class.differed,
+                class.families.join(","),
+                class.example.chars().take(100).collect::<String>()
+            );
+        }
+        return if report.differed() == 0 {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE

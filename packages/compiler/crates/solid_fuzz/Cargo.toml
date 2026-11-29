@@ -1,0 +1,22 @@
+[package]
+name = "solid_fuzz"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "Generates and mutates JSX modules, and checks that the rebuild matches legacy byte for byte or refuses."
+
+[features]
+# The comparison needs the harness, which links legacy and the napi layer. Without it (the
+# workspace's `--no-default-features` runs) only the generator builds, so this crate does not
+# turn the host's `node` feature back on.
+default = ["harness"]
+harness = ["dep:solid_diff"]
+
+[dependencies]
+solid_diff = { path = "../solid_diff", optional = true }
+
+[[bin]]
+name = "solid-fuzz"
+path = "src/main.rs"
+required-features = ["harness"]
