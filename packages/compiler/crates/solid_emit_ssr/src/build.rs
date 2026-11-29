@@ -16,7 +16,10 @@ use solid_kernel::Imports;
 use solid_plan::{Confident, ConfidentValue, ExprRef, Fold, ObjectKey, ObjectValue};
 
 use crate::escape::{Escaper, Literals};
-use crate::{Attribute, AttributeForm, Init, Layout, NodeLayout, RootLayout, Value, helper_rank};
+use crate::{
+    Attribute, AttributeForm, Init, Layout, NodeLayout, RootLayout, TemplateLayout, Value,
+    build_component, helper_rank,
+};
 
 /// A root's value, and the temps it assigns first (`name = init`), in order: declared before
 /// its statement in a statement position, else assigned in a sequence before the value and
@@ -24,6 +27,9 @@ use crate::{Attribute, AttributeForm, Init, Layout, NodeLayout, RootLayout, Valu
 pub struct Built<'a> {
     pub value: Expression<'a>,
     pub temps: Vec<(&'a str, Expression<'a>)>,
+    /// The temps of the templates lowered in place inside the root, declared bare in the scope
+    /// around it (before the root's own, which a root in an expression declares there too).
+    pub bare: Vec<&'a str>,
     /// The root's span, which the declarations and assignments carry.
     pub span: Span,
     /// When the root was lowered.
@@ -33,27 +39,7 @@ pub struct Built<'a> {
 impl<'a> Built<'a> {
     /// The value in an expression: `(a = init, …, value)`, its temps declared elsewhere.
     pub fn in_place(self, ast: &AstBuilder<'a>) -> Expression<'a> {
-        if self.temps.is_empty() {
-            return self.value;
-        }
-        let span = self.span;
-        let mut expressions = ArenaVec::with_capacity_in(self.temps.len() + 1, ast);
-        for (name, init) in self.temps {
-            let target = AssignmentTarget::AssignmentTargetIdentifier(IdentifierReference::boxed(
-                span,
-                Ident::from_str_in(name, ast),
-                ast,
-            ));
-            expressions.push(Expression::new_assignment_expression(
-                span,
-                AssignmentOperator::Assign,
-                target,
-                init,
-                ast,
-            ));
-        }
-        expressions.push(self.value);
-        Expression::new_sequence_expression(span, expressions, ast)
+        sequence(ast, self.span, self.temps, self.value)
     }
 
     /// The temps as one `var a = init, …;` before the root's statement.
@@ -70,33 +56,81 @@ impl<'a> Built<'a> {
     }
 }
 
-/// What building needs beside the layout: the module the helpers come from, and the imports,
-/// for `_$escape`, which escaping requests as it wraps.
+/// `(a = init, …, value)`, or the value alone without temps.
+pub(crate) fn sequence<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    temps: Vec<(&'a str, Expression<'a>)>,
+    value: Expression<'a>,
+) -> Expression<'a> {
+    if temps.is_empty() {
+        return value;
+    }
+    let mut expressions = ArenaVec::with_capacity_in(temps.len() + 1, ast);
+    for (name, init) in temps {
+        let target = AssignmentTarget::AssignmentTargetIdentifier(IdentifierReference::boxed(
+            span,
+            Ident::from_str_in(name, ast),
+            ast,
+        ));
+        expressions.push(Expression::new_assignment_expression(
+            span,
+            AssignmentOperator::Assign,
+            target,
+            init,
+            ast,
+        ));
+    }
+    expressions.push(value);
+    Expression::new_sequence_expression(span, expressions, ast)
+}
+
+/// What building needs beside the layout: the module the helpers come from, the imports (for
+/// `_$escape`, which escaping requests as it wraps), and the memo helper's local name.
 pub struct Builder<'b, 'a> {
     pub ast: &'b AstBuilder<'a>,
     pub imports: &'b mut Imports,
     pub module_name: &'b str,
+    /// `_$memo` (after the configured name); `None` when `memoWrapper` is off.
+    pub memo: Option<&'b str>,
+}
+
+/// What building one root reads and writes.
+pub(crate) struct Cx<'c, 'a> {
+    pub(crate) ast: &'c AstBuilder<'a>,
+    pub(crate) sources: Sources<'a>,
+    pub(crate) escaper: Escaper<'c, 'a>,
+    pub(crate) memo: Option<&'c str>,
 }
 
 /// Builds a laid-out root, moving its hole expressions out of `root` (its JSX).
 pub fn build_node<'a>(
     builder: &mut Builder<'_, 'a>,
-    node: &NodeLayout<'_>,
+    layout: &RootLayout<'_>,
     root: &mut Expression<'a>,
 ) -> Built<'a> {
-    let mut sources = Sources {
-        expressions: take_sources(root, builder.ast),
+    let ast = builder.ast;
+    let mut cx = Cx {
+        ast,
+        sources: Sources {
+            expressions: take_sources(root, ast),
+        },
+        escaper: Escaper {
+            ast,
+            wrapped: false,
+        },
+        memo: builder.memo,
     };
-    let mut escaper = Escaper {
-        ast: builder.ast,
-        wrapped: false,
-    };
-    let built = match node {
-        NodeLayout::Template(layout) => {
-            build_template(builder.ast, layout, &mut sources, &mut escaper)
+    let (value, temps) = match &layout.node {
+        NodeLayout::Template(template) => build_template(&mut cx, template),
+        NodeLayout::Component(component) => {
+            (build_component::component(&mut cx, component), Vec::new())
+        }
+        NodeLayout::Fragment(fragment) => {
+            (build_component::fragment(&mut cx, fragment), Vec::new())
         }
     };
-    if escaper.wrapped {
+    if cx.escaper.wrapped {
         builder.imports.request(
             helper_rank("escape"),
             builder.module_name,
@@ -104,16 +138,26 @@ pub fn build_node<'a>(
             "_$escape",
         );
     }
-    built
+    Built {
+        value,
+        temps,
+        bare: layout
+            .bare
+            .iter()
+            .map(|name| Ident::from_str_in(name, ast).as_str())
+            .collect(),
+        span: root.span(),
+        order: layout.order,
+    }
 }
 
 /// A root's container expressions, moved out of its JSX, by node.
-struct Sources<'a> {
+pub(crate) struct Sources<'a> {
     expressions: FxHashMap<NodeId, Expression<'a>>,
 }
 
 impl<'a> Sources<'a> {
-    fn take(&mut self, value: ExprRef) -> Expression<'a> {
+    pub(crate) fn take(&mut self, value: ExprRef) -> Expression<'a> {
         self.expressions
             .remove(&value.0)
             .expect("every runtime value was taken from the root")
@@ -156,13 +200,22 @@ fn take_sources<'a>(
     take.sources
 }
 
-/// `_$ssr(_tmpl$N, ...values)` (values only for a template of several parts), after its temps.
+/// A template lowered in place: `(a = init, …, _$ssr(...))`.
+pub(crate) fn template_in_place<'a>(
+    cx: &mut Cx<'_, 'a>,
+    layout: &TemplateLayout<'_>,
+) -> Expression<'a> {
+    let (value, temps) = build_template(cx, layout);
+    sequence(cx.ast, layout.span, temps, value)
+}
+
+/// `_$ssr(_tmpl$N, ...values)` (values only for a template of several parts), and its temps.
+#[allow(clippy::type_complexity)]
 fn build_template<'a>(
-    ast: &AstBuilder<'a>,
-    layout: &RootLayout<'_>,
-    sources: &mut Sources<'a>,
-    escaper: &mut Escaper<'_, 'a>,
-) -> Built<'a> {
+    cx: &mut Cx<'_, 'a>,
+    layout: &TemplateLayout<'_>,
+) -> (Expression<'a>, Vec<(&'a str, Expression<'a>)>) {
+    let ast = cx.ast;
     let span = layout.span;
     // Temps first: they are evaluated, and so their expressions taken, before the values.
     let temps = layout
@@ -176,26 +229,24 @@ fn build_template<'a>(
                     thunk,
                     escape,
                 } => {
-                    let mut value = sources.take(*value);
+                    let mut value = cx.sources.take(*value);
                     if *thunk {
                         value = thunk_of(ast, *span, value);
                     }
                     if *escape {
-                        escaper.escape(&mut value, false, Literals::Top);
+                        cx.escaper.escape(&mut value, false, Literals::Top);
                     }
                     value
                 }
                 Init::Attribute(attribute) => {
-                    let value = attribute_value(ast, attribute, sources, escaper);
+                    let value = attribute_value(cx, attribute);
                     attribute_thunk(ast, attribute, value)
                 }
-                Init::Ref(value) => sources.take(*value),
+                Init::Ref(value) => cx.sources.take(*value),
                 Init::Group(members) => {
                     let bodies = ArenaVec::from_iter_in(
                         members.iter().map(|attribute| {
-                            ArrayExpressionElement::from(attribute_value(
-                                ast, attribute, sources, escaper,
-                            ))
+                            ArrayExpressionElement::from(attribute_value(cx, attribute))
                         }),
                         ast,
                     );
@@ -210,6 +261,13 @@ fn build_template<'a>(
                     )));
                     call(ast, SPAN, "_$ssrGroup", arguments)
                 }
+                Init::Component { layout, escape } => {
+                    let mut value = build_component::component(cx, layout);
+                    if *escape {
+                        cx.escaper.escape(&mut value, false, Literals::Top);
+                    }
+                    value
+                }
             };
             (Ident::from_str_in(&temp.name, ast).as_str(), init)
         })
@@ -220,25 +278,16 @@ fn build_template<'a>(
         for value in &layout.values {
             arguments.push(Argument::from(match value {
                 Value::Temp { name, span } => identifier(ast, *span, name),
-                Value::Attribute(attribute) => attribute_value(ast, attribute, sources, escaper),
+                Value::Attribute(attribute) => attribute_value(cx, attribute),
             }));
         }
     }
-    Built {
-        value: call(ast, span, "_$ssr", arguments),
-        temps,
-        span,
-        order: layout.order,
-    }
+    (call(ast, span, "_$ssr", arguments), temps)
 }
 
 /// An attribute's value as written in place (or as a thunk's body).
-fn attribute_value<'a>(
-    ast: &AstBuilder<'a>,
-    attribute: &Attribute<'_>,
-    sources: &mut Sources<'a>,
-    escaper: &mut Escaper<'_, 'a>,
-) -> Expression<'a> {
+fn attribute_value<'a>(cx: &mut Cx<'_, 'a>, attribute: &Attribute<'_>) -> Expression<'a> {
+    let ast = cx.ast;
     let span = attribute.span;
     match &attribute.form {
         AttributeForm::Escaped {
@@ -246,11 +295,11 @@ fn attribute_value<'a>(
             value,
             object,
         } => {
-            let mut value = sources.take(*value);
+            let mut value = cx.sources.take(*value);
             if let Some(object) = object {
                 value = fold_object(ast, value, object);
             }
-            escaper.escape(&mut value, true, Literals::Top);
+            cx.escaper.escape(&mut value, true, Literals::Top);
             call_with(
                 ast,
                 span,
@@ -263,7 +312,7 @@ fn attribute_value<'a>(
             parameter,
             value,
         } => {
-            let value = sources.take(*value);
+            let value = cx.sources.take(*value);
             let (key, serializer) = if *class {
                 ("class", "_$ssrClassName")
             } else {
@@ -301,25 +350,25 @@ fn attribute_value<'a>(
             )
         }
         AttributeForm::Quoted(value) => {
-            let mut value = sources.take(*value);
-            escaper.escape(&mut value, true, Literals::Top);
+            let mut value = cx.sources.take(*value);
+            cx.escaper.escape(&mut value, true, Literals::Top);
             value
         }
         AttributeForm::StyleSpread { value, object } => {
-            let value = fold_object(ast, sources.take(*value), object);
+            let value = fold_object(ast, cx.sources.take(*value), object);
             call_with(ast, span, "_$ssrStyle", [value])
         }
         AttributeForm::ClassSpread { value, object } => {
-            let value = fold_object(ast, sources.take(*value), object);
+            let value = fold_object(ast, cx.sources.take(*value), object);
             call_with(ast, span, "_$ssrClassName", [value])
         }
         AttributeForm::StyleObject { value, object } => {
-            let value = fold_object(ast, sources.take(*value), object);
-            style_properties(ast, span, value, object, escaper)
+            let value = fold_object(ast, cx.sources.take(*value), object);
+            style_properties(ast, span, value, object, &mut cx.escaper)
         }
         AttributeForm::ClassObject { value, object } => {
-            let value = fold_object(ast, sources.take(*value), object);
-            class_object(ast, span, value, object, escaper)
+            let value = fold_object(ast, cx.sources.take(*value), object);
+            class_object(ast, span, value, object, &mut cx.escaper)
         }
     }
 }
@@ -587,7 +636,11 @@ fn rewrap(mut call: Expression<'_>, span: Span) -> Expression<'_> {
 }
 
 /// `() => { return value; }`, every node spanned `span`.
-fn thunk_of<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>) -> Expression<'a> {
+pub(crate) fn thunk_of<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    value: Expression<'a>,
+) -> Expression<'a> {
     let statements =
         ArenaVec::from_value_in(Statement::new_return_statement(span, Some(value), ast), ast);
     let body = FunctionBody::boxed(span, ArenaVec::new_in(ast), statements, ast);
@@ -626,7 +679,7 @@ fn concise_arrow<'a>(
     )
 }
 
-fn arrow<'a>(
+pub(crate) fn arrow<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     parameters: ArenaVec<'a, FormalParameter<'a>>,
@@ -642,7 +695,7 @@ fn arrow<'a>(
     Expression::new_arrow_function_expression(span, false, None, params, None, body, ast)
 }
 
-fn call<'a>(
+pub(crate) fn call<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     callee: &str,
@@ -658,7 +711,7 @@ fn call<'a>(
     )
 }
 
-fn call_with<'a, const N: usize>(
+pub(crate) fn call_with<'a, const N: usize>(
     ast: &AstBuilder<'a>,
     span: Span,
     callee: &str,

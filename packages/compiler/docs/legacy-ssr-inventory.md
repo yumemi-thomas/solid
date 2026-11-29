@@ -252,6 +252,13 @@ unwrapped from its single-return arrow (3707-3730).
   value written in place, `onclick={() => { f(); }}`, which the deferred walk enters) runs
   `process_statements` itself and takes the pending declaration: legacy declares the temps at the
   top of that function, where the root cannot read them. The rebuild refuses such roots.
+  Correction (slice 3a): the deferred walk enters any function the statement's output holds that
+  was not processed yet, not only source ones. The output of another root of the statement takes
+  the setup too: a thunk of a root lowered in place (`const a = <div>{x}</div>, b =
+  foo(<div>{y()}</div>)`, compiled differently by slice 2 and refused since), a component's getters
+  or ref method (`b = <Comp a={y()} />`), and a function a bare element writes in place, before or
+  after the root. A statement root's temps are in its pending declaration, not in the statement,
+  so nothing in them takes it.
 - Component children are never in statement position: `component_child_depth` is raised in
   1425-1440. Their `var` goes to the scope that is current when the component is lowered: the
   scope around the component root, **not** the children getter the assignment ends up in.
@@ -411,9 +418,10 @@ these steps:
 | call            | **`Comp(props)`**. With `sourceNames.components` it is `_$createComponent(Comp, props, "Tag"[, "loc"])`.                                                                                                                                                                                                                                                                                                                                                                                                                         | 1325-1359                              |
 | callee          | shared `component_callee_expression`: built-ins become `_$Name` with the import registered on first use, member tags are kept, `this` is raw only as the root's tag                                                                                                                                                                                                                                                                                                                                                                 | shared/component_callee.rs:26          |
 | props           | Source order. Namespaced keys are `ns:name`. Valueless is `true`. Strings are decoded. Spreads flush, and a dynamic spread forces `mergeProps`. A getter is used when `is_dynamic(check_tags = true)`: with an inline condition, a zero-argument IIFE body inlined, or setup statements. A JSX attribute value is the error "SSR component JSX attribute values are not implemented yet". | 1150-1290; shared/component_props.rs   |
-| `ref`           | Shared `component_ref_property`: const, function or array passes through. A call becomes `_ref$` setup, which wraps the call in `(() => { var _ref$ = …; return Comp(props); })()`. An lvalue becomes `ref(r$) { var _ref$ = v; … }`. Applies only to expression containers. | 1177-1190, 1360-1370; shared/refs.rs:36 |
+| `ref`           | Shared `component_ref_property`: const, function or array passes through. A call becomes `_ref$` setup, which wraps the call in `(() => { var _ref$ = …; return Comp(props); })()`. An lvalue becomes `ref(r$) { var _ref$ = v; … }`. Applies only to expression containers: `ref` and `ref="x"` are props as written (`ref: true`, `ref: "x"`), which the DOM drops. | 1177-1190, 1360-1370; shared/refs.rs:36 |
 | children        | `component_children_expression` (1373-1564):<br>- text is decoded;<br>- elements and fragments are lowered inline (`component_child_depth`);<br>- a dynamic container (with tags) becomes an inline condition, then `() => v`, or `_$memo(() => v)` when there are several filtered children, or the raw value when there are several and `memoWrapper` is off;<br>- one value-like child stays as it is;<br>- one element or fragment child becomes a function whose body is its value;<br>- several children become an array. | 1373-1564                              |
-| children getter | `get children() { … }`, unwrapping `memo(fn)` or a function to its body, else `return v` (3826-3866), at the coverage-pragma span                                                                                                                                                                                                                                                                                                                                                                                                 | 1300-1324                              |
+| children getter | `get children() { … }`, unwrapping `memo(fn)` or a function to its body, else `return v` (3826-3866), at the coverage-pragma span. The unwrap is by shape: any call whose first argument is a function gives that function's body. | 1300-1324 |
+| children counts | Dynamic children are wrapped by `filterChildren`'s count (`wrap`, 1400), not by the values kept: text that does not start with a line break and trims to nothing counts, so `<Comp> \n{x()}</Comp>` imports the memo for one child whose getter unwraps it. Spans: a dynamic child's thunk and memo carry its container's (the DOM's its expression's), a text prop its attribute's (the DOM's the literal's), a single node child's `return` the node's. | 1385-1404, 1469-1480 |
 | hoistProps      | Every props literal is marked by the element's span (1142), and a spread element's sources by the spread's or element's span (1741, 1778). A literal is rewritten into `new _P$N(captures…, data…)` with shared descriptors when it is inside a function, has a getter, and closes only over constant bindings declared earlier. | ssr/props.rs                           |
 
 ### 5.5 Fragments and expression roots
@@ -769,6 +777,14 @@ Until slice 6, `hydratable` is refused, as DOM does today.
      fragments.
      - `ssr/hoist-props-off` should jump by roughly DOM's slice-3 amount (+1800, to about 2900).
      - The other SSR tasks gain only modules with no hoistable site.
+     - Built: 2023 inputs on `ssr`, `ssr/source-names` and `ssr/source-map` (711 with templates,
+       640 with component calls only; was 1108), 2037 on `ssr/no-wrap-conditionals`, 2969 on
+       `ssr/hoist-props-off` (1051 and 1246) and on the two tasks added for it, with source maps
+       and with source names, which reach the props getters the rebuild compiles only without
+       `hoistProps`. A component whose props have a getter is refused while `hoistProps` is on
+       (968 first fallbacks). Fixed on the way: a statement root's setup that another root of
+       its statement takes (§3.3; slice 2 compiled one shape of it differently, outside the
+       corpus).
    - **3b.** The `hoistProps` post-pass (§10.1). The other SSR tasks should catch up to
      `ssr/hoist-props-off`.
 4. **Nested roots, `<Show>` and `this`.**

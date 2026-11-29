@@ -42,11 +42,13 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
         }
     };
 
+    let memo = options.memo_wrapper.map(|memo| format!("_${memo}"));
     let mut splicer = Splicer {
         builder: Builder {
             ast: &cx.ast,
             imports: &mut imports,
             module_name: options.module_name,
+            memo: memo.as_deref(),
         },
         plans,
         layout: &layout,
@@ -108,7 +110,8 @@ struct Splicer<'a, 'f> {
 }
 
 impl<'a, 'f> Splicer<'a, 'f> {
-    /// Builds the root `expression` is, if it is one, moving its hole expressions out of it.
+    /// Builds the root `expression` is, if it is one, moving its hole expressions out of it;
+    /// the temps of the templates it lowers in place are declared where `Scope.push` puts them.
     fn take(&mut self, expression: &mut Expression<'a>) -> Option<(RootSite, Built<'a>)> {
         let node = match expression {
             Expression::JSXElement(element) => element.node_id(),
@@ -119,7 +122,11 @@ impl<'a, 'f> Splicer<'a, 'f> {
         let layout = self.layout.roots.get(&key)?;
         self.spliced += 1;
         let site = self.plans.root(key).site;
-        Some((site, build_node(&mut self.builder, layout, expression)))
+        let built = build_node(&mut self.builder, layout, expression);
+        for name in &built.bare {
+            self.declare(built.order, name);
+        }
+        Some((site, built))
     }
 
     /// A root's value where it is, its temps declared where `Scope.push` puts them.

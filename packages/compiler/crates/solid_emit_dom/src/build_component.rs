@@ -38,7 +38,8 @@ pub(crate) fn build_component<'a>(
             objects.push(Expression::new_object_expression(span, properties, ast));
         }
     };
-    for prop in &plan.props {
+    // The ref protocol drops a `ref` written without an expression.
+    for prop in plan.props.iter().filter(|prop| !prop.is_literal_ref()) {
         match prop {
             PropEntry::Bare { name, span } => {
                 let value = Expression::new_boolean_literal(*span, true, ast);
@@ -196,7 +197,7 @@ fn build_children<'a>(
                     }
                     None => (Built::value(take(sources, *value), *span), false),
                 },
-                ComponentChild::Spread { value, dynamic } => {
+                ComponentChild::Spread { value, dynamic, .. } => {
                     let (setup, value) = if *dynamic {
                         sources.take_returned(*value)
                     } else {
@@ -244,7 +245,7 @@ fn build_children<'a>(
                         }
                         None => take(sources, *value),
                     },
-                    ComponentChild::Spread { value, dynamic } => {
+                    ComponentChild::Spread { value, dynamic, .. } => {
                         if *dynamic {
                             let (setup, value) = sources.take_returned(*value);
                             memo_child(ast, setup, value, memo)

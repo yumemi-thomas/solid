@@ -74,6 +74,7 @@ impl Builder<'_, '_> {
                 .children
                 .first()
                 .map_or(Span::new(0, 0), GetSpan::span),
+            several_children: filtered_children(&element.children) > 1,
         })
     }
 
@@ -141,7 +142,7 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// One attribute of a component, or `None` for a `ref` the transform drops.
+    /// One attribute of a component, or `None` for a `ref` whose target the transform drops.
     fn prop(&self, attribute: &JSXAttribute<'_>) -> Result<Option<PropEntry>, Unsupported> {
         let name = match &attribute.name {
             JSXAttributeName::Identifier(name) => name.name.to_string(),
@@ -152,10 +153,9 @@ impl Builder<'_, '_> {
         let span = attribute.span;
         let is_ref = name == "ref";
         Ok(match &attribute.value {
-            // `true` and strings are never a ref target.
-            None if is_ref => None,
+            // A `ref` without an expression is no ref target, written as it is (the DOM's ref
+            // protocol drops it).
             None => Some(PropEntry::Bare { name, span }),
-            Some(JSXAttributeValue::StringLiteral(_)) if is_ref => None,
             Some(JSXAttributeValue::StringLiteral(literal)) => {
                 let text = literal
                     .value
@@ -334,6 +334,7 @@ impl Builder<'_, '_> {
                 JSXChild::Spread(spread) => {
                     planned.push(ComponentChild::Spread {
                         value: ExprRef(spread.expression.node_id()),
+                        span: spread.span,
                         dynamic: self.dynamic(&spread.expression)?.is_dynamic(false, false),
                     });
                 }
@@ -437,6 +438,25 @@ pub(crate) fn has_coverage_pragma(source: &str, span: Span) -> bool {
                 .is_some_and(|rest| rest.starts_with(char::is_whitespace))
         })
     })
+}
+
+/// How many children Babel's `filterChildren` keeps: all but empty containers and text that
+/// starts with a line break and is all whitespace.
+fn filtered_children(children: &[JSXChild<'_>]) -> usize {
+    children
+        .iter()
+        .filter(|child| match child {
+            JSXChild::Text(text) => {
+                let raw = text.value.as_str();
+                !(matches!(raw.chars().next(), Some('\r' | '\n'))
+                    && raw.chars().all(char::is_whitespace))
+            }
+            JSXChild::ExpressionContainer(container) => {
+                !matches!(container.expression, JSXExpression::EmptyExpression(_))
+            }
+            JSXChild::Element(_) | JSXChild::Fragment(_) | JSXChild::Spread(_) => true,
+        })
+        .count()
 }
 
 /// The tag as written, for `sourceNames.components`.

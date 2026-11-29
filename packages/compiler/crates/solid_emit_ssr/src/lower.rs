@@ -1,4 +1,4 @@
-//! Lays out one template root: its parts and values, in the order legacy writes them
+//! Lays out one template: its parts and values, in the order legacy writes them
 //! (`ssr_template`), the temps its holes assign, allocating names in legacy's order, and the
 //! compile errors it meets on the way.
 
@@ -10,17 +10,19 @@ use solid_plan::{
 
 use crate::template::Parts;
 use crate::{
-    Attribute, Init, Refusal, RootLayout, SsrEmitter, Temp, Template, Value, attrs, helper_rank,
-    register,
+    Attribute, Init, Refusal, SsrEmitter, Temp, Template, TemplateLayout, Value, attrs,
+    helper_rank, register,
 };
 
-/// The state of laying out one template root, and the module-wide state every root shares.
+/// The state of laying out one template, and the state every template of the module shares.
 pub(crate) struct Lowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) emitter: &'e SsrEmitter<'o>,
     pub(crate) names: &'n mut Names<'t>,
     pub(crate) imports: &'n mut Imports,
     templates: &'n mut Vec<Template>,
-    source: &'e str,
+    /// The temps of the root's templates lowered in place, in the order legacy pushes them.
+    bare: &'n mut Vec<String>,
+    pub(crate) source: &'e str,
     values: Vec<Value<'p>>,
     /// The temps in hoisting order; a group empties the slots of all but its first member.
     temps: Vec<Option<Temp<'p>>>,
@@ -48,6 +50,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         names: &'n mut Names<'t>,
         imports: &'n mut Imports,
         templates: &'n mut Vec<Template>,
+        bare: &'n mut Vec<String>,
         source: &'e str,
     ) -> Self {
         Self {
@@ -55,6 +58,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             names,
             imports,
             templates,
+            bare,
             source,
             values: Vec::new(),
             temps: Vec::new(),
@@ -70,32 +74,92 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             .request(helper_rank(helper), module, helper, &format!("_${helper}"));
     }
 
-    /// Lays out a template root: its markup and holes, the groups of its attribute thunks, then
-    /// `validate` on its markup, then its template's registration.
+    /// A lowering for another template, sharing this one's module state.
+    pub(crate) fn fresh(&mut self) -> Lowering<'e, 'o, '_, 't, 'p> {
+        Lowering::new(
+            self.emitter,
+            self.names,
+            self.imports,
+            self.templates,
+            self.bare,
+            self.source,
+        )
+    }
+
+    /// Imports the memo helper (when `memoWrapper` is on).
+    pub(crate) fn request_memo(&mut self) {
+        let options = self.emitter.options;
+        if let Some(memo) = options.memo_wrapper {
+            self.imports.request(
+                helper_rank("memo"),
+                options.module_name,
+                memo,
+                &format!("_${memo}"),
+            );
+        }
+    }
+
+    /// Lays out a template root at `site`.
     pub(crate) fn root(
-        mut self,
+        self,
         element: &'p Element,
         site: RootSite,
-        order: usize,
-    ) -> Result<RootLayout<'p>, Refusal> {
+    ) -> Result<TemplateLayout<'p>, Refusal> {
+        // Legacy places a statement's setup when the statement is done, and the first function
+        // body its walk enters before (a later declarator's, one in a value written in place,
+        // or one in the output of another root of the statement) takes it instead, declaring
+        // the temps where the root cannot read them.
+        let (function_follows, jsx_beside, elements_beside) = match site {
+            RootSite::VarInit {
+                function_follows,
+                jsx_beside,
+                elements_beside,
+                ..
+            } => (function_follows, jsx_beside, elements_beside),
+            RootSite::Return { .. } => (false, false, false),
+            RootSite::Expression
+            | RootSite::ClassField { .. }
+            | RootSite::ArrowClassField { .. } => return self.template(element),
+        };
+        let mut inline_function = false;
+        let layout = self.template_with(element, &mut inline_function)?;
+        let setup = !layout.temps.is_empty();
+        if setup && (function_follows || inline_function) {
+            return Err(Unsupported::new(element.span, "SSR setup a function body takes").into());
+        }
+        // Another root of the statement: a component's or nested JSX's output, or a function
+        // this root writes in place, which takes a bare element's setup beside it.
+        if (setup && jsx_beside) || (inline_function && elements_beside) {
+            return Err(Unsupported::new(element.span, "SSR setup another root may take").into());
+        }
+        Ok(layout)
+    }
+
+    /// A template lowered in place (a component's or a fragment's element): its temps are
+    /// assigned before its value and declared bare in the scope around the root.
+    pub(crate) fn in_place(&mut self, element: &'p Element) -> Result<TemplateLayout<'p>, Refusal> {
+        let layout = self.fresh().template(element)?;
+        self.bare
+            .extend(layout.temps.iter().map(|temp| temp.name.clone()));
+        Ok(layout)
+    }
+
+    fn template(self, element: &'p Element) -> Result<TemplateLayout<'p>, Refusal> {
+        self.template_with(element, &mut false)
+    }
+
+    /// Lays out a template: its markup and holes, the groups of its attribute thunks, then
+    /// `validate` on its markup, then its template's registration. `inline_function` learns
+    /// whether a value written in place holds a function with a statement body.
+    fn template_with(
+        mut self,
+        element: &'p Element,
+        inline_function: &mut bool,
+    ) -> Result<TemplateLayout<'p>, Refusal> {
         let mut parts = Parts::open(&element.tag);
         self.element(element, &mut parts, Select::None)?;
         self.group();
-        // Legacy places a statement's setup when the statement is done, and the first function
-        // body its walk enters before (a later declarator's, or one in a value written in
-        // place) takes it instead, declaring the temps where the root cannot read them.
-        let statement_function = match site {
-            RootSite::VarInit {
-                function_follows, ..
-            } => function_follows || self.inline_function,
-            RootSite::Return { .. } => self.inline_function,
-            RootSite::Expression
-            | RootSite::ClassField { .. }
-            | RootSite::ArrowClassField { .. } => false,
-        };
-        if statement_function && !self.temps.is_empty() {
-            return Err(Unsupported::new(element.span, "SSR setup a function body takes").into());
-        }
+        *inline_function = self.inline_function;
         if self.emitter.options.validate {
             self.validate(element, &parts)?;
         }
@@ -103,9 +167,8 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         self.request("ssr");
         let mut temps: Vec<Temp<'p>> = self.temps.into_iter().flatten().collect();
         temps.extend(self.post);
-        Ok(RootLayout {
+        Ok(TemplateLayout {
             span: element.span,
-            order,
             template,
             parts: count,
             values: self.values,
@@ -311,7 +374,18 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                     )));
                 }
                 PlanNode::Component(component) => {
-                    return Err(Unsupported::new(component.span, "SSR component child").into());
+                    // Lowered whole before the hole takes its name.
+                    let layout = self.component(component)?;
+                    self.hoist(
+                        parts,
+                        component.span,
+                        Init::Component {
+                            layout: Box::new(layout),
+                            escape: !raw,
+                        },
+                        false,
+                        false,
+                    );
                 }
                 PlanNode::Foreign(_) => {
                     return Err(Unsupported::new(element.span, "SSR foreign element").into());
@@ -335,15 +409,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                     return Err(Unsupported::new(insert.span, "SSR condition").into());
                 }
                 // Babel's `transformCondition` imports the memo before it knows it needs one.
-                let options = self.emitter.options;
-                if let Some(memo) = options.memo_wrapper {
-                    self.imports.request(
-                        helper_rank("memo"),
-                        options.module_name,
-                        memo,
-                        &format!("_${memo}"),
-                    );
-                }
+                self.request_memo();
                 true
             }
         };

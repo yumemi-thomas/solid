@@ -160,12 +160,30 @@ impl Builder<'_, '_> {
             let function_follows = declaration.declarations[index + 1..]
                 .iter()
                 .any(|later| holds_function_body(|find| find.visit_variable_declarator(later)));
+            let mut jsx_beside = false;
+            let mut elements_beside = false;
+            for (other, declarator) in declaration.declarations.iter().enumerate() {
+                if other == index {
+                    continue;
+                }
+                // A bare native element is a statement root of its own (the roots nested in it
+                // are its own); a component's output is the statement's.
+                if let Some(Expression::JSXElement(element)) = &declarator.init
+                    && !crate::component::is_component_tag(&element.opening_element.name)
+                {
+                    elements_beside = true;
+                } else {
+                    jsx_beside |= contains_jsx(|find| find.visit_variable_declarator(declarator));
+                }
+            }
             self.sites.insert(
                 node,
                 RootSite::VarInit {
                     statement: declaration.node_id(),
                     declarator: index,
                     function_follows,
+                    jsx_beside,
+                    elements_beside,
                 },
             );
         }

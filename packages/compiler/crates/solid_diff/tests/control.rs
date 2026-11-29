@@ -637,7 +637,8 @@ fn rebuilt_transform_compiles_real_nested_roots() {
 }
 
 /// The rebuilt SSR `transform` is exercised: under every SSR option variant it compiles real
-/// inputs with templates, and agrees with legacy on every input it compiles.
+/// inputs with templates and with component calls only, and agrees with legacy on every input it
+/// compiles.
 #[test]
 fn rebuilt_ssr_transform_compiles_real_inputs() {
     use solid_diff::{Coverage, rebuild_coverage};
@@ -646,12 +647,13 @@ fn rebuilt_ssr_transform_compiles_real_inputs() {
         .into_iter()
         .filter(|t| t.name == "jsx/ssr" || t.name.starts_with("jsx/ssr/"))
         .collect();
-    assert_eq!(tasks.len(), 5);
+    assert_eq!(tasks.len(), 7);
     std::thread::scope(|scope| {
         for task in &tasks {
             let inputs = &inputs;
             scope.spawn(move || {
                 let mut templates = 0;
+                let mut components = 0;
                 for input in inputs.iter().filter(|input| task.applies_to(input)) {
                     let coverage = rebuild_coverage(task, input).expect("a transform task");
                     if matches!(coverage, Coverage::Fallback(_)) {
@@ -668,11 +670,28 @@ fn rebuilt_ssr_transform_compiles_real_inputs() {
                     if coverage == Coverage::Templates && !probe {
                         templates += 1;
                     }
+                    if coverage == Coverage::Components && !probe {
+                        components += 1;
+                    }
                 }
-                eprintln!("{}: {templates} real inputs with templates", task.name);
+                eprintln!(
+                    "{}: {templates} real inputs with templates, {components} with components only",
+                    task.name
+                );
+                // Props getters compile only without `hoistProps` (not ported yet).
+                let (template_floor, component_floor) = if task.name.contains("hoist-props-off") {
+                    (1_000, 1_200)
+                } else {
+                    (650, 600)
+                };
                 assert!(
-                    templates >= 380,
+                    templates >= template_floor,
                     "{}: only {templates} real inputs compiled with templates",
+                    task.name
+                );
+                assert!(
+                    components >= component_floor,
+                    "{}: only {components} real inputs compiled with components only",
                     task.name
                 );
             });
@@ -734,6 +753,39 @@ fn rebuilt_ssr_transform_probes() {
         assert_eq!(
             coverage(probe),
             Coverage::Fallback("SSR setup a function body takes"),
+            "{probe}"
+        );
+    }
+    for probe in ["ssr-holes-beside.tsx", "ssr-components-statements.tsx"] {
+        assert_eq!(
+            coverage(probe),
+            Coverage::Fallback("SSR setup another root may take"),
+            "{probe}"
+        );
+    }
+    assert_eq!(coverage("ssr-fragments.tsx"), Coverage::Templates);
+    // Props getters are refused while `hoistProps` would rewrite them, and compile without it.
+    let hoist_off = all_tasks()
+        .into_iter()
+        .find(|t| t.name == "jsx/ssr/hoist-props-off")
+        .unwrap();
+    for (probe, compiled) in [
+        ("ssr-components-props.tsx", Coverage::Components),
+        ("ssr-components-children.tsx", Coverage::Templates),
+        ("ssr-components-in-elements.tsx", Coverage::Templates),
+    ] {
+        assert_eq!(
+            coverage(probe),
+            Coverage::Fallback("SSR hoisted props"),
+            "{probe}"
+        );
+        let input = inputs
+            .iter()
+            .find(|input| input.path.ends_with(format!("probes/{probe}")))
+            .unwrap();
+        assert_eq!(
+            rebuild_coverage(&hoist_off, input).unwrap(),
+            compiled,
             "{probe}"
         );
     }

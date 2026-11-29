@@ -126,6 +126,13 @@ pub enum RootSite {
         /// A later declarator holds a function whose body has statements, which the SSR
         /// transform walks (placing the setup it holds) before this root's setup is placed.
         function_follows: bool,
+        /// Another declarator of the statement holds JSX other than as its bare element
+        /// initializer: a root whose output the SSR transform walks before this root's setup
+        /// is placed.
+        jsx_beside: bool,
+        /// Another declarator's initializer is a bare JSX element (a statement root itself,
+        /// whose value the SSR transform walks before this root's setup is placed).
+        elements_beside: bool,
     },
     /// The argument of a `return` that sits directly in a statement list: setup goes before it.
     Return { statement: NodeId },
@@ -518,6 +525,10 @@ pub struct Component {
     /// The first JSX child's span (whitespace text included), which an array of several children
     /// carries.
     pub children_span: Span,
+    /// More than one child survives Babel's `filterChildren` (empty containers and text that
+    /// starts with a line break and is all whitespace dropped): the count Babel's SSR
+    /// `transformComponentChildren` wraps dynamic children by, which can exceed `children`.
+    pub several_children: bool,
 }
 
 /// What a component tag calls.
@@ -573,6 +584,16 @@ pub enum PropEntry {
     },
 }
 
+impl PropEntry {
+    /// A `ref` written without an expression (`ref`, `ref="x"`): no ref target.
+    pub fn is_literal_ref(&self) -> bool {
+        match self {
+            PropEntry::Bare { name, .. } | PropEntry::Text { name, .. } => name == "ref",
+            PropEntry::Value { .. } | PropEntry::Spread { .. } | PropEntry::Ref { .. } => false,
+        }
+    }
+}
+
 /// How a prop's expression is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PropForm {
@@ -611,8 +632,12 @@ pub enum ComponentChild {
         /// A dynamic condition with its tests memoized inline (`wrapConditionals`).
         condition: Option<Condition>,
     },
-    /// `{...value}`.
-    Spread { value: ExprRef, dynamic: bool },
+    /// `{...value}` (`span` is the spread child's).
+    Spread {
+        value: ExprRef,
+        span: Span,
+        dynamic: bool,
+    },
     /// An element, component or fragment, lowered in place.
     Node(PlanNode),
 }

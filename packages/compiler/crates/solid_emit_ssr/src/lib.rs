@@ -15,9 +15,10 @@
 //!    or bare in the scope Babel's `Scope.push` picks) is the splicer's: it depends on the code
 //!    around the root, which the splicer walks.
 //!
-//! Implemented: native roots without holes at every site (static attributes, text, folded
-//! expressions, nested elements; `prop:` and event handlers dropped), templates deduplicated
-//! after the ASCII conversion, `validate` as each root is lowered, the removed-attribute and
+//! Implemented: native roots at every site (static attributes, text, folded expressions, nested
+//! elements, child holes and runtime attributes; `prop:` and event handlers dropped), templates
+//! deduplicated after the ASCII conversion, component calls and fragments with the elements they
+//! lower in place, `validate` as each template is finished, the removed-attribute and
 //! fragment-child errors.
 
 #![deny(clippy::wildcard_enum_match_arm)]
@@ -25,14 +26,17 @@
 use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use solid_kernel::{Diagnostic, Imports, Names};
-use solid_plan::{ExprRef, Lower, ObjectValue, PlanNode, Plans, RootKey, Unsupported};
+use solid_plan::{
+    Component, ExprRef, Fragment, Lower, ObjectValue, PlanNode, Plans, RootKey, Unsupported,
+};
 
 mod attrs;
 pub mod build;
+mod build_component;
+mod component;
+mod escape;
 mod lower;
 mod template;
-
-mod escape;
 
 pub use build::{Builder, Built, build_node, build_prelude};
 
@@ -105,20 +109,32 @@ pub struct Template {
     pub parts: Vec<String>,
 }
 
-/// What one root emits.
+/// What a root, or a node lowered in place inside one, emits.
 #[derive(Debug)]
 pub enum NodeLayout<'p> {
-    Template(RootLayout<'p>),
+    Template(TemplateLayout<'p>),
+    Component(ComponentLayout<'p>),
+    Fragment(FragmentLayout<'p>),
 }
 
-/// A native root: `_$ssr(_tmpl$N, ...values)`, after the temps it assigns.
+/// A root's output, and where the temps it assigns are declared.
 #[derive(Debug)]
 pub struct RootLayout<'p> {
-    /// The root element's span, which its call, declarations and assignments carry.
-    pub span: Span,
+    pub node: NodeLayout<'p>,
     /// When the root was lowered, among the module's roots: the order legacy declares the temps
     /// of several roots in one scope.
     pub order: usize,
+    /// The temps of the templates lowered in place inside the root (a component's or a
+    /// fragment's elements), declared bare in the scope around the root, in the order legacy
+    /// pushes them (each template's when it is finished).
+    pub bare: Vec<String>,
+}
+
+/// A native element: `_$ssr(_tmpl$N, ...values)`, after the temps it assigns.
+#[derive(Debug)]
+pub struct TemplateLayout<'p> {
+    /// The element's span, which its call, declarations and assignments carry.
+    pub span: Span,
     pub template: String,
     /// How many parts the template has: values are passed only to one of several.
     pub parts: usize,
@@ -126,6 +142,36 @@ pub struct RootLayout<'p> {
     pub values: Vec<Value<'p>>,
     /// The temps, in the order they are assigned (stateful properties' last).
     pub temps: Vec<Temp<'p>>,
+}
+
+/// A component call: `Comp(props)`, or `_$createComponent(Comp, props, "Comp"[, "loc"])` with
+/// `sourceNames.components`; inside `(() => { var _ref$ = …; return call; })()` when a ref
+/// calls something.
+#[derive(Debug)]
+pub struct ComponentLayout<'p> {
+    pub plan: &'p Component,
+    /// The `_ref$` of each ref evaluated once, in prop order.
+    pub ref_ids: Vec<String>,
+    /// The layouts of the node children, in order.
+    pub children: Vec<NodeLayout<'p>>,
+    /// `sourceNames.components`: the tag, and with `.locations` where it is written.
+    pub label: Option<Label>,
+    /// The props objects are merged (several, or a dynamic spread).
+    pub merge: bool,
+}
+
+#[derive(Debug)]
+pub struct Label {
+    pub name: String,
+    pub loc: Option<String>,
+}
+
+/// A fragment: `[]`, its one child, or an array of its children.
+#[derive(Debug)]
+pub struct FragmentLayout<'p> {
+    pub plan: &'p Fragment,
+    /// The layouts of the node children, in order.
+    pub children: Vec<NodeLayout<'p>>,
 }
 
 /// One value of a template.
@@ -161,6 +207,11 @@ pub enum Init<'p> {
     Ref(ExprRef),
     /// `_$ssrGroup(() => [...], n)`: a run of attribute thunks, their bodies inlined.
     Group(Vec<Attribute<'p>>),
+    /// A component child: its call, escaped unless the element's text is raw.
+    Component {
+        layout: Box<ComponentLayout<'p>>,
+        escape: bool,
+    },
 }
 
 /// An attribute's value (`span` is the attribute's), as Babel's SSR `transformAttributes`
@@ -250,7 +301,7 @@ pub(crate) fn register(
 
 #[derive(Debug, Default)]
 pub struct Layout<'p> {
-    pub roots: FxHashMap<RootKey, NodeLayout<'p>>,
+    pub roots: FxHashMap<RootKey, RootLayout<'p>>,
     pub templates: Vec<Template>,
 }
 
@@ -313,34 +364,36 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
 
     fn lower(&mut self, key: RootKey, _shape: bool) -> Result<solid_plan::Shape, Refusal> {
         let root = self.plans.root(key);
-        let layout = match &root.node {
-            PlanNode::Element(element) => lower::Lowering::new(
-                self.emitter,
-                self.names,
-                self.imports,
-                &mut self.layout.templates,
-                self.source,
-            )
-            .root(element, root.site, self.layout.roots.len())
-            .map(NodeLayout::Template)?,
-            PlanNode::Component(_) => {
-                return Err(Unsupported::new(root.span, "SSR component").into());
-            }
-            PlanNode::Fragment(_) => {
-                return Err(Unsupported::new(root.span, "SSR fragment").into());
-            }
+        let order = self.layout.roots.len();
+        let mut bare = Vec::new();
+        let mut lowering = lower::Lowering::new(
+            self.emitter,
+            self.names,
+            self.imports,
+            &mut self.layout.templates,
+            &mut bare,
+            self.source,
+        );
+        let node = match &root.node {
+            PlanNode::Element(element) => NodeLayout::Template(lowering.root(element, root.site)?),
+            PlanNode::Component(component) => NodeLayout::Component(lowering.component(component)?),
+            PlanNode::Fragment(fragment) => NodeLayout::Fragment(lowering.fragment(fragment)?),
             PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => {
                 unreachable!("not a root")
             }
         };
         // Only whether a root has setup matters to the traversal of roots that hold none.
-        let setup = match &layout {
-            NodeLayout::Template(root) if !root.temps.is_empty() => {
+        let setup = match &node {
+            NodeLayout::Template(template) if !template.temps.is_empty() => {
                 vec![solid_plan::Stmt::Var(solid_plan::Out::none())]
             }
-            NodeLayout::Template(_) => Vec::new(),
+            NodeLayout::Template(_) | NodeLayout::Component(_) | NodeLayout::Fragment(_) => {
+                Vec::new()
+            }
         };
-        self.layout.roots.insert(key, layout);
+        self.layout
+            .roots
+            .insert(key, RootLayout { node, order, bare });
         Ok(solid_plan::Shape {
             setup,
             value: solid_plan::Out::none(),

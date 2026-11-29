@@ -368,7 +368,8 @@ fn component_props_keep_source_order_and_forms() {
         .map(|key| match &plans.root(*key).node {
             PlanNode::Component(component) => match component.props.as_slice() {
                 [PropEntry::Ref { kind, .. }] => Some(*kind),
-                [] => None,
+                // A string is no ref target: a prop as written, which the DOM drops.
+                [prop @ PropEntry::Text { .. }] if prop.is_literal_ref() => None,
                 _ => unreachable!(),
             },
             _ => unreachable!(),

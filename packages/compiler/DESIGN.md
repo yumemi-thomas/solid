@@ -370,8 +370,8 @@ Each emitter matches on the plan enums with no wildcard arm
 (`#![deny(clippy::wildcard_enum_match_arm)]`), so a new variant does not compile until all
 three handle it.
 
-**SSR output** (`solid_emit_ssr`, `docs/legacy-ssr-inventory.md`; as built, step 5 slices 1
-and 2). A native root becomes `_$ssr(_tmpl$N, ...values)`, its template the string parts legacy
+**SSR output** (`solid_emit_ssr`, `docs/legacy-ssr-inventory.md`; as built, step 5 slices 1,
+2 and 3a). A native root becomes `_$ssr(_tmpl$N, ...values)`, its template the string parts legacy
 writes (`ssr_template`): static attributes after SSR's planning (`$key` as `_key`, `xmlns` kept,
 every stateful default renamed to its attribute, then the dedupe), `prop:` and event handlers
 dropped with their values, text as written, folded values escaped (raw in an HTML
@@ -401,16 +401,50 @@ the builder requests as it wraps (imports print in a fixed rank order, so when a
 does not matter). A nested root in an escape position will need the same answer when it is laid
 out (`wont_escape`, slice 4); that is a layout question to answer then.
 
+A component is `Comp(props)`, or `_$createComponent(Comp, props, "Tag"[, "loc"])` under
+`sourceNames.components`; its props object is the one the DOM writes (getters, inline
+conditions, inlined calls, spreads and `mergeProps`, refs), and a ref that calls something wraps
+the call in an arrow called in place, `(() => { var _ref$ = f(); return Comp(…); })()`. The
+children follow Babel's SSR `transformComponentChildren`: a static child as it is, a dynamic one
+behind a thunk, and behind `memo` too when Babel counts several children
+(`Component::several_children`, its `filterChildren` count, where whitespace text that does not
+start with a line break counts though it renders nothing); one element, component or fragment is
+a getter's body (a ref's setup split out of its arrow), several children an array; the getter
+takes a thunk's or memo's body. A fragment is `[]`, its child, or an array spanned like the
+fragment, its dynamic children behind `memo`. Elements inside components and fragments are
+templates lowered in place: their temps are assigned in a sequence and declared bare in the scope
+around the root (`RootLayout::bare`, in the order legacy finishes the templates), even when the
+assignment ends up in a generated getter: legacy pushes them to the scope that is current when it
+lowers the component. A component child of a native element is lowered whole before the hole
+takes its `_v$`, and escaped unless the element's text is raw. A component `ref` written without
+an expression (`ref`, `ref="x"`) is a prop as written in the plan (`PropEntry::is_literal_ref`):
+SSR passes it, the DOM's ref protocol drops it.
+
+The props object builders (`build_component.rs`) mirror `solid_emit_dom`'s rather than share a
+crate with it: a crate below both emitters would turn the DOM's small builders into cross-crate
+calls on its hot path (the workspace builds without LTO), and the universal emitter, the third
+user, decides the shared shape when it comes, with a measurement.
+
+`hoistProps` (on by default) rewrites, after the transform, only props objects that have a
+getter (`ssr/props.rs`: `plan_site` returns early otherwise). Until it is ported, a component
+whose props have a getter is refused when it is on; without one the output is the same either
+way. The `ssr/hoist-props-off` tasks (with source maps and source names too) cover the getters.
+
 Errors come as legacy raises them, in lowering order: a removed attribute when its element is
 reached, a fragment child when it is met, `validate` when the root is finished (on the markup's
 tag skeleton, under `<svg>`/`<math>` for a namespaced root, not for an `<html>` shell with a
 content hole). The splicer repeats the SSR walk's own rewrites: every class property arrow's
-expression body becomes a block. Refused: a statement root's temps when a function body legacy's
-walk enters first takes them (a legacy bug: it declares them where the root cannot read them;
-`RootSite::VarInit::function_follows`, `Write::function_body`), memoized conditions, child
-properties and the `children` attribute, textarea values, bound selects and options outside them,
-link-claim anchors, spreads, components, fragments, nested roots, `this` captures and
-`hydratable`.
+expression body becomes a block.
+
+Refused: a statement root's temps when a function body legacy's walk enters before they are
+placed takes them (a legacy bug: it declares them where the root cannot read them). That body is
+a later declarator's (`RootSite::VarInit::function_follows`), one this root writes in place
+(`Write::function_body`), or one in the output of another root of the statement: anything a
+component, a fragment or a root lowered in place beside it writes (`jsx_beside`), and a function
+a bare element beside it writes in place (`elements_beside`, checked by the root that writes it).
+Also refused: memoized conditions, child properties and the `children` attribute, textarea
+values, bound selects and options outside them, link-claim anchors, spreads, nested roots,
+`this` captures, props getters under `hoistProps`, and `hydratable`.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
 import order and the delegated-event order follow the order legacy lowers roots in. Legacy gets
