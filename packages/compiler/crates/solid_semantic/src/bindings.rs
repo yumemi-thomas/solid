@@ -772,9 +772,18 @@ fn element_identifiers<'n, 'a>(
     shows: Option<&crate::ShowFacts>,
     out: &mut Vec<&'n IdentifierReference<'a>>,
 ) {
-    // A lowered `<Show>` becomes a ternary nothing evaluates; its children are a root of their
-    // own.
+    // A lowered `<Show>` becomes a ternary whose test (`when`) is read as a static flag; its
+    // children are a root of their own.
     if shows.is_some_and(|shows| shows.get(element.node_id()).is_some()) {
+        for attribute in &element.opening_element.attributes {
+            if let JSXAttributeItem::Attribute(attribute) = attribute
+                && matches!(&attribute.name, JSXAttributeName::Identifier(name) if name.name == "when")
+                && let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
+                && let Some(expression) = container.expression.as_expression()
+            {
+                evaluable_identifiers(expression, out);
+            }
+        }
         return;
     }
     for attribute in &element.opening_element.attributes {

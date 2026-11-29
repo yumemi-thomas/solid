@@ -102,6 +102,11 @@ impl ShowFacts {
         self.callbacks.get(&element)
     }
 
+    /// The lowered callbacks, by their child container's expression (the arrow).
+    pub fn callback_containers(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.callbacks.values().map(|callback| callback.container)
+    }
+
     /// Each `u()` of a lowered callback, with the `when` it reads as.
     pub fn substitutions(&self) -> impl Iterator<Item = (NodeId, NodeId)> + '_ {
         self.callbacks.iter().flat_map(move |(show, callback)| {

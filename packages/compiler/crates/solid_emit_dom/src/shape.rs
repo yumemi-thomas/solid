@@ -21,6 +21,7 @@ use crate::{
 pub(crate) fn node(node: &NodeLayout<'_>) -> Shape {
     match node {
         NodeLayout::Template(layout) => template(layout),
+        NodeLayout::Native(layout) => crate::universal::shape(layout),
         NodeLayout::Component(layout) => component(layout),
         NodeLayout::Fragment(layout) => Shape {
             setup: Vec::new(),
@@ -29,10 +30,11 @@ pub(crate) fn node(node: &NodeLayout<'_>) -> Shape {
     }
 }
 
-/// What a root that holds no other root needs to tell: whether it has setup.
-pub(crate) fn setup_only(node: &NodeLayout<'_>) -> Shape {
-    let has_setup = match node {
+/// Whether a node lowered on its own has setup statements.
+pub(crate) fn has_setup(node: &NodeLayout<'_>) -> bool {
+    match node {
         NodeLayout::Template(layout) => layout.has_setup(),
+        NodeLayout::Native(layout) => layout.has_setup(),
         NodeLayout::Component(layout) => layout.plan.props.iter().any(|prop| {
             matches!(
                 prop,
@@ -43,9 +45,13 @@ pub(crate) fn setup_only(node: &NodeLayout<'_>) -> Shape {
             )
         }),
         NodeLayout::Fragment(_) => false,
-    };
+    }
+}
+
+/// What a root that holds no other root needs to tell: whether it has setup.
+pub(crate) fn setup_only(node: &NodeLayout<'_>) -> Shape {
     Shape {
-        setup: if has_setup {
+        setup: if has_setup(node) {
             vec![Stmt::Var(Out::none())]
         } else {
             Vec::new()
@@ -55,7 +61,7 @@ pub(crate) fn setup_only(node: &NodeLayout<'_>) -> Shape {
 }
 
 /// The value with its setup in an arrow called at once.
-fn in_place(shape: Shape) -> Out {
+pub(crate) fn in_place(shape: Shape) -> Out {
     if shape.setup.is_empty() {
         return shape.value;
     }
@@ -64,7 +70,7 @@ fn in_place(shape: Shape) -> Out {
     Out::Function(Body::Statements(statements))
 }
 
-fn value(value: Out) -> Shape {
+pub(crate) fn value(value: Out) -> Shape {
     Shape {
         setup: Vec::new(),
         value,
@@ -87,14 +93,7 @@ fn template(layout: &RootLayout<'_>) -> Shape {
             }
             Operation::Write(write) => setup.push(Stmt::Expression(attr_out(&write.value))),
             Operation::Event(event) => setup.push(Stmt::Expression(event_out(event))),
-            Operation::Ref(reference) => match reference.ref_id {
-                // `_$ref(() => value, el)`.
-                None => setup.push(Stmt::Expression(Out::returning(Out::source(
-                    reference.value,
-                )))),
-                // `var _ref$ = value;` and its test.
-                Some(_) => setup.push(Stmt::Var(Out::source(reference.value))),
-            },
+            Operation::Ref(reference) => setup.push(ref_statement(reference)),
             Operation::Effect(effect) => setup.push(Stmt::Expression(effect_out(effect))),
             Operation::Spread(spread) => setup.push(Stmt::Expression(spread_out(spread))),
         }
@@ -105,8 +104,18 @@ fn template(layout: &RootLayout<'_>) -> Shape {
     }
 }
 
+/// `ref_statements`: where the ref's value goes.
+pub(crate) fn ref_statement(reference: &crate::RefCall) -> Stmt {
+    match reference.ref_id {
+        // `_$ref(() => value, el)`.
+        None => Stmt::Expression(Out::returning(Out::source(reference.value))),
+        // `var _ref$ = value;` and its test.
+        Some(_) => Stmt::Var(Out::source(reference.value)),
+    }
+}
+
 /// `insert_statement`: the hole's value, in `_$scope(...)` when hydrating.
-fn scoped(insert: &InsertCall<'_>) -> Out {
+pub(crate) fn scoped(insert: &InsertCall<'_>) -> Out {
     let value = hole(insert);
     match insert.scope {
         None => value,
@@ -126,6 +135,8 @@ fn hole(insert: &InsertCall<'_>) -> Out {
         crate::Shape::Raw => Out::source(value),
         crate::Shape::Thunk => Out::returning(Out::source(value)),
         crate::Shape::Callee => Out::part(value, vec![Step::Callee]),
+        // The root in place: its arrow is the function.
+        crate::Shape::LoweredCallee => Out::source(value),
         crate::Shape::Condition {
             condition,
             memoized,
@@ -149,7 +160,9 @@ fn hole(insert: &InsertCall<'_>) -> Out {
 fn show_hole(ternary: &ShowTernary, shape: &crate::Shape) -> Out {
     match shape {
         crate::Shape::Raw => show_parts(ternary, None),
-        crate::Shape::Thunk | crate::Shape::Callee => Out::returning(show_parts(ternary, None)),
+        crate::Shape::Thunk | crate::Shape::Callee | crate::Shape::LoweredCallee => {
+            Out::returning(show_parts(ternary, None))
+        }
         crate::Shape::Condition {
             condition,
             memoized,
@@ -236,7 +249,7 @@ fn test_value(value: ExprRef, steps: Vec<Step>, booleanize: bool) -> Out {
 }
 
 /// `condition_value` without a hoisted memo: each test memoized inline.
-fn inline_condition(value: ExprRef, steps: &[Step], condition: &Condition) -> Out {
+pub(crate) fn inline_condition(value: ExprRef, steps: &[Step], condition: &Condition) -> Out {
     let memo = |test: Out| Out::Seq(vec![Out::returning(test)]);
     match condition {
         Condition::Unchanged => Out::part(value, steps.to_vec()),
@@ -340,7 +353,7 @@ fn event_out(event: &EventCall) -> Out {
 }
 
 /// `attr_value`: where an attribute's value puts its source expression.
-fn attr_out(value: &AttrValue) -> Out {
+pub(crate) fn attr_out(value: &AttrValue) -> Out {
     match value {
         AttrValue::Source(source) => Out::source(*source),
         // A folded value replaces its expression; the plan refuses JSX in object values.
@@ -443,6 +456,8 @@ fn component(layout: &ComponentLayout<'_>) -> Shape {
             }),
             PropEntry::Ref { value, kind, .. } => match kind {
                 ComponentRef::Direct => values.push(Out::source(*value)),
+                // Not written: its expression is not in the output.
+                ComponentRef::Dropped => {}
                 ComponentRef::Call => setup.push(Stmt::Var(Out::source(*value))),
                 ComponentRef::Assignable => {
                     values.push(Out::Function(Body::Statements(vec![Stmt::Var(
@@ -529,7 +544,7 @@ fn children(layout: &ComponentLayout<'_>) -> Out {
 fn split_node(layout: &NodeLayout<'_>) -> Shape {
     match layout {
         NodeLayout::Fragment(layout) => fragment(layout),
-        NodeLayout::Template(_) | NodeLayout::Component(_) => node(layout),
+        NodeLayout::Template(_) | NodeLayout::Component(_) | NodeLayout::Native(_) => node(layout),
     }
 }
 

@@ -10,7 +10,7 @@
 //! If the emitter refuses a module, nothing changes: the pass records why in
 //! [`PassCx::unsupported`] (or reports the compile error) and returns.
 
-use solid_emit_dom::DomOptions;
+use solid_emit_dom::{DomEmitter, DomOptions, UniversalOptions};
 use solid_emit_ssr::SsrOptions;
 use solid_semantic::Needs;
 use solid_syntax::Module;
@@ -24,6 +24,7 @@ mod ssr;
 pub enum Generate<'o> {
     Dom(DomOptions<'o>),
     Ssr(SsrOptions<'o>),
+    Universal(UniversalOptions<'o>),
 }
 
 pub struct Jsx<'o> {
@@ -48,6 +49,11 @@ impl Pass for Jsx<'_> {
         match &self.generate {
             Generate::Dom(options) => dom::run(options, module, cx),
             Generate::Ssr(options) => ssr::run(options, module, cx),
+            // Universal output shares the DOM's lowering and splicer.
+            Generate::Universal(options) => {
+                let shared = options.shared();
+                dom::splice(&DomEmitter::universal(&shared), module, cx);
+            }
         }
     }
 }

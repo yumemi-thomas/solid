@@ -1,2 +1,4 @@
 # Differential-harness probes: hand-written inputs whose exact bytes are the test.
 packages/compiler/crates/solid_diff/probes/
+# Fuzzer findings: minimal inputs whose exact bytes reproduce a difference.
+packages/compiler/crates/solid_fuzz/findings/

@@ -37,7 +37,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
             }
             Callee::Identifier(_)
             | Callee::Member { .. }
-            | Callee::This(_)
+            | Callee::This { .. }
             | Callee::CapturedThis { .. } => {}
         }
         let mut ref_ids = Vec::new();
@@ -183,7 +183,7 @@ fn props_objects(component: &Component) -> (usize, bool) {
     let mut objects = 0;
     let mut running = false;
     let mut forced = false;
-    for prop in &component.props {
+    for prop in component.props.iter().filter(|prop| !prop.is_dropped_ref()) {
         match prop {
             PropEntry::Spread { dynamic, .. } => {
                 objects += usize::from(running) + 1;

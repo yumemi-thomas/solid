@@ -27,8 +27,8 @@ pub mod text;
 pub use build::build;
 pub use component::is_component_tag;
 pub use order::{
-    Body, Capture, CapturePlacement, EmitOrder, Lower, Mode, Out, Placement, Shape, Step, Stmt,
-    traverse,
+    Body, Capture, CapturePlacement, EmitOrder, Inline, Lower, Mode, Out, Placement, Shape, Step,
+    Stmt, traverse,
 };
 pub use precheck::{Prechecked, precheck};
 
@@ -42,6 +42,13 @@ pub struct PlanOptions<'o> {
     /// `<Show>` is rewritten to the ternary it renders before the transform (`lowerShow`, with
     /// `wrapConditionals` and a memo wrapper): the module the runtime is imported from.
     pub lower_show: Option<&'o str>,
+    /// Plan what the universal emitter reads beyond the rest: every attribute as written (the
+    /// removed 1.x forms and `_hk` too), and a child hole's conditions decided on the branches
+    /// as they are once their JSX is lowered (the universal transform lowers it first).
+    pub universal: bool,
+    /// A memo helper is configured (`memoWrapper`): with [`PlanOptions::universal`], what a
+    /// lowered fragment's dynamic child reads as.
+    pub memo_wrapper: bool,
 }
 
 /// Why a module is outside what the rebuild handles: the first construct met that it does not
@@ -72,12 +79,20 @@ pub struct Plans {
     /// The roots whose pre-pass captures `this`: where the traversal allocates and places
     /// `_self$`.
     pub this_capturers: rustc_hash::FxHashSet<RootKey>,
+    /// Universal output: the `this` of a nested root's own tag, by the root. Legacy captures it
+    /// when it lowers the root inline, in the middle of its parent (inventory §1 item 4), and
+    /// keeps it otherwise; the traversal decides.
+    pub this_tags: FxHashMap<RootKey, NodeId>,
     /// A class property arrow's expression body (not an element) holds JSX, which the DOM
     /// transform lowers after the class statement, out of document order.
     pub deferred_class_arrows: bool,
     /// A class property arrow's block body holds JSX, which the SSR transform lowers after the
     /// class statement, out of document order.
     pub block_class_arrows: bool,
+    /// A declaration whose initializers include a bare JSX root and JSX under TypeScript
+    /// wrappers (the latter's span): the universal transform lowers the wrapped one after the
+    /// statement's bare ones, out of document order (the traversal replays it).
+    pub wrapped_beside_bare: Option<Span>,
 }
 
 impl Plans {
@@ -165,9 +180,9 @@ pub struct Element {
     pub node: NodeId,
     pub span: Span,
     pub tag: String,
-    /// In source order, empty containers and `_hk` dropped, values decoded or folded. The
-    /// per-mode normalization (dedupe, special-case properties, style merging) is the
-    /// emitter's.
+    /// In source order, empty containers and `_hk` dropped (kept with
+    /// [`PlanOptions::universal`]), values decoded or folded. The per-mode normalization
+    /// (dedupe, special-case properties, style merging) is the emitter's.
     pub attrs: Vec<AttrSlot>,
     pub spread: Option<Spread>,
     pub children: Vec<PlanNode>,
@@ -176,7 +191,8 @@ pub struct Element {
     /// The first `xmlns` attribute's string value, which decides the namespace a root is
     /// parsed in.
     pub xmlns: Option<String>,
-    /// The first of its attributes that is a form Solid 2.0 removed (left out of `attrs`).
+    /// The first of its attributes that is a form Solid 2.0 removed (left out of `attrs`, unless
+    /// [`PlanOptions::universal`] plans them as written).
     pub removed: Option<RemovedAttribute>,
     /// A `<select>`'s or an `<option>`'s selection as its attributes and text write it, on an
     /// element without a spread.
@@ -330,6 +346,8 @@ pub enum AttrSlot {
         name: String,
         value: InlineValue,
         span: Span,
+        /// A string attribute's literal span; the attribute's for any other value.
+        text_span: Span,
         /// The container expression it came from, and whether that was a literal as written
         /// (a mode that writes the value at runtime moves it; a folded value is rebuilt).
         expression: Option<(ExprRef, bool)>,
@@ -354,10 +372,15 @@ pub enum AttrSlot {
         fresh: bool,
         /// The value is `null`.
         null: bool,
+        /// The value evaluates at compile time to `null` or `undefined`.
+        nullish: bool,
         /// The value is a template literal whose every part has text (no lone surrogate).
         template: bool,
         /// The value holds a function whose body has statements (outside nested JSX).
         function_body: bool,
+        /// The value is or holds JSX, inside functions too: roots lowered where this
+        /// attribute's value is written.
+        jsx: bool,
         /// The value is a zero-argument call of a function expression (`(() => v)()`): what
         /// reads it can run the function itself.
         called_function: bool,
@@ -380,6 +403,9 @@ pub enum AttrSlot {
         handler: Handler,
         delegated: bool,
         span: Span,
+        /// The handler reads something reactive (tags do not count), and no static marker
+        /// precedes it.
+        dynamic: bool,
     },
     Ref(RefShape),
 }
@@ -393,6 +419,9 @@ pub struct ChildrenAttribute {
     pub folded: Option<InlineValue>,
     /// The expression planned as a child (`span` the attribute's), when it does not fold.
     pub child: Option<Insert>,
+    /// The value is an object literal as written (whose confident values Babel's server
+    /// transform folds in place).
+    pub object: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -507,6 +536,9 @@ pub struct Handler {
     pub plain: bool,
     /// `[handler, data]`: whether each part is plain.
     pub bound: Option<BoundHandler>,
+    /// A zero-argument call of a function expression (`(() => h)()`): what reads it can run the
+    /// function itself.
+    pub called_function: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -563,9 +595,16 @@ pub enum SpreadEntry {
         name: String,
         span: Span,
         value: SpreadValue,
+        /// A string value's literal span; the attribute's for any other value.
+        text_span: Span,
     },
     /// `$key`, the element's identity among keyed siblings.
-    Key { span: Span, value: SpreadValue },
+    Key {
+        span: Span,
+        value: SpreadValue,
+        /// A string value's literal span; the attribute's for any other value.
+        text_span: Span,
+    },
 }
 
 /// How a spread's source is passed.
@@ -598,6 +637,16 @@ pub enum SpreadValue {
         literal: Option<Confident>,
         /// The container's expression is a JSX element or fragment as written.
         jsx: bool,
+        /// The expression container's span.
+        container: Span,
+        /// A zero-argument call of a function expression.
+        called_function: bool,
+        /// With [`PlanOptions::universal`]: what Babel's in-place folding makes of the value
+        /// (a confident value that is not a literal, or an object's confident property values).
+        fold: Option<Fold>,
+        /// With [`PlanOptions::universal`]: a dynamic conditional or logical value's inline
+        /// transformation (`wrapConditionals`), its branches as written.
+        condition: Option<Condition>,
     },
 }
 
@@ -636,8 +685,9 @@ pub enum Callee {
         property: String,
         span: Span,
     },
-    /// `this`, in the root's own tag (anywhere else it is captured).
-    This(Span),
+    /// `this`, in the root's own tag (anywhere else it is captured), unless the traversal
+    /// captured it ([`Plans::this_tags`]).
+    This { node: NodeId, span: Span },
     /// A captured `this` (the `ThisExpression` node, in [`Plans::this_sites`]): `_self$`.
     CapturedThis { node: NodeId, span: Span },
 }
@@ -677,6 +727,17 @@ pub enum PropEntry {
 }
 
 impl PropEntry {
+    /// A `ref` whose target the protocol drops: nothing is written for it.
+    pub fn is_dropped_ref(&self) -> bool {
+        matches!(
+            self,
+            PropEntry::Ref {
+                kind: ComponentRef::Dropped,
+                ..
+            }
+        )
+    }
+
     /// A `ref` written without an expression (`ref`, `ref="x"`): no ref target.
     pub fn is_literal_ref(&self) -> bool {
         match self {
@@ -708,6 +769,9 @@ pub enum ComponentRef {
     Call,
     /// An assignable target: `ref(r$) { var _ref$ = v; … ? applyRef : v = r$ }`.
     Assignable,
+    /// Anything else (`a ? b : c`): no assignment fallback exists, so the protocol drops the
+    /// prop (universal output still names a `_ref$` for it).
+    Dropped,
 }
 
 /// One child of a component.

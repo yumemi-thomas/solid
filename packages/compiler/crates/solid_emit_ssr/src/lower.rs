@@ -657,7 +657,12 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             ChildPropertyValue::Folded(Confident::Bool(_)) => {
                 return Err(Unsupported::new(SPAN, "SSR boolean child property").into());
             }
-            ChildPropertyValue::Hole(insert) => {
+            // Babel evaluates `value || " "` itself: a nullish value is the space.
+            ChildPropertyValue::Hole(_, true) if text_node => {
+                parts.push_str(" ");
+                return Ok(());
+            }
+            ChildPropertyValue::Hole(insert, _) => {
                 // `value || " "` would be a condition of its own.
                 if text_node && matches!(insert.hole, Hole::Condition(_)) {
                     return Err(Unsupported::new(insert.span, "SSR hydratable textContent").into());

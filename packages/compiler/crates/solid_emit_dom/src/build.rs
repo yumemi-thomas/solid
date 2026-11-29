@@ -456,6 +456,7 @@ pub fn build_node<'a>(
 ) -> Built<'a> {
     match node {
         NodeLayout::Template(layout) => build_template(ast, layout, memo, sources),
+        NodeLayout::Native(layout) => crate::universal::build(ast, layout, memo, sources),
         NodeLayout::Component(layout) => build_component(ast, layout, memo, sources),
         NodeLayout::Fragment(layout) => {
             let value = build_fragment(ast, layout, memo, sources).in_place(ast);
@@ -695,7 +696,7 @@ fn push_marker<'a>(
 }
 
 /// `_$insert(parent, value, marker)` for a component child.
-fn node_insert_statement<'a>(
+pub(crate) fn node_insert_statement<'a>(
     ast: &AstBuilder<'a>,
     insert: &NodeInsert<'_>,
     memo: Option<&str>,
@@ -711,7 +712,7 @@ fn node_insert_statement<'a>(
     Statement::new_expression_statement(span, call, ast)
 }
 
-fn insert_statement<'a>(
+pub(crate) fn insert_statement<'a>(
     ast: &AstBuilder<'a>,
     insert: &InsertCall,
     memo: Option<&str>,
@@ -723,15 +724,19 @@ fn insert_statement<'a>(
             let (setup, value) = sources.take_returned(value);
             thunk_with(ast, insert.value_span, setup, value)
         }
-        (HoleValue::Source(value), Shape::Raw | Shape::Callee | Shape::Condition { .. }) => {
-            hole_value(ast, insert, sources.take(value), memo)
-        }
+        (
+            HoleValue::Source(value),
+            Shape::Raw | Shape::Callee | Shape::LoweredCallee | Shape::Condition { .. },
+        ) => hole_value(ast, insert, sources.take(value), memo),
         (HoleValue::Show(ternary), Shape::Thunk) => thunk(
             ast,
             insert.value_span,
             show_ternary(ast, ternary, memo, sources),
         ),
-        (HoleValue::Show(ternary), Shape::Raw | Shape::Callee | Shape::Condition { .. }) => {
+        (
+            HoleValue::Show(ternary),
+            Shape::Raw | Shape::Callee | Shape::LoweredCallee | Shape::Condition { .. },
+        ) => {
             let value = show_ternary(ast, ternary, memo, sources);
             hole_value(ast, insert, value, memo)
         }
@@ -796,7 +801,7 @@ fn hole_value<'a>(
     match &insert.shape {
         Shape::Raw => value,
         Shape::Thunk => unreachable!("taken as returned"),
-        Shape::Callee => {
+        Shape::Callee | Shape::LoweredCallee => {
             let Expression::CallExpression(call) = value else {
                 unreachable!("a callee hole is a call");
             };
@@ -1198,7 +1203,7 @@ pub(crate) fn take<'a>(sources: &mut Sources<'a, '_>, value: ExprRef) -> Express
 }
 
 /// The expression an attribute writes.
-fn attr_value<'a>(
+pub(crate) fn attr_value<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     value: &AttrValue,
@@ -1511,7 +1516,7 @@ pub(crate) fn named_pattern<'a>(
 }
 
 /// `(params) => { ...statements }`.
-fn arrow_with<'a>(
+pub(crate) fn arrow_with<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     params: Vec<FormalParameter<'a>>,
@@ -1655,7 +1660,7 @@ pub(crate) fn call_with<'a>(
 
 // Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
 #[allow(clippy::wildcard_enum_match_arm)]
-fn ref_statements<'a>(
+pub(crate) fn ref_statements<'a>(
     ast: &AstBuilder<'a>,
     reference: &RefCall,
     sources: &mut Sources<'a, '_>,
@@ -2117,7 +2122,7 @@ fn spread_statement<'a>(
 }
 
 /// `_p$?.name`.
-fn previous<'a>(ast: &AstBuilder<'a>, span: Span, name: &str) -> Expression<'a> {
+pub(crate) fn previous<'a>(ast: &AstBuilder<'a>, span: Span, name: &str) -> Expression<'a> {
     let member = StaticMemberExpression::boxed(
         span,
         identifier(ast, span, "_p$"),
@@ -2150,7 +2155,7 @@ fn property<'a>(
 /// callee; anything else is `() => value`.
 // Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
 #[allow(clippy::wildcard_enum_match_arm)]
-fn wrap_for_effect<'a>(
+pub(crate) fn wrap_for_effect<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     value: Expression<'a>,

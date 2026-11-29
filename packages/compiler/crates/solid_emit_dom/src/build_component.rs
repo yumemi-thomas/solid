@@ -39,7 +39,11 @@ pub(crate) fn build_component<'a>(
         }
     };
     // The ref protocol drops a `ref` written without an expression.
-    for prop in plan.props.iter().filter(|prop| !prop.is_literal_ref()) {
+    for prop in plan
+        .props
+        .iter()
+        .filter(|prop| !prop.is_literal_ref() && !prop.is_dropped_ref())
+    {
         match prop {
             PropEntry::Bare { name, span } => {
                 let value = Expression::new_boolean_literal(*span, true, ast);
@@ -101,6 +105,7 @@ pub(crate) fn build_component<'a>(
                 let value = without_ts(take(sources, *value));
                 running.push(match kind {
                     ComponentRef::Direct => init_property(ast, *span, "ref", value),
+                    ComponentRef::Dropped => unreachable!("a dropped ref is not written"),
                     ComponentRef::Call => {
                         let id = ref_ids.next().expect("a ref id for every call ref");
                         setup.push(var_statement(ast, *span, id, value));
@@ -276,7 +281,9 @@ fn split_node<'a>(
 ) -> Built<'a> {
     match node {
         NodeLayout::Fragment(layout) => build_fragment(ast, layout, memo, sources),
-        NodeLayout::Template(_) | NodeLayout::Component(_) => build_node(ast, node, memo, sources),
+        NodeLayout::Template(_) | NodeLayout::Component(_) | NodeLayout::Native(_) => {
+            build_node(ast, node, memo, sources)
+        }
     }
 }
 
@@ -390,7 +397,7 @@ pub(crate) fn build_fragment<'a>(
                 elements.push(ArrayExpressionElement::from(value));
             }
             Built::value(
-                Expression::new_array_expression(plan.array_span, elements, ast),
+                Expression::new_array_expression(layout.array_span, elements, ast),
                 plan.span,
             )
         }
@@ -423,7 +430,11 @@ fn build_callee<'a>(
                 )
             }
         }
-        Callee::This(span) => Expression::new_this_expression(*span, ast),
+        // Universal output: a root lowered inline captures its own tag's `this`.
+        Callee::This { node, span } => match this_names.get(node) {
+            Some(name) => identifier(ast, *span, name),
+            None => Expression::new_this_expression(*span, ast),
+        },
         // A tag's `this` the root's pre-pass replaced: an identifier like any other tag's.
         Callee::CapturedThis { node, .. } => identifier(ast, SPAN, &this_names[node]),
     }

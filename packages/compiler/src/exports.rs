@@ -3,8 +3,8 @@
 //! `legacy`, `new`, or `both` (run the two, and fail when their output differs).
 //!
 //! `transform` is ported only in part, so it stays on legacy unless the variable says `new` or
-//! `both`. Then `generate: "dom"` and `"ssr"` (hydratable or not) take the rebuild for every
-//! module it implements, and legacy compiles the modules (and modes, such as universal and
+//! `both`. Then `generate: "dom"`, `"ssr"` (hydratable or not) and `"universal"` take the
+//! rebuild for every module it implements, and legacy compiles the modules (and modes, such as
 //! dynamic) it refuses; under `both` a module the rebuild compiles must match legacy.
 
 use std::sync::OnceLock;

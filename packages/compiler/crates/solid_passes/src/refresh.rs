@@ -21,8 +21,9 @@
 use oxc_allocator::{Box as ArenaBox, ReplaceWith, Vec as ArenaVec};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_span::{SPAN, Span};
+use oxc_span::{GetSpan, SPAN, Span};
 use oxc_str::{Ident, Str};
+use oxc_syntax::node::NodeId;
 use solid_kernel::location::line_column;
 use solid_semantic::{
     Component, Needs, RefreshFacts, RefreshMode, RefreshOptions, Registration, Signature,
@@ -86,8 +87,11 @@ impl Pass for Refresh {
             return;
         }
         let source = module.source();
+        // Legacy also avoids the labels `break` and `continue` name, declared or not.
+        let jumps = jump_labels(&module.program);
         let Program { body, comments, .. } = &mut module.program;
-        let taken = spelled_in(&cx.facts.scoping);
+        let spelled = spelled_in(&cx.facts.scoping);
+        let taken = |name: &str| spelled(name) || jumps.iter().any(|label| label == name);
         let mut rewriter = Rewriter {
             config: self,
             facts,
@@ -98,6 +102,7 @@ impl Pass for Refresh {
             imports: Vec::new(),
             registry: None,
             changed: false,
+            render_at_start: false,
         };
         rewriter.run(body);
         if rewriter.changed {
@@ -124,6 +129,8 @@ struct Rewriter<'a, 'f> {
     imports: Vec<(&'static str, Ident<'a>)>,
     registry: Option<Registry<'a>>,
     changed: bool,
+    /// The module starts with a render call (see `fix_render_calls`).
+    render_at_start: bool,
 }
 
 impl<'a> Rewriter<'a, '_> {
@@ -204,13 +211,21 @@ impl<'a> Rewriter<'a, '_> {
 
     fn fix_render_calls(&mut self, body: &mut ArenaVec<'a, Statement<'a>>) {
         if self.config.fix_render && !self.facts.render_calls.is_empty() {
+            // Legacy finds render calls by where they start: a generated statement (spanned at
+            // 0) matches one that starts the module.
+            self.render_at_start = body
+                .first()
+                .is_some_and(|first| first.span().start == 0 && self.is_render_call(first));
             self.fix_statements(body);
         }
     }
 
     fn is_render_call(&self, statement: &Statement<'a>) -> bool {
         matches!(statement, Statement::ExpressionStatement(statement)
-            if self.facts.render_calls.contains(&statement.node_id()))
+            if self.facts.render_calls.contains(&statement.node_id())
+                || (self.render_at_start
+                    && statement.node_id() == NodeId::DUMMY
+                    && statement.span.start == 0))
     }
 
     fn fix_statements(&mut self, statements: &mut ArenaVec<'a, Statement<'a>>) {
@@ -740,6 +755,24 @@ impl<'a> Rewriter<'a, '_> {
         };
         self.hot_block(ArenaVec::from_value_in(statement, ast))
     }
+}
+
+/// The labels `break` and `continue` statements name.
+fn jump_labels(program: &Program<'_>) -> Vec<String> {
+    struct Jumps(Vec<String>);
+    impl<'a> oxc_ast_visit::Visit<'a> for Jumps {
+        fn visit_break_statement(&mut self, statement: &BreakStatement<'a>) {
+            self.0
+                .extend(statement.label.as_ref().map(|label| label.name.to_string()));
+        }
+        fn visit_continue_statement(&mut self, statement: &ContinueStatement<'a>) {
+            self.0
+                .extend(statement.label.as_ref().map(|label| label.name.to_string()));
+        }
+    }
+    let mut jumps = Jumps(Vec::new());
+    oxc_ast_visit::Visit::visit_program(&mut jumps, program);
+    jumps.0
 }
 
 fn function_name<'a>(function: &Function<'a>) -> Ident<'a> {

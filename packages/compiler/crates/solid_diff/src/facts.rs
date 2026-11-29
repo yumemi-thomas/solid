@@ -238,8 +238,8 @@ fn compare_input(
             _ => None,
         };
         let mut planned = planned_answers(&module.program, &facts, dom_elements.as_ref());
-        if dom_elements.is_some() {
-            folded_answers(&module, marker, &index, &mut planned);
+        if dom_elements.is_some() || *mode == "universal" {
+            folded_answers(&module, marker, *mode == "universal", &index, &mut planned);
         }
         let options = TransformOptions {
             filename: Some(input.filename.clone()),
@@ -256,7 +256,9 @@ fn compare_input(
             compare_props(input, &options, props, report);
         }
         let collect_at = match *mode {
-            "dom" | "dom-hydratable" | "dom/static-marker" => Some(CollectAt::StatementEnd),
+            "dom" | "dom-hydratable" | "dom/static-marker" | "universal" | "dynamic" => {
+                Some(CollectAt::StatementEnd)
+            }
             "ssr" | "ssr-hydratable" => Some(CollectAt::StatementStart),
             _ => None,
         };
@@ -265,10 +267,20 @@ fn compare_input(
                 input, mode, &module, marker, collect_at, &index, lookups, report,
             );
         }
+        // The universal transform classifies a child hole's condition branches after lowering
+        // their JSX: a node holding a fragment then holds its value instead (inventory §7),
+        // which the plan answers for a fragment branch and refuses deeper.
+        let lowered = if matches!(*mode, "universal" | "dynamic") {
+            lowered_fragments(&module.program)
+        } else {
+            LoweredFragments::default()
+        };
         for ((start, end, check_tags), legacy, kind) in decisions {
             report.questions += 1;
             let nodes = index.0.get(&(start, end));
-            let rewritten = nodes.is_some_and(|nodes| nodes.iter().all(|(_, k)| *k != kind));
+            let rewritten = nodes.is_some_and(|nodes| nodes.iter().all(|(_, k)| *k != kind))
+                || (check_tags && lowered.holds((start, end)))
+                || (!check_tags && lowered.test_holds_element((start, end)));
             let answer = nodes.and_then(|nodes| nodes.iter().find_map(|(id, _)| jsx.get(*id)));
             let mismatch = |new| Mismatch {
                 mode,
@@ -453,6 +465,7 @@ fn planned_answers(
 fn folded_answers(
     module: &solid_syntax::Module<'_>,
     marker: &str,
+    universal: bool,
     index: &SpanIndex,
     answers: &mut FxHashMap<(u32, u32), Vec<(AstType, solid_semantic::Dynamic)>>,
 ) {
@@ -473,6 +486,8 @@ fn folded_answers(
         wrap_conditionals: true,
         built_ins: &owned,
         lower_show: Some("@solidjs/web"),
+        universal,
+        memo_wrapper: true,
     };
     let Ok(plans) = solid_plan::build(module, &facts, &options) else {
         return;
@@ -681,12 +696,19 @@ fn compare_values(
         },
     );
     let values = facts.static_values();
-    // Legacy also evaluates initializers as it learns their bindings; only reads inside JSX are
-    // the transform's.
-    let roots = jsx_spans(&module.program);
-    let in_jsx = |span: (u32, u32)| {
-        let after = roots.partition_point(|&(start, _)| start <= span.0);
-        after > 0 && span.1 <= roots[after - 1].1
+    // Legacy also evaluates initializers as it learns their bindings, in functions inside JSX
+    // too; only reads inside JSX outside any such function are the transform's.
+    let (roots, functions) = jsx_spans(&module.program);
+    let innermost = |spans: &[(u32, u32)], span: (u32, u32)| {
+        spans
+            .iter()
+            .filter(|&&(start, end)| start <= span.0 && span.1 <= end)
+            .map(|&(start, _)| start)
+            .max()
+    };
+    let in_jsx = |span: (u32, u32)| match innermost(&roots, span) {
+        Some(root) => innermost(&functions, span).is_none_or(|function| function < root),
+        None => false,
     };
     for (span, lookup) in lookups {
         if !in_jsx(span) {
@@ -754,18 +776,170 @@ fn compare_values(
 }
 
 /// The spans of the outermost JSX elements and fragments, sorted.
-fn jsx_spans(program: &oxc_ast::ast::Program<'_>) -> Vec<(u32, u32)> {
-    struct Roots(Vec<(u32, u32)>);
-    impl<'a> Visit<'a> for Roots {
-        fn visit_jsx_element(&mut self, element: &oxc_ast::ast::JSXElement<'a>) {
-            self.0.push((element.span.start, element.span.end));
+/// Spans, as `(start, end)`.
+type SpanList = Vec<(u32, u32)>;
+
+/// The fragments in native elements' child holes (which the universal transform lowers before
+/// it classifies the hole's condition), and the functions and elements whose values hide one.
+#[derive(Default)]
+struct LoweredFragments {
+    fragments: SpanList,
+    /// The elements in those holes: a call once lowered, which a test reads as reactive.
+    elements: SpanList,
+    /// The condition tests in those holes (a conditional's test, an `&&`'s left side).
+    tests: SpanList,
+    /// Functions and elements: a fragment inside one is not read where the node holding it is.
+    boundaries: SpanList,
+    /// Inside a native element's child hole.
+    in_hole: u32,
+}
+
+impl LoweredFragments {
+    /// Whether the node at `span` (not a fragment itself) holds such a fragment whose lowered
+    /// value it reads: one with no function or element between them.
+    fn holds(&self, span: (u32, u32)) -> bool {
+        Self::reads(&self.fragments, &self.boundaries, span)
+    }
+
+    /// Whether the node at `span` (not an element itself) holds an element of a hole whose
+    /// lowered call it reads: one with no function or other element between them.
+    fn test_holds_element(&self, span: (u32, u32)) -> bool {
+        self.tests.contains(&span) && Self::reads(&self.elements, &self.boundaries, span)
+    }
+
+    fn reads(nodes: &SpanList, boundaries: &SpanList, span: (u32, u32)) -> bool {
+        let inside =
+            |outer: (u32, u32), inner: (u32, u32)| outer.0 <= inner.0 && inner.1 <= outer.1;
+        nodes.iter().any(|&fragment| {
+            fragment != span
+                && inside(span, fragment)
+                && !boundaries.iter().any(|&boundary| {
+                    boundary != span
+                        && boundary != fragment
+                        && inside(span, boundary)
+                        && inside(boundary, fragment)
+                })
+        })
+    }
+}
+
+impl<'a> Visit<'a> for LoweredFragments {
+    fn visit_jsx_fragment(&mut self, fragment: &oxc_ast::ast::JSXFragment<'a>) {
+        if self.in_hole > 0 {
+            self.fragments
+                .push((fragment.span.start, fragment.span.end));
         }
-        fn visit_jsx_fragment(&mut self, fragment: &oxc_ast::ast::JSXFragment<'a>) {
-            self.0.push((fragment.span.start, fragment.span.end));
+        oxc_ast_visit::walk::walk_jsx_fragment(self, fragment);
+    }
+    fn visit_jsx_element(&mut self, element: &oxc_ast::ast::JSXElement<'a>) {
+        use oxc_ast::ast::{JSXChild, JSXElementName};
+        self.boundaries.push((element.span.start, element.span.end));
+        if self.in_hole > 0 {
+            self.elements.push((element.span.start, element.span.end));
+        }
+        let native = match &element.opening_element.name {
+            JSXElementName::Identifier(_) | JSXElementName::NamespacedName(_) => true,
+            JSXElementName::IdentifierReference(_)
+            | JSXElementName::MemberExpression(_)
+            | JSXElementName::ThisExpression(_) => false,
+        };
+        self.visit_jsx_opening_element(&element.opening_element);
+        for child in &element.children {
+            match child {
+                JSXChild::ExpressionContainer(container) if native => {
+                    self.in_hole += 1;
+                    self.visit_jsx_expression_container(container);
+                    self.in_hole -= 1;
+                }
+                child => self.visit_jsx_child(child),
+            }
         }
     }
-    let mut roots = Roots(Vec::new());
-    roots.visit_program(program);
-    roots.0.sort_unstable();
-    roots.0
+    fn visit_conditional_expression(
+        &mut self,
+        conditional: &oxc_ast::ast::ConditionalExpression<'a>,
+    ) {
+        if self.in_hole > 0 {
+            let span = oxc_span::GetSpan::span(&conditional.test);
+            self.tests.push((span.start, span.end));
+        }
+        oxc_ast_visit::walk::walk_conditional_expression(self, conditional);
+    }
+    fn visit_logical_expression(&mut self, logical: &oxc_ast::ast::LogicalExpression<'a>) {
+        if self.in_hole > 0 && logical.operator == oxc_syntax::operator::LogicalOperator::And {
+            let span = oxc_span::GetSpan::span(&logical.left);
+            self.tests.push((span.start, span.end));
+        }
+        oxc_ast_visit::walk::walk_logical_expression(self, logical);
+    }
+    fn visit_function(
+        &mut self,
+        function: &oxc_ast::ast::Function<'a>,
+        flags: oxc_syntax::scope::ScopeFlags,
+    ) {
+        self.boundaries
+            .push((function.span.start, function.span.end));
+        oxc_ast_visit::walk::walk_function(self, function, flags);
+    }
+    fn visit_arrow_function_expression(
+        &mut self,
+        arrow: &oxc_ast::ast::ArrowFunctionExpression<'a>,
+    ) {
+        self.boundaries.push((arrow.span.start, arrow.span.end));
+        oxc_ast_visit::walk::walk_arrow_function_expression(self, arrow);
+    }
+}
+
+fn lowered_fragments(program: &oxc_ast::ast::Program<'_>) -> LoweredFragments {
+    let mut found = LoweredFragments::default();
+    found.visit_program(program);
+    found
+}
+
+/// The spans of every JSX element and fragment, and of every function inside one.
+fn jsx_spans(program: &oxc_ast::ast::Program<'_>) -> (SpanList, SpanList) {
+    #[derive(Default)]
+    struct Spans {
+        roots: SpanList,
+        functions: SpanList,
+        /// Inside a root.
+        depth: u32,
+    }
+    impl<'a> Visit<'a> for Spans {
+        fn visit_jsx_element(&mut self, element: &oxc_ast::ast::JSXElement<'a>) {
+            self.roots.push((element.span.start, element.span.end));
+            self.depth += 1;
+            oxc_ast_visit::walk::walk_jsx_element(self, element);
+            self.depth -= 1;
+        }
+        fn visit_jsx_fragment(&mut self, fragment: &oxc_ast::ast::JSXFragment<'a>) {
+            self.roots.push((fragment.span.start, fragment.span.end));
+            self.depth += 1;
+            oxc_ast_visit::walk::walk_jsx_fragment(self, fragment);
+            self.depth -= 1;
+        }
+        fn visit_function(
+            &mut self,
+            function: &oxc_ast::ast::Function<'a>,
+            flags: oxc_syntax::scope::ScopeFlags,
+        ) {
+            if self.depth > 0 {
+                self.functions
+                    .push((function.span.start, function.span.end));
+            }
+            oxc_ast_visit::walk::walk_function(self, function, flags);
+        }
+        fn visit_arrow_function_expression(
+            &mut self,
+            arrow: &oxc_ast::ast::ArrowFunctionExpression<'a>,
+        ) {
+            if self.depth > 0 {
+                self.functions.push((arrow.span.start, arrow.span.end));
+            }
+            oxc_ast_visit::walk::walk_arrow_function_expression(self, arrow);
+        }
+    }
+    let mut spans = Spans::default();
+    spans.visit_program(program);
+    (spans.roots, spans.functions)
 }

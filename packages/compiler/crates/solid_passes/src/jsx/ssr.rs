@@ -75,6 +75,13 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
             RootKey::Jsx(_) => {}
         }
     }
+    // The ones that are not roots of their own: a `<Show>` that is one (its wrapper fragment,
+    // `<>{ternary}</>`) is escaped as that fragment wherever it is met.
+    let consequents: rustc_hash::FxHashSet<NodeId> = shows
+        .iter()
+        .copied()
+        .filter(|show| !plans.roots.contains_key(&RootKey::Jsx(*show)))
+        .collect();
     let mut registry = Registry::default();
     if options.hoist_props {
         for capture in &layout.captures {
@@ -98,6 +105,7 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
             memo: memo.as_deref(),
             wont_escape: &mut wont_escape,
             shows: &shows,
+            consequents: &consequents,
             this_names: &layout.this_names,
             props: options.hoist_props.then_some(&mut registry),
         },
@@ -553,7 +561,9 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                 }
                 _ => None,
             };
-            if let Some(callee) = callee {
+            // A generated arrow (the dummy node, like every node the output creates) is never
+            // a source callee.
+            if let Some(callee) = callee.filter(|callee| *callee != NodeId::DUMMY) {
                 self.callees.push(callee);
                 walk_mut::walk_expression(self, expression);
                 self.callees.pop();

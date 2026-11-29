@@ -687,3 +687,128 @@ the component builders.
 Also add `jsx/universal/*` option tasks (at least effect-wrapper-off, memo-wrapper-off,
 no-wrap-conditionals, static-marker, built-ins) to `tasks.rs`, and `universal`/`dynamic`
 static-value checks to `--facts` (§6).
+
+## 12. Decisions (as built)
+
+- **Crate (§9.4):** option 1. Universal output is `solid_emit_dom::universal`, behind
+  `DomEmitter::universal`, sharing `Lowering`, `Sources`, the shapes and the `jsx` pass's DOM
+  splicer. The DOM-only options are off in the shared options (`UniversalOptions::shared`); the
+  helper ranks and the built-in rank come from the emitter (`DomEmitter::helper_rank`).
+- **Traversal (§2.3):** `Mode::Universal`; `Lower::lower` takes `inline: &mut dyn Inline<Self>`,
+  and the traversal's `State` no longer owns the emitter (every walk takes it as a parameter).
+  The fast path for modules without nested roots passes an `Inline` that has nothing to walk. The
+  TS-wrapped declarator beside a bare one is the plan fact `Plans::wrapped_beside_bare`, refused
+  by `traverse` in universal mode (the fast path included).
+- **Plan extensions (§9.2):** under `PlanOptions::universal`, the removed 1.x forms and `_hk` are
+  planned as ordinary attributes (`Element::removed` still names the first removed form). Always:
+  `AttrSlot::Event::dynamic`, `AttrSlot::Inline::text_span` (a string's literal span, for source
+  maps), `ComponentRef::Dropped` (the DOM and SSR skip it like a ref without an expression).
+- **§7, the lowered branches:** a child hole's condition reads its branches as lowered under
+  `PlanOptions::universal`: an element or component dynamic, a fragment by its value (0 children
+  static, 1 its child, more an array dynamic if a child is and no marker precedes the fragment); a
+  fragment's dynamic expression or spread child is a `memo` call (dynamic) or, without a memo
+  helper (`PlanOptions::memo_wrapper`), a thunk or a plain callee (static). Refused: a fragment
+  deeper inside a branch, JSX inside a fragment's child, another kind of callee without a memo
+  helper. The probe `universal-conditions-fragments.tsx` confirms §7 (unmemoized in universal,
+  memoized in the DOM).
+- **Quirks found while porting:** a component ref written without an expression (`ref`,
+  `ref="x"`) also names a `_ref$` and imports `applyRef` in universal; a class property's root is
+  an arrow called in place spanned like the element (the DOM spans it like the property).
+- **Harness:** `jsx/universal/*` variants for `effectWrapper` (off, named), `memoWrapper` (off,
+  named), `wrapConditionals` off, `staticMarker`, `builtIns`, `lowerShow` off. `--facts` checks
+  static values in universal and dynamic (`StatementEnd`) and answers universal's folded
+  attribute values; a read inside a function in JSX is binding collection, not the transform's.
+  `--coverage --why` lists `jsx/universal`.
+- **A DOM fix the probes found:** the DOM splicer never walked the declarators it split off
+  before a root's setup, so a TS-wrapped root among them stayed raw (`universal-declarators.tsx`).
+- **Slices 1–2 (as built):** native roots with static attributes as written, text runs merged
+  with folded expressions (decoded, unescaped), a `_el$` for each run when the element has
+  several children (the plan's child count is legacy's `significant`), nested elements flattened
+  into the root's declarations and calls, component and fragment children, and holes (raw,
+  thunk, callee, conditions with a hoisted `_c$`) with their anchors. A fragment in a hole is a
+  nested root, so the §7 rule reaches compiled output only with inline nested roots (slice 7);
+  `--facts` counts a question about a node holding a fragment in a native element's hole as a
+  rewritten node.
+- **Slices 3–5 (as built):** the effect (one per root, slots in subtree order, a called
+  function's own function as a lone slot's getter, `effectWrapper` off making every attribute
+  static), element refs through the DOM's `RefCall` and `ref_statements` (the protocol and its
+  TS unwrapping are the same; groups in reverse order, after the `insertNode`s), and spreads.
+  The plan carries what the spread path reads beyond the DOM's: a prop's literal span, its
+  in-place fold and its inline condition (`SpreadValue::Expression::{fold, condition,
+  container, called_function}`, the fold and condition under `PlanOptions::universal`).
+  Refused: a `children` attribute (both paths), a `<Show>` hole.
+- **Slice 6 (as built):** `universal::shape` describes a native root's output to the traversal:
+  each declaration's props, each call (refs and holes as the DOM's shapes, `setProp` values,
+  spread sources by form, running objects with a getter's condition memoized inline, components
+  and fragments in place), then the effect's getter (a lone called function's callee, one slot
+  concise, several a block). The deferred positions need nothing else. `Lowering` reaches the
+  module's state through the `RootLowering` it lays out for (`Lowering::cx`), and holds the
+  traversal's `Inline` hook for a root that holds other roots. The positions legacy walks inline
+  (a static attribute's value, a ref, a hole, a spread child) are refused when they hold a nested
+  root, until slice 7. A spread element's refs take their place among its spread entries in
+  source order.
+- **Slice 7 (as built):** the inline positions call `Inline::walk` at legacy's point (a static
+  attribute's value, including a handler and every value with `effectWrapper` off, and a static
+  `setProp` before a spread, as the attribute is reached; a ref before its `_ref$`; a hole before
+  its `_c$`; a spread child). The traversal resolves the expression against the root's containers
+  (cached per root; a `<Show>` body's are its parent's) and runs the transform walk with its live
+  state; a root lowered there does not take or place the `this` capture (`State::inline`), its
+  parent does. Two findings: a dynamic hole whose value is a root with setup is the arrow that
+  root lowered to (`Shape::LoweredCallee`: the lowered value is a zero-argument call, which
+  Babel unwraps; only the spans differ from a thunk), and a spread getter returning a root
+  hoists the root's setup into the getter. Refused: a nested root whose own tag spells `this`
+  (§1 item 4; the plan does not know which roots legacy lowers inline).
+- **Slice 8 (as built):** a `<Show>` hole of a native element walks `when`, lowers the consequent
+  (`RootKey::ShowBody` or `ShowCallbackBody`) through `Inline::root` (the traversal's
+  `lower_key` with the parent's containers, in place), then walks `fallback`, before any `_c$`.
+  Its condition reads the branches as lowered (§7 kind 3, confirmed by `universal-show.tsx`: a
+  static-text body is not memoized): the consequent is the children's lowered fragment value
+  (a callback's element body a call, its fragment body by the same rule), the fallback any
+  lowered branch, a condition in the fallback decided the same way. A `<Show>` elsewhere (a
+  fragment's or a component's child) stays raw for the deferred walk and keeps the DOM's rule.
+  Fixed on the way: the check for a root whose value is a root as written unwrapped one-item
+  sequences in every mode, which refused a universal `<Show>` body whose one element is a bare
+  `createElement` call holding a nested root; only SSR writes such a wrapper.
+- **Slice 9 (as built):** `this` captures and class properties were already the DOM's with
+  `Mode::Universal`'s class-property walk (slice 0); the universal-only case is §1 item 4. The
+  plan records the `this` of a nested root's own tag when the root owns its `this`
+  (`Plans::this_tags`); the traversal captures it only when it lowers that root during an inline
+  walk (the capture's usual allocation and placement; `EmitOrder::captured_tags`), and the
+  builder writes the capture's name for `Callee::This` then, spanned like the `this`. In a
+  deferred position the tag stays `this`, as in the DOM. A `<Show>` callback body with its own
+  `this` tag is still refused (it is lowered inline through `Inline::root`, and the plan does not
+  model its capture). The probe also confirmed a legacy quirk the rebuild now matches: inside a
+  function in the inline root's parent, the nested root reuses the parent's capture name. Fixed
+  in the DOM splicer on the way (`dom-this-function-top-statement.tsx`): a function-top capture
+  in a statement root's value was inserted twice.
+- **The small refusals (as built):**
+  - The `children` attribute (§3): without a spread the plan promotes the last one under the
+    universal rules (no `textContent` reset, no void-element rule, an empty container clears
+    it, a string decoded); with a spread it promotes the last one before the first spread that
+    reads nothing reactive (legacy's `lower_universal_attribute` records it, never a `setProp`).
+    The emitter never writes the slot, and the spread's `hasChildren` reads the JSX children
+    only. A later or dynamic one with a spread is a running prop, as before.
+  - Fragments in condition branches (§7): a fragment child holding JSX is raw for the deferred
+    walk, so its lowered value is its source (with tags) when static and the `memo` call when
+    dynamic. Still refused: a dynamic one without a memo helper, and a fragment deeper inside a
+    branch (`a ? (b ? <>x</> : null) : null`, `[<>x</>]`), whose lowered value the source facts
+    do not describe.
+  - The TS-wrapped declarator beside a bare one (§1 item 3, now verified): the traversal's
+    universal mode skips it in the transform walk; the statement's deferred walk lowers it
+    after the bare ones, or the list's when it was split off before a bare root's setup. The
+    plan fact keeps such a module off the fast path.
+- **Host routing:** `generate: "universal"` goes through the rebuild under
+  `SOLID_COMPILER_PIPELINE=new|both` (`src/rebuilt.rs`, since slice 0), with legacy as the
+  fallback and the default; `dynamic` falls back (`generate mode`). Under `both` with
+  `SOLID_CORPUS_BOTH=1`, the corpus ledger holds (0 moved; `jsx/universal` 3541 of 3542 calls
+  rebuilt, the other a `<Show>` callback limit the DOM shares) and so does the vitest suite.
+- **Fuzzing (universal and dynamic tasks added to the gate):** two findings, both matched
+  (`universal-fuzz-findings.tsx`). A condition's test holding an element is read as lowered
+  (`Builder::test_dynamic` under `Branches::Lowered`: an element outside functions is a call, so
+  the test memoizes; a fragment there is refused). A root lowered inline is plain code when the
+  transform walk of an enclosing generated function (a component's children getter) passes over
+  it later: legacy's walk processes the getters in it then, so its deferred roots lower before a
+  sibling's; the traversal now walks a root's output whenever it meets a root lowered earlier.
+  A longer pass found two more: an element branch under a static marker is static as lowered
+  (the marker stays on the call), and a static attribute before a spread that folds to a literal
+  is walked as folded (the JSX it held is dropped, which the traversal refuses, as in the DOM).
