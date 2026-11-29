@@ -12,12 +12,12 @@ use std::sync::OnceLock;
 
 use napi::{Error, Result};
 use napi_derive::napi;
-use solid_legacy::{
+
+use crate::options::{
     TransformDirectivesOptions, TransformDirectivesResult, TransformLazyOptions, TransformOptions,
     TransformRefreshOptions, TransformResult, TransformSourceNamesOptions,
 };
-
-use crate::{rebuilt, stats};
+use crate::{legacy, rebuilt, stats};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pipeline {
@@ -120,7 +120,7 @@ pub fn transform_directives(
         "transformDirectives",
         filename.as_deref(),
         || rebuilt::transform_directives(&code, options.as_ref()),
-        || solid_legacy::transform_directives(code.clone(), options.as_ref().map(clone_directives)),
+        || legacy::transform_directives(code.clone(), options.clone()),
         |a, b| {
             let functions = |result: &TransformDirectivesResult| {
                 result
@@ -132,25 +132,6 @@ pub fn transform_directives(
             a.code == b.code && a.map == b.map && a.valid == b.valid && functions(a) == functions(b)
         },
     )
-}
-
-fn clone_directives(options: &TransformDirectivesOptions) -> TransformDirectivesOptions {
-    let clone_import =
-        |option: &solid_legacy::DirectiveImportOption| solid_legacy::DirectiveImportOption {
-            kind: option.kind.clone(),
-            name: option.name.clone(),
-            source: option.source.clone(),
-        };
-    TransformDirectivesOptions {
-        filename: options.filename.clone(),
-        root: options.root.clone(),
-        mode: options.mode.clone(),
-        env: options.env.clone(),
-        directive: options.directive.clone(),
-        source_map: options.source_map,
-        register: options.register.as_ref().map(clone_import),
-        create: options.create.as_ref().map(clone_import),
-    }
 }
 
 /// The `lazy()` / `lazyModule()` module-URL pass — injects
@@ -168,15 +149,8 @@ pub fn transform_lazy(
         "transformLazy",
         filename.as_deref(),
         || rebuilt::transform_lazy(&code, options.as_ref()),
-        || solid_legacy::transform_lazy(code.clone(), options.as_ref().map(clone_lazy)),
+        || legacy::transform_lazy(code.clone(), options.clone()),
     )
-}
-
-fn clone_lazy(options: &TransformLazyOptions) -> TransformLazyOptions {
-    TransformLazyOptions {
-        filename: options.filename.clone(),
-        source_map: options.source_map,
-    }
 }
 
 /// The solid-refresh HMR pass — wraps components in `$$component(...)`
@@ -192,20 +166,8 @@ pub fn transform_refresh(
         "transformRefresh",
         filename.as_deref(),
         || rebuilt::transform_refresh(&code, options.as_ref()),
-        || solid_legacy::transform_refresh(code.clone(), options.as_ref().map(clone_refresh)),
+        || legacy::transform_refresh(code.clone(), options.clone()),
     )
-}
-
-fn clone_refresh(options: &TransformRefreshOptions) -> TransformRefreshOptions {
-    TransformRefreshOptions {
-        filename: options.filename.clone(),
-        bundler: options.bundler.clone(),
-        fix_render: options.fix_render,
-        granular: options.granular,
-        jsx: options.jsx,
-        import_source: options.import_source.clone(),
-        source_map: options.source_map,
-    }
 }
 
 /// The `sourceNames.primitives` pass — names `createSignal`/`createMemo`/
@@ -223,22 +185,8 @@ pub fn transform_source_names(
         "transformSourceNames",
         filename.as_deref(),
         || rebuilt::transform_source_names(&code, options.as_ref()),
-        || {
-            solid_legacy::transform_source_names(
-                code.clone(),
-                options.as_ref().map(clone_source_names),
-            )
-        },
+        || legacy::transform_source_names(code.clone(), options.clone()),
     )
-}
-
-fn clone_source_names(options: &TransformSourceNamesOptions) -> TransformSourceNamesOptions {
-    TransformSourceNamesOptions {
-        filename: options.filename.clone(),
-        locations: options.locations,
-        root: options.root.clone(),
-        source_map: options.source_map,
-    }
 }
 
 // The JSX transform. Legacy unless `SOLID_COMPILER_PIPELINE` is `new` or `both`; then the
@@ -247,18 +195,18 @@ fn clone_source_names(options: &TransformSourceNamesOptions) -> TransformSourceN
 pub fn transform(code: String, options: Option<TransformOptions>) -> Result<TransformResult> {
     let pipeline = chosen_pipeline().unwrap_or(Pipeline::Legacy);
     if pipeline == Pipeline::Legacy {
-        return solid_legacy::transform(code, options);
+        return legacy::transform(code, options);
     }
     let rebuilt = rebuilt::transform_or_reason(&code, options.as_ref());
     stats::record(options.as_ref(), rebuilt.as_ref().err().copied());
     let Ok(rebuilt) = rebuilt else {
-        return solid_legacy::transform(code, options);
+        return legacy::transform(code, options);
     };
     if pipeline == Pipeline::New {
         return rebuilt;
     }
     let filename = options.as_ref().and_then(|o| o.filename.clone());
-    let expected = solid_legacy::transform(code, options);
+    let expected = legacy::transform(code, options);
     checked(
         "transform",
         filename.as_deref(),

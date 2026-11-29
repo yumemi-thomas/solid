@@ -867,6 +867,13 @@ stay, each as a pipeline with one pass:
 | `transformDirectives` | `server_fns`, `dce`                                  |
 | `transform`           | `jsx`, plus any requested in the new `passes` option |
 
+The napi option and result types belong to the host (`src/options.rs`): `src/rebuilt.rs` decodes
+them for `solid_compile`, and `src/legacy.rs` for legacy, which takes plain Rust options and does
+not depend on napi. Of legacy's Rust API the host re-exports only what the README documents
+(`compile`, `compile_program`, `CompileOptions` and its field types, `CompileOutput`,
+`CompileError`, `style`, and without `node` `project_tsrx_for_typecheck`). At the cutover those
+come from the rebuild or go, and `src/legacy.rs` goes with legacy.
+
 `projectTsrxForTypecheck` is not a pipeline: the host (`src/typecheck.rs`) runs legacy's TSRX
 frontend and projection, then `solid_tsrx_typecheck`, and converts the offsets to UTF-16.
 

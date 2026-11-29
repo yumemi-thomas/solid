@@ -16,8 +16,6 @@ mod transform;
 mod validate;
 pub(crate) mod xxhash;
 
-use napi::bindgen_prelude::*;
-use napi_derive::napi;
 use oxc_allocator::Allocator;
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::{ParseOptions, Parser};
@@ -29,89 +27,70 @@ const DEFAULT_RUNTIME: &str = "@solidjs/web/server-functions";
 
 /// A runtime import override, mirroring the Babel plugin's
 /// `ImportDefinition` (`kind: "named" | "default"`).
-#[napi(object)]
 #[derive(Default)]
-pub struct DirectiveImportOption {
+pub struct DirectiveImport {
     pub kind: Option<String>,
     pub name: Option<String>,
     pub source: String,
 }
 
-#[napi(object)]
+/// `transformDirectives`'s options, as the napi host received them (see its
+/// `TransformDirectivesOptions` for each field).
 #[derive(Default)]
-pub struct TransformDirectivesOptions {
+pub struct DirectivesOptions {
     pub filename: Option<String>,
-    /// Project root; function IDs hash the root-relative path so client and
-    /// server builds of the same checkout agree on every ID without baking
-    /// machine-specific absolute paths into the output.
     pub root: Option<String>,
-    /// `"server"` keeps the module and registers extracted functions;
-    /// `"client"` replaces them with reference proxies.
     pub mode: Option<String>,
-    /// `"development"` passes the function name to the runtime for
-    /// devtools; ids themselves are identical across envs.
     pub env: Option<String>,
-    /// The directive text. Default `"use server"`.
     pub directive: Option<String>,
     pub source_map: Option<bool>,
-    /// Runtime import for `registerServerReference` (server output).
-    pub register: Option<DirectiveImportOption>,
-    /// Runtime import for `createServerReference` (both outputs).
-    pub create: Option<DirectiveImportOption>,
+    pub register: Option<DirectiveImport>,
+    pub create: Option<DirectiveImport>,
 }
 
-/// One extracted server function, for the bundler plugin's manifest.
-#[napi(object)]
-pub struct ServerFunctionMeta {
-    /// The wire ID (`<name>-<hash>[-<ordinal>]`).
+/// One extracted server function: its wire id, the binding path that names
+/// it, and the export names bound to it.
+pub struct ServerFunction {
     pub id: String,
-    /// The dotted binding path that names the function, such as
-    /// `handlers.save`. `anonymous` when no enclosing binding applies.
     pub name: String,
-    /// Export names bound to this function (module-level directives only;
-    /// empty for function-level extractions).
     pub exports: Vec<String>,
 }
 
-#[napi(object)]
-pub struct TransformDirectivesResult {
+pub struct DirectivesOutput {
     pub code: String,
     pub map: Option<String>,
-    /// Whether the pass transformed anything — mirrors the Babel
-    /// implementation's `valid` flag; callers should keep the original
-    /// module when false.
+    /// Whether the pass transformed anything.
     pub valid: bool,
-    pub functions: Vec<ServerFunctionMeta>,
+    pub functions: Vec<ServerFunction>,
 }
 
 pub fn transform_directives(
     code: String,
-    options: Option<TransformDirectivesOptions>,
-) -> Result<TransformDirectivesResult> {
-    let options = options.unwrap_or_default();
-
+    options: DirectivesOptions,
+) -> Result<DirectivesOutput, String> {
     let mode = match options.mode.as_deref() {
         Some("server") => Mode::Server,
         Some("client") => Mode::Client,
         _ => {
-            return Err(Error::from_reason(
-                "transformDirectives requires a `mode` option of \"server\" or \"client\"",
-            ));
+            return Err(
+                "transformDirectives requires a `mode` option of \"server\" or \"client\"".into(),
+            );
         }
     };
     let env = match options.env.as_deref() {
         None | Some("production") => Env::Production,
         Some("development") => Env::Development,
         _ => {
-            return Err(Error::from_reason(
-                "transformDirectives `env` option must be \"production\" or \"development\"",
-            ));
+            return Err(
+                "transformDirectives `env` option must be \"production\" or \"development\"".into(),
+            );
         }
     };
     let Some(filename) = options.filename.as_deref() else {
-        return Err(Error::from_reason(
-            "transformDirectives requires a `filename` option (function IDs hash the file path)",
-        ));
+        return Err(
+            "transformDirectives requires a `filename` option (function IDs hash the file path)"
+                .into(),
+        );
     };
     let directive = options
         .directive
@@ -127,7 +106,7 @@ pub fn transform_directives(
         })
         .parse();
     if let Some(error) = crate::shared::parser::first_parser_error(parsed.diagnostics) {
-        return Err(Error::from_reason(error));
+        return Err(error);
     }
 
     let hash = xxhash::xxhash32_hex(&relative_id(options.root.as_deref(), filename));
@@ -142,8 +121,7 @@ pub fn transform_directives(
         .iter()
         .any(|entry| entry.expression.value == directive.as_str());
     if !is_module_level {
-        validate::validate_captures(&program, &code, filename, &directive)
-            .map_err(Error::from_reason)?;
+        validate::validate_captures(&program, &code, filename, &directive)?;
     }
     // A broadcast render is shared by every caller, so it must not read the
     // per-caller outer body; this holds for module-level directives too.
@@ -153,8 +131,7 @@ pub fn transform_directives(
         .chain(options.register.iter().map(|option| option.source.as_str()))
         .chain(options.create.iter().map(|option| option.source.as_str()))
         .collect();
-    broadcast::validate_broadcast_captures(&program, &code, filename, &runtime_sources)
-        .map_err(Error::from_reason)?;
+    broadcast::validate_broadcast_captures(&program, &code, filename, &runtime_sources)?;
 
     let mut pass = DirectivesTransform::new(
         &allocator,
@@ -166,19 +143,19 @@ pub fn transform_directives(
         import_def(options.create.as_ref(), "createServerReference"),
     );
     if let Err(unsupported) = pass.run(&mut program) {
-        return Err(Error::from_reason(format_unsupported_export(
+        return Err(format_unsupported_export(
             unsupported,
             &code,
             filename,
             &directive,
-        )));
+        ));
     }
 
     let valid = pass.valid;
     let functions = pass
         .functions
         .iter()
-        .map(|function| ServerFunctionMeta {
+        .map(|function| ServerFunction {
             id: function.id.clone(),
             name: function.name.clone(),
             exports: function.exports.clone(),
@@ -200,7 +177,7 @@ pub fn transform_directives(
     let code = build.code;
     let map = build.map.map(|map| map.to_json_string());
 
-    Ok(TransformDirectivesResult {
+    Ok(DirectivesOutput {
         code,
         map,
         valid,
@@ -230,7 +207,7 @@ fn format_unsupported_export(
     )
 }
 
-fn import_def(option: Option<&DirectiveImportOption>, default_name: &str) -> ImportDef {
+fn import_def(option: Option<&DirectiveImport>, default_name: &str) -> ImportDef {
     match option {
         Some(option) => ImportDef {
             kind: if option.kind.as_deref() == Some("default") {

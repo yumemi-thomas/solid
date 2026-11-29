@@ -1620,8 +1620,6 @@ dependencies = [
  "html5ever",
  "htmlize",
  "markup5ever_rcdom",
- "napi",
- "napi-derive",
  "oxc_allocator 0.160.0",
  "oxc_ast 0.160.0",
  "oxc_ast_visit 0.160.0",
