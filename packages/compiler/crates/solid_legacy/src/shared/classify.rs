@@ -63,8 +63,8 @@ impl<'c> Classify<'c> {
             leading_from.is_some_and(|from| self.marker_between(from, expression.span().start));
         let dynamic =
             !marker_static && is_dynamic_with_namespaces(expression, check_tags, self.bindings);
-        #[cfg(test)]
-        trace::record(expression.span(), check_tags, dynamic);
+        #[cfg(any(test, feature = "trace"))]
+        trace::record(expression.span(), trace::kind(expression), check_tags, dynamic);
         dynamic
     }
 
@@ -269,7 +269,7 @@ pub(crate) fn is_dynamic_deep(value: &Expression<'_>, check_tags: bool) -> bool 
 /// expression's source span. The classification-trace harness below runs the
 /// same source through every generate and asserts the *decisions* agree —
 /// mode output can differ, classification cannot.
-#[cfg(test)]
+#[cfg(any(test, feature = "trace"))]
 pub(crate) mod trace {
     use std::cell::RefCell;
 
@@ -278,18 +278,31 @@ pub(crate) mod trace {
 
     thread_local! {
         static TRACE: RefCell<Option<Vec<(Question, bool)>>> = const { RefCell::new(None) };
+        static KINDS: RefCell<Vec<oxc_ast::AstType>> = const { RefCell::new(Vec::new()) };
     }
 
-    pub(crate) fn record(span: oxc_span::Span, check_tags: bool, dynamic: bool) {
+    /// The node type of the expression asked about.
+    pub(crate) fn kind(expression: &oxc_ast::ast::Expression<'_>) -> oxc_ast::AstType {
+        oxc_ast::AstKind::from_expression(expression).ty()
+    }
+
+    pub(crate) fn record(span: oxc_span::Span, kind: oxc_ast::AstType, check_tags: bool, dynamic: bool) {
         TRACE.with(|trace| {
             if let Some(decisions) = trace.borrow_mut().as_mut() {
                 decisions.push(((span.start, span.end, check_tags), dynamic));
+                KINDS.with(|kinds| kinds.borrow_mut().push(kind));
             }
         });
     }
 
+    /// The kinds of the decisions [`capture`] last returned, in the same order.
+    pub(crate) fn take_kinds() -> Vec<oxc_ast::AstType> {
+        KINDS.with(|kinds| std::mem::take(&mut *kinds.borrow_mut()))
+    }
+
     pub(crate) fn capture<T>(run: impl FnOnce() -> T) -> (T, Vec<(Question, bool)>) {
         TRACE.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
+        KINDS.with(|kinds| kinds.borrow_mut().clear());
         let result = run();
         let decisions = TRACE.with(|trace| trace.borrow_mut().take().unwrap_or_default());
         (result, decisions)

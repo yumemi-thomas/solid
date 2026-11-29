@@ -62,6 +62,7 @@ jobs:
     run: |
       cargo test -p solid_diff --release
       cargo run -p solid_diff --release
+      cargo run -p solid_diff --release -- --facts
 
   - name: Testing & Coverage
     # Coveralls only reads solid-js's lcov, so signals and web skip a second run.

@@ -50,3 +50,23 @@ pub use tsrx::{
 
 #[cfg(feature = "node")]
 pub use node_adapter::*;
+
+/// Runs `run` and returns every JSX classification decision it made:
+/// `((span start, span end, check_tags), dynamic)`, in order.
+///
+/// Each decision also gives the node type of the expression asked about, which tells a question
+/// about a node a rewrite produced apart from one about the source.
+#[cfg(feature = "trace")]
+#[allow(clippy::type_complexity)]
+pub fn capture_classification<T>(
+    run: impl FnOnce() -> T,
+) -> (T, Vec<((u32, u32, bool), bool, oxc_ast::AstType)>) {
+    let (result, decisions) = shared::classify::trace::capture(run);
+    let kinds = shared::classify::trace::take_kinds();
+    let decisions = decisions
+        .into_iter()
+        .zip(kinds)
+        .map(|((question, dynamic), kind)| (question, dynamic, kind))
+        .collect();
+    (result, decisions)
+}
