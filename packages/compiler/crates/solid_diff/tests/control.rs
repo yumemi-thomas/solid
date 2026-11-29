@@ -415,7 +415,7 @@ fn rebuilt_transform_falls_back_per_module() {
     assert_eq!(coverage("dom-static-invalid.tsx"), Coverage::NoTemplates);
     assert_eq!(
         coverage("dom-static-mixed.tsx"),
-        Coverage::Fallback("spread attribute")
+        Coverage::Fallback("JSX dropped from the output")
     );
     // A reassigned name never folds: it is inserted as a hole.
     assert_eq!(coverage("dom-holes-reassigned.tsx"), Coverage::Templates);
@@ -429,6 +429,8 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-attrs-refs.tsx",
         "dom-attrs-objects.tsx",
         "dom-attrs-named-runtime.tsx",
+        "dom-attrs-object-nested-fold.tsx",
+        "dom-attrs-spreads.tsx",
         "dom-components-children.tsx",
         "dom-components-in-elements.tsx",
         "dom-fragments.tsx",
@@ -477,7 +479,6 @@ fn rebuilt_transform_falls_back_per_module() {
         ("dom-nested-ref-assignable.tsx", "JSX in a ref"),
         ("dom-nested-class.tsx", "JSX in a class inside a root"),
         ("dom-attrs-object-jsx.tsx", "JSX in an object attribute"),
-        ("dom-attrs-object-nested-fold.tsx", "nested object fold"),
         ("dom-attrs-object-handler-fold.tsx", "folded object handler"),
         ("dom-attrs-object-method.tsx", "object method attribute"),
     ] {
@@ -538,7 +539,7 @@ fn precheck_refuses_only_what_the_builder_refuses() {
     eprintln!("precheck refused {refused}");
     // The floor falls as the builder learns what the precheck used to refuse; it only keeps
     // the check from passing on nothing.
-    assert!(refused > 100, "only {refused} refused");
+    assert!(refused > 30, "only {refused} refused");
 }
 
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their

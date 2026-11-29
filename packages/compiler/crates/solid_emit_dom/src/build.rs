@@ -143,7 +143,7 @@ impl<'a, 'n> Sources<'a, 'n> {
         &mut self,
         source: ExprRef,
         keep: Option<&[u32]>,
-        folds: &[(u32, Confident)],
+        folds: &[(u32, solid_plan::Fold)],
     ) -> Expression<'a> {
         if keep.is_none() && folds.is_empty() && !self.shells.contains_key(&source.0) {
             return self.take(source);
@@ -170,7 +170,7 @@ impl<'a, 'n> Sources<'a, 'n> {
             };
             let value = self.take(ExprRef(values[index as usize]));
             *slot = match fold {
-                Some(fold) => folded(&ast, oxc_span::GetSpan::span(&value), fold),
+                Some(fold) => apply_fold(&ast, value, fold),
                 None => value,
             };
             properties.push(property);
@@ -442,6 +442,7 @@ fn build_template<'a>(
                 continue;
             }
             Operation::Effect(effect) => effect_statement(ast, effect, sources),
+            Operation::Spread(spread) => spread_statement(ast, spread, sources),
         });
     }
     Built {
@@ -952,7 +953,7 @@ fn attr_value<'a>(
         } => {
             let part = sources.take_part(*container, *value);
             match fold {
-                Some(fold) => folded(ast, oxc_span::GetSpan::span(&part), fold),
+                Some(fold) => apply_fold(ast, part, fold),
                 None => part,
             }
         }
@@ -986,6 +987,35 @@ fn attr_value<'a>(
                 | AttrValue::NoInline(..)) => (Vec::new(), attr_value(ast, span, inner, sources)),
             };
             iife(ast, span, setup, value)
+        }
+    }
+}
+
+/// A value as Babel folds it in place: a literal spanned like it, or a nested object with its
+/// values folded.
+// Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
+#[allow(clippy::wildcard_enum_match_arm)]
+fn apply_fold<'a>(
+    ast: &AstBuilder<'a>,
+    mut value: Expression<'a>,
+    fold: &solid_plan::Fold,
+) -> Expression<'a> {
+    match fold {
+        solid_plan::Fold::Literal(literal) => folded(ast, oxc_span::GetSpan::span(&value), literal),
+        solid_plan::Fold::Object(folds) => {
+            let Expression::ObjectExpression(object) = &mut value else {
+                unreachable!("planned as an object");
+            };
+            for (index, fold) in folds {
+                let ObjectPropertyKind::ObjectProperty(property) =
+                    &mut object.properties[*index as usize]
+                else {
+                    unreachable!("a spread does not fold");
+                };
+                let inner = property.value.take_in(ast);
+                property.value = apply_fold(ast, inner, fold);
+            }
+            value
         }
     }
 }
@@ -1677,6 +1707,135 @@ fn effect_statement<'a>(
         arguments.push(label_object(ast, span, label));
     }
     Statement::new_expression_statement(span, call_named(ast, span, &effect.local, arguments), ast)
+}
+
+/// `_$spread(el, props, skipChildren[, undefined, tag[, location]])`: the attributes in source
+/// order, the props written since the last spread flushed into an object at it; one source as
+/// it is, several as an array.
+fn spread_statement<'a>(
+    ast: &AstBuilder<'a>,
+    spread: &crate::SpreadCall<'_>,
+    sources: &mut Sources<'a, '_>,
+) -> Statement<'a> {
+    use crate::build_component::{getter, init_property};
+    use solid_plan::{SpreadEntry, SpreadForm, SpreadValue};
+    let mut objects: Vec<Expression<'a>> = Vec::new();
+    let mut running = ArenaVec::new_in(ast);
+    let mut keys = spread.keys.iter();
+    for entry in &spread.spread.entries {
+        match entry {
+            SpreadEntry::Source { value, span, form } => {
+                let span = *span;
+                if !running.is_empty() {
+                    let properties = std::mem::replace(&mut running, ArenaVec::new_in(ast));
+                    objects.push(Expression::new_object_expression(span, properties, ast));
+                }
+                objects.push(match form {
+                    SpreadForm::Raw => take(sources, *value),
+                    SpreadForm::Thunk => {
+                        let (setup, value) = sources.take_returned(*value);
+                        thunk_with(ast, span, setup, value)
+                    }
+                    SpreadForm::Callee => {
+                        let Expression::CallExpression(call) = take(sources, *value) else {
+                            unreachable!("planned as a call");
+                        };
+                        call.unbox().callee
+                    }
+                    SpreadForm::Marked => {
+                        let property = ObjectPropertyKind::SpreadProperty(SpreadElement::boxed(
+                            span,
+                            take(sources, *value),
+                            ast,
+                        ));
+                        Expression::new_object_expression(
+                            span,
+                            ArenaVec::from_value_in(property, ast),
+                            ast,
+                        )
+                    }
+                });
+            }
+            SpreadEntry::Prop { span, value, .. } => {
+                let span = *span;
+                let key = keys.next().expect("a key for every prop");
+                let style = spread.wrap_style && key == "style";
+                running.push(match value {
+                    SpreadValue::Bare => init_property(
+                        ast,
+                        span,
+                        key,
+                        Expression::new_boolean_literal(span, true, ast),
+                    ),
+                    SpreadValue::Text(text) if style => {
+                        let quasi = TemplateElement::new(
+                            SPAN,
+                            TemplateElementValue {
+                                raw: Str::from_str_in(text, ast),
+                                cooked: Some(Str::from_str_in(text, ast).into()),
+                            },
+                            true,
+                            ast,
+                        );
+                        let literal = Expression::new_template_literal(
+                            span,
+                            ArenaVec::from_value_in(quasi, ast),
+                            ArenaVec::new_in(ast),
+                            ast,
+                        );
+                        getter(
+                            ast,
+                            span,
+                            key,
+                            Vec::new(),
+                            iife(ast, span, Vec::new(), literal),
+                        )
+                    }
+                    SpreadValue::Text(text) => {
+                        init_property(ast, span, key, string(ast, span, text))
+                    }
+                    SpreadValue::Expression { value, .. } if style => {
+                        let (setup, value) = sources.take_returned(*value);
+                        getter(ast, span, key, Vec::new(), iife(ast, span, setup, value))
+                    }
+                    SpreadValue::Expression {
+                        value,
+                        dynamic: true,
+                    } => {
+                        let (setup, value) = sources.take_returned(*value);
+                        getter(ast, span, key, setup, value)
+                    }
+                    SpreadValue::Expression {
+                        value,
+                        dynamic: false,
+                    } => init_property(ast, span, key, take(sources, *value)),
+                });
+            }
+        }
+    }
+    if !running.is_empty() {
+        objects.push(Expression::new_object_expression(SPAN, running, ast));
+    }
+    let props = if objects.len() == 1 {
+        objects.pop().expect("one source")
+    } else {
+        let mut elements = ArenaVec::with_capacity_in(objects.len(), ast);
+        elements.extend(objects.into_iter().map(ArrayExpressionElement::from));
+        Expression::new_array_expression(SPAN, elements, ast)
+    };
+    let mut arguments = vec![
+        identifier(ast, SPAN, &spread.element),
+        props,
+        Expression::new_boolean_literal(SPAN, spread.skip_children, ast),
+    ];
+    if let Some(label) = &spread.label {
+        arguments.push(identifier(ast, SPAN, "undefined"));
+        arguments.push(string(ast, SPAN, &label.name));
+        if let Some(loc) = &label.loc {
+            arguments.push(string(ast, SPAN, loc));
+        }
+    }
+    Statement::new_expression_statement(SPAN, call_named(ast, SPAN, "_$spread", arguments), ast)
 }
 
 /// `_p$?.name`.

@@ -96,6 +96,7 @@ fn template(layout: &RootLayout<'_>) -> Shape {
                 Some(_) => setup.push(Stmt::Var(Out::source(reference.value))),
             },
             Operation::Effect(effect) => setup.push(Stmt::Expression(effect_out(effect))),
+            Operation::Spread(spread) => setup.push(Stmt::Expression(spread_out(spread))),
         }
     }
     Shape {
@@ -340,6 +341,44 @@ fn attr_out(value: &AttrValue) -> Out {
         // `(() => { return value; })()`.
         AttrValue::NoInline(inner, _) => Out::Seq(vec![Out::returning(attr_out(inner))]),
     }
+}
+
+/// `spread_statement`: the props in source order.
+fn spread_out(spread: &crate::SpreadCall<'_>) -> Out {
+    use solid_plan::{SpreadEntry, SpreadForm, SpreadValue};
+    let mut keys = spread.keys.iter();
+    let mut parts = Vec::with_capacity(spread.spread.entries.len());
+    for entry in &spread.spread.entries {
+        parts.push(match entry {
+            SpreadEntry::Source { value, form, .. } => match form {
+                SpreadForm::Raw => Out::source(*value),
+                SpreadForm::Thunk => Out::returning(Out::source(*value)),
+                SpreadForm::Callee => Out::part(*value, vec![Step::Callee]),
+                SpreadForm::Marked => Out::Seq(vec![Out::source(*value)]),
+            },
+            SpreadEntry::Prop { value, .. } => {
+                let style = keys
+                    .next()
+                    .is_some_and(|key| spread.wrap_style && key == "style");
+                match value {
+                    SpreadValue::Bare | SpreadValue::Text(_) => Out::none(),
+                    // `get style() { return (() => { return v; })(); }`.
+                    SpreadValue::Expression { value, .. } if style => {
+                        Out::returning(Out::Seq(vec![Out::returning(Out::source(*value))]))
+                    }
+                    SpreadValue::Expression {
+                        value,
+                        dynamic: true,
+                    } => Out::returning(Out::source(*value)),
+                    SpreadValue::Expression {
+                        value,
+                        dynamic: false,
+                    } => Out::source(*value),
+                }
+            }
+        });
+    }
+    Out::Seq(parts)
 }
 
 /// `effect_statement`: the getter (the setter holds no source).

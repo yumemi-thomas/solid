@@ -448,7 +448,7 @@ fn folded_answers(
                                 .chain(class_array.iter().map(|array| &array.object));
                             for object in objects {
                                 for property in &object.properties {
-                                    if let (Some(fold), Some(&span)) =
+                                    if let (Some(solid_plan::Fold::Literal(fold)), Some(&span)) =
                                         (&property.fold, spans.get(&property.value.0))
                                     {
                                         add(span, literal(fold));

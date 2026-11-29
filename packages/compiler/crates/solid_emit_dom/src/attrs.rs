@@ -11,7 +11,7 @@ use crate::html::*;
 use crate::lower::Lowering;
 use crate::{
     AttrValue, Declaration, DeclarationInit, DomEmitter, EffectCall, EffectSlot, EventCall,
-    EventForm, Label, Operation, RefCall, Refusal, Walk, WriteCall, WriteShape,
+    EventForm, Label, Operation, RefCall, Refusal, SpreadCall, Walk, WriteCall, WriteShape,
 };
 pub(crate) use solid_plan::dom::{State, dom_with_state};
 
@@ -316,12 +316,16 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
     /// Returns whether a dynamic `textContent` needs a placeholder text node.
     pub(crate) fn element_attributes(
         &mut self,
-        element: &Element,
+        element: &'p Element,
         element_id: &str,
         skip_xmlns: bool,
         html: &mut String,
     ) -> Result<bool, Refusal> {
         let emitter = self.emitter;
+        if let Some(spread) = &element.spread {
+            self.spread(element, spread, element_id);
+            return Ok(false);
+        }
         let plans = emitter.plan_attributes(element, skip_xmlns)?;
         let slots_before = self.effect_slots.len();
         let mut writes = Vec::new();
@@ -395,18 +399,8 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 (WrittenValue::of(value), literal, false)
             }
             PlanValue::Slot(AttrSlot::Ref(shape)) => {
-                let solid_plan::PlanExpr::Source(value) = &shape.value else {
-                    unreachable!("refs come from source");
-                };
-                let ref_id = (shape.kind != RefKind::Callable).then(|| self.names.fresh("_ref$"));
-                self.request("ref");
-                refs.push(Operation::Ref(RefCall {
-                    span,
-                    element: element_id.to_owned(),
-                    value: *value,
-                    kind: shape.kind,
-                    ref_id,
-                }));
+                let operation = self.ref_operation(shape, element_id);
+                refs.push(operation);
                 return Ok(());
             }
             PlanValue::Slot(AttrSlot::Event { handler, .. }) => {
@@ -574,6 +568,67 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
             value: written.value,
         }));
         Ok(())
+    }
+
+    /// A ref, applied to the element after its writes (or its spread).
+    fn ref_operation(&mut self, shape: &solid_plan::RefShape, element_id: &str) -> Operation<'p> {
+        let solid_plan::PlanExpr::Source(value) = &shape.value else {
+            unreachable!("refs come from source");
+        };
+        let ref_id = (shape.kind != RefKind::Callable).then(|| self.names.fresh("_ref$"));
+        self.request("ref");
+        Operation::Ref(RefCall {
+            span: shape.span,
+            element: element_id.to_owned(),
+            value: *value,
+            kind: shape.kind,
+            ref_id,
+        })
+    }
+
+    /// An element with a spread: every attribute but `ref` goes into the props `spread`
+    /// applies, and the refs follow. Nothing goes on the template, and nothing is claimed (the
+    /// runtime claims after its first application).
+    fn spread(&mut self, element: &'p Element, spread: &'p solid_plan::Spread, element_id: &str) {
+        let options = self.emitter.options;
+        self.request("spread");
+        let keys = spread
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                solid_plan::SpreadEntry::Prop { name, .. } => {
+                    Some(match name.strip_prefix("prop:") {
+                        Some(local) if dom_with_state(&element.tag, local).is_some() => {
+                            local.to_owned()
+                        }
+                        _ => name.clone(),
+                    })
+                }
+                solid_plan::SpreadEntry::Source { .. } => None,
+            })
+            .collect();
+        let label = options.binding_names.then(|| Label {
+            name: element.tag.clone(),
+            loc: options.location_base.map(|base| {
+                let (line, column) =
+                    solid_kernel::location::line_column(self.source, spread.offset);
+                format!("{base}:{line}:{}", column + 1)
+            }),
+        });
+        self.operations.push(Operation::Spread(SpreadCall {
+            element: element_id.to_owned(),
+            spread,
+            keys,
+            wrap_style: !options.inline_styles,
+            skip_children: element.flags.has_jsx_children,
+            label,
+        }));
+        for slot in &element.attrs {
+            if let AttrSlot::Ref(shape) = slot {
+                let operation = self.ref_operation(shape, element_id);
+                self.operations.push(operation);
+            }
+        }
     }
 
     fn request_write(&mut self, shape: &WriteShape) {

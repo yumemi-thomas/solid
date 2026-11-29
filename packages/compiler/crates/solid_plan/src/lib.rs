@@ -284,8 +284,9 @@ pub struct ObjectProperty {
     pub evaluated: Option<ConfidentValue>,
     /// `null` or `undefined` as written (a style property that sets nothing).
     pub nullish: bool,
-    /// What the value is printed as: Babel folds a confident value that is not a literal in place.
-    pub fold: Option<Confident>,
+    /// What the value is printed as: Babel folds a confident value that is not a literal in
+    /// place, and the values of a nested object.
+    pub fold: Option<Fold>,
     /// The value reads something reactive (tags do not count).
     pub dynamic: bool,
     /// A static-marker comment precedes the value (not for a shorthand property).
@@ -296,6 +297,15 @@ pub struct ObjectProperty {
     pub assigns_identifier: bool,
     /// The value is a zero-argument call of a function expression.
     pub called_function: bool,
+}
+
+/// What Babel's in-place folding makes of a value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fold {
+    /// The literal it evaluates to, spanned like it.
+    Literal(Confident),
+    /// An object literal whose properties at these indices fold.
+    Object(Vec<(u32, Fold)>),
 }
 
 /// An object property's key, as the style and class splitting read it.
@@ -368,9 +378,52 @@ pub enum RefKind {
     Other,
 }
 
+/// The attributes of a native element with a spread, in source order: one props value the
+/// runtime's `spread` applies. `ref` stays an attribute slot, `$key` is dropped.
 #[derive(Debug)]
 pub struct Spread {
-    pub entries: Vec<PropEntry>,
+    pub entries: Vec<SpreadEntry>,
+    /// Where the first spread attribute starts, for `sourceNames.locations`.
+    pub offset: u32,
+}
+
+#[derive(Debug)]
+pub enum SpreadEntry {
+    /// `{...value}`.
+    Source {
+        value: ExprRef,
+        span: Span,
+        form: SpreadForm,
+    },
+    /// An attribute, as the prop `name` (as written: `prop:x`, `ns:x`).
+    Prop {
+        name: String,
+        span: Span,
+        value: SpreadValue,
+    },
+}
+
+/// How a spread's source is passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpreadForm {
+    /// As written (it reads nothing reactive).
+    Raw,
+    /// `() => { return value; }`.
+    Thunk,
+    /// A zero-argument call of a plain callee: the callee itself.
+    Callee,
+    /// Opened by a static marker: `{ ...value }`.
+    Marked,
+}
+
+#[derive(Debug)]
+pub enum SpreadValue {
+    /// Written without a value: `true`.
+    Bare,
+    /// A string, entities decoded.
+    Text(String),
+    /// An expression; a getter when it reads something reactive.
+    Expression { value: ExprRef, dynamic: bool },
 }
 
 #[derive(Debug)]

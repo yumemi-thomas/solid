@@ -722,7 +722,8 @@ fn prune_unused_walks(
             | Operation::OwnerContext { element, .. }
             | Operation::Write(crate::WriteCall { element, .. })
             | Operation::Event(crate::EventCall { element, .. })
-            | Operation::Ref(crate::RefCall { element, .. }) => read.push(element),
+            | Operation::Ref(crate::RefCall { element, .. })
+            | Operation::Spread(crate::SpreadCall { element, .. }) => read.push(element),
             Operation::Insert(InsertCall { parent, marker, .. })
             | Operation::InsertNode(NodeInsert { parent, marker, .. }) => {
                 read.push(parent);
@@ -769,7 +770,7 @@ impl DomEmitter<'_> {
         context: &CloseContext,
     ) -> Result<Option<TemplateHtml>, Refusal> {
         let tag = element.tag.as_str();
-        if element.flags.claim_target || self.captures_owner(element) {
+        if element.flags.claim_target || self.captures_owner(element) || element.spread.is_some() {
             return Ok(None);
         }
         let mut template = TemplateHtml::open(tag);

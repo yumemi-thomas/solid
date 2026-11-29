@@ -1,6 +1,6 @@
 //! A syntactic pass that finds, before any analysis, the constructs [`build`](crate::build)
-//! rejects whatever the facts say: spread, `children` and removed 1.x attributes on native
-//! elements, JSX attribute values, the root's `this` (in an expression or a nested tag),
+//! rejects whatever the facts say: removed 1.x attributes, and `children` without a spread, on
+//! native elements, JSX attribute values, the root's `this` (in an expression or a nested tag),
 //! coverage pragmas, and the positions legacy reaches out of source order, in every root,
 //! nested ones included. A module that holds one costs a parse and this walk, not an analysis.
 //!
@@ -9,7 +9,6 @@
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
-use oxc_span::GetSpan;
 use solid_syntax::Module;
 
 use crate::component::{has_coverage_pragma, is_component_tag};
@@ -50,13 +49,25 @@ impl Precheck<'_> {
         if component {
             self.tag(name, root);
         }
+        let spread = element
+            .opening_element
+            .attributes
+            .iter()
+            .any(|item| matches!(item, JSXAttributeItem::SpreadAttribute(_)));
+        if !component
+            && !spread
+            && matches!(&name, JSXElementName::Identifier(tag) if tag.name.eq_ignore_ascii_case("textarea"))
+            && literal_textarea_value(&element.opening_element.attributes)
+        {
+            return self.fail(element.span, "textarea value");
+        }
         for item in &element.opening_element.attributes {
             let attribute = match item {
                 JSXAttributeItem::Attribute(attribute) => {
                     if !component {
                         let removed = match &attribute.name {
                             JSXAttributeName::Identifier(name) => {
-                                if name.name == "children" {
+                                if name.name == "children" && !spread {
                                     return self.fail(attribute.span, "children attribute");
                                 }
                                 name.name == "classList"
@@ -73,9 +84,6 @@ impl Precheck<'_> {
                     attribute
                 }
                 JSXAttributeItem::SpreadAttribute(spread) => {
-                    if !component {
-                        return self.fail(item.span(), "spread attribute");
-                    }
                     self.expression(&spread.argument, spread.span);
                     continue;
                 }
@@ -156,6 +164,35 @@ impl Precheck<'_> {
             self.visit_expression(expression);
         }
     }
+}
+
+/// `Builder::element`'s textarea check, for values that are literals as written: the first
+/// `defaultValue`, or the first `value` when there is no `defaultValue`.
+fn literal_textarea_value(attributes: &[JSXAttributeItem<'_>]) -> bool {
+    let first = |key: &str| {
+        attributes.iter().find_map(|item| match item {
+            JSXAttributeItem::Attribute(attribute) => matches!(
+                &attribute.name,
+                JSXAttributeName::Identifier(name) if name.name == key
+            )
+            .then_some(&**attribute),
+            JSXAttributeItem::SpreadAttribute(_) => None,
+        })
+    };
+    let literal = |attribute: Option<&JSXAttribute<'_>>| {
+        attribute.is_some_and(|attribute| match &attribute.value {
+            None | Some(JSXAttributeValue::StringLiteral(_)) => true,
+            Some(JSXAttributeValue::ExpressionContainer(container)) => matches!(
+                container.expression,
+                JSXExpression::StringLiteral(_)
+                    | JSXExpression::NumericLiteral(_)
+                    | JSXExpression::BooleanLiteral(_)
+            ),
+            Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => false,
+        })
+    };
+    let default = first("defaultValue");
+    literal(default) || (default.is_none() && literal(first("value")))
 }
 
 #[derive(Default)]

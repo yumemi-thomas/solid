@@ -193,6 +193,24 @@ pub enum Operation<'p> {
     Ref(RefCall),
     /// The root's one effect for its dynamic attributes.
     Effect(EffectCall),
+    /// `_$spread(el, props, skipChildren[, undefined, tag[, location]])`.
+    Spread(SpreadCall<'p>),
+}
+
+/// The props of an element with a spread, applied by the runtime.
+#[derive(Debug)]
+pub struct SpreadCall<'p> {
+    pub element: String,
+    pub spread: &'p solid_plan::Spread,
+    /// The key each attribute prop is written as, in order (`prop:` dropped for a stateful
+    /// property).
+    pub keys: Vec<String>,
+    /// `inlineStyles: false`: a `style` prop is a getter of `(() => { return v; })()`.
+    pub wrap_style: bool,
+    /// The element has JSX children, which the runtime then leaves alone.
+    pub skip_children: bool,
+    /// `sourceNames.bindings`: the tag, and with `locations` the first spread's location.
+    pub label: Option<Label>,
 }
 
 /// A value an attribute writes.
@@ -212,14 +230,14 @@ pub enum AttrValue {
     Object {
         source: ExprRef,
         keep: Option<Vec<u32>>,
-        folds: Vec<(u32, solid_plan::Confident)>,
+        folds: Vec<(u32, solid_plan::Fold)>,
     },
     /// The value of a property split out of the object (or class array) `container`, folded
     /// when `fold` says so.
     Part {
         container: ExprRef,
         value: ExprRef,
-        fold: Option<solid_plan::Confident>,
+        fold: Option<solid_plan::Fold>,
     },
     /// `(() => { return value; })()`: a style with `inlineStyles` off (a text value as a
     /// template literal), spanned `span`.

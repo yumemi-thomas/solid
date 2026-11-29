@@ -73,6 +73,7 @@ pub fn dynamics(
                 without_tags: without,
                 marked: false,
                 has_jsx: true,
+                opens_marked: false,
             })
         }
         // A callback lowers to its body, an element: opaque as a branch.
@@ -87,12 +88,14 @@ pub fn dynamics(
         without_tags,
         marked: false,
         has_jsx: true,
+        opens_marked: false,
     };
     let wrapper = (lowering.form != ShowForm::Container).then_some(Dynamic {
         with_tags: true,
         without_tags,
         marked: false,
         has_jsx: true,
+        opens_marked: false,
     });
     Some(ShowDynamics {
         ternary,

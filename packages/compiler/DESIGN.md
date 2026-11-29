@@ -283,6 +283,11 @@ builder moves the parts out of the object (`Sources::take_part`) and rebuilds wh
 folded values replaced by literals. JSX inside an object value is refused, so the output
 shape of a split object holds no root.
 
+**Spreads on native elements** (as built) make every attribute but `ref` a prop of one value
+(`Spread`: sources in a `SpreadForm`, props with their values as written); the DOM emitter
+writes it as `spread(el, props, skipChildren)`, renames stateful `prop:` keys and wraps a
+`style` prop when styles are not inlined, and applies the refs after it.
+
 ## Emitters
 
 ```rust

@@ -200,7 +200,10 @@ fn anything_dynamic_is_unsupported() {
         reason("const a = <p style={{ a() {} }} />;"),
         "object method attribute"
     );
-    assert_eq!(reason("const a = <p {...x} />;"), "spread attribute");
+    assert_eq!(
+        reason("const a = <p {...x} title=<b /> />;"),
+        "JSX attribute value"
+    );
     assert_eq!(
         reason("const a = <p classList={{}} />;"),
         "removed 1.x attribute"

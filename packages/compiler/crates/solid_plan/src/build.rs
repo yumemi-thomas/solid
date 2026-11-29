@@ -1,11 +1,12 @@
 //! Builds the plans of a module's JSX roots.
 //!
-//! Implemented: native elements (static and runtime attributes, text, holes, nested elements),
-//! components (`component.rs`) and fragments, at every site legacy lowers a root at, and the
-//! roots nested in their expressions (planned where they are; `order.rs` decides when they are
-//! lowered). Everything else (spreads and object values on native elements, the root's `this`,
-//! `<Show>` while `lowerShow` rewrites it, coverage pragmas, JSX in refs and in classes inside
-//! a root, positions the legacy transform reaches out of source order) is [`Unsupported`].
+//! Implemented: native elements (static and runtime attributes, object values, spreads, text,
+//! holes, nested elements), components (`component.rs`), fragments and lowered `<Show>`s
+//! (`show.rs`), at every site legacy lowers a root at, and the roots nested in their
+//! expressions (planned where they are; `order.rs` decides when they are lowered). Everything
+//! else (the root's `this`, a `<Show>` callback, coverage pragmas, JSX in refs, in object
+//! values and in classes inside a root, positions the legacy transform reaches out of source
+//! order) is [`Unsupported`].
 
 use std::cell::Cell;
 
@@ -23,9 +24,9 @@ use crate::confident::{ConfidentValue, evaluate_confident};
 use crate::text::{decode_jsx_attribute_entities, trim_jsx_text};
 use crate::{
     AttrSlot, BoundHandler, ChildrenSource, ClassArray, Condition, Confident, Element,
-    ElementFlags, ExprRef, Handler, Hole, InlineValue, Insert, InsertKind, ObjectKey,
+    ElementFlags, ExprRef, Fold, Handler, Hole, InlineValue, Insert, InsertKind, ObjectKey,
     ObjectProperty, ObjectValue, PlanExpr, PlanNode, PlanOptions, Plans, RefKind, RefShape, Root,
-    RootKey, RootSite, Unsupported, WriteKind,
+    RootKey, RootSite, Spread, SpreadEntry, SpreadForm, SpreadValue, Unsupported, WriteKind,
 };
 
 /// The plans of every JSX root of `module`, or the first construct outside what is implemented.
@@ -280,9 +281,53 @@ impl Builder<'_, '_> {
         let mut flags = ElementFlags::default();
         let mut attrs = Vec::with_capacity(opening.attributes.len());
         let mut xmlns = None;
+        // With a spread, every attribute but `ref` is a prop of the one value `spread` applies.
+        let mut spread = opening
+            .attributes
+            .iter()
+            .find_map(|item| match item {
+                JSXAttributeItem::SpreadAttribute(spread) => Some(spread.span.start),
+                JSXAttributeItem::Attribute(_) => None,
+            })
+            .map(|offset| Spread {
+                entries: Vec::with_capacity(opening.attributes.len()),
+                offset,
+            });
+        if spread.is_some() {
+            // Babel's `detectExpressions` and claim contract count a spread as both.
+            flags.expression_attrs = true;
+            flags.claim_target = matches!(tag.as_str(), "a" | "form");
+        }
         for item in &opening.attributes {
-            let JSXAttributeItem::Attribute(attribute) = item else {
-                return Err(Unsupported::new(item.span(), "spread attribute"));
+            let attribute = match item {
+                JSXAttributeItem::Attribute(attribute) => attribute,
+                JSXAttributeItem::SpreadAttribute(item) => {
+                    self.check_expression(&item.argument, item.span)?;
+                    let facts = self.dynamic(&item.argument)?;
+                    let opens_marked = self
+                        .jsx
+                        .get(item.node_id())
+                        .is_some_and(|spread| spread.opens_marked);
+                    let form = if opens_marked {
+                        SpreadForm::Marked
+                    } else if !facts.is_dynamic(false, true) {
+                        SpreadForm::Raw
+                    } else if is_plain_zero_arg_call(&item.argument) {
+                        SpreadForm::Callee
+                    } else {
+                        SpreadForm::Thunk
+                    };
+                    spread
+                        .as_mut()
+                        .expect("found above")
+                        .entries
+                        .push(SpreadEntry::Source {
+                            value: ExprRef(item.argument.node_id()),
+                            span: item.span,
+                            form,
+                        });
+                    continue;
+                }
             };
             let name = match &attribute.name {
                 JSXAttributeName::Identifier(name) => name.name.to_string(),
@@ -293,7 +338,7 @@ impl Builder<'_, '_> {
             if is_removed_attribute(&name) {
                 return Err(Unsupported::new(attribute.span, "removed 1.x attribute"));
             }
-            if name == "children" {
+            if name == "children" && spread.is_none() {
                 return Err(Unsupported::new(attribute.span, "children attribute"));
             }
             if name == "xmlns" && xmlns.is_none() {
@@ -343,6 +388,12 @@ impl Builder<'_, '_> {
             {
                 flags.expression_attrs = true;
             }
+            if let Some(spread) = &mut spread {
+                if let Some(slot) = self.spread_attribute(attribute, name, spread)? {
+                    attrs.push(slot);
+                }
+                continue;
+            }
             // The internal hydration key is never output.
             if name == "_hk" {
                 continue;
@@ -386,6 +437,11 @@ impl Builder<'_, '_> {
         }
         if tag == "input" {
             flags.maybe_checkable = input_may_be_checkable(&opening.attributes);
+        }
+        if spread.is_none() && tag.eq_ignore_ascii_case("textarea") && folds_textarea_value(&attrs)
+        {
+            // The default value becomes the element's content (`ChildrenSource::TextareaValue`).
+            return Err(Unsupported::new(element.span, "textarea value"));
         }
         if tag.contains('-') {
             flags.custom_element = true;
@@ -452,12 +508,67 @@ impl Builder<'_, '_> {
             span: element.span,
             tag,
             attrs,
-            spread: None,
+            spread,
             children,
             children_source: ChildrenSource::Jsx,
             flags,
             xmlns,
         })
+    }
+
+    /// An attribute of an element with a spread: a prop of the spread's value, or a `ref` slot
+    /// (written after the spread). `$key` is dropped, a `ref` without an expression too.
+    fn spread_attribute(
+        &self,
+        attribute: &JSXAttribute<'_>,
+        name: String,
+        spread: &mut Spread,
+    ) -> Result<Option<AttrSlot>, Unsupported> {
+        let span = attribute.span;
+        let is_ref =
+            matches!(&attribute.name, JSXAttributeName::Identifier(local) if local.name == "ref");
+        if is_ref {
+            return match &attribute.value {
+                Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                    match container.expression.as_expression() {
+                        Some(expression) => {
+                            self.check_expression(expression, container.span)?;
+                            self.runtime_attribute(name, expression, span).map(Some)
+                        }
+                        None => Ok(None),
+                    }
+                }
+                _ => Ok(None),
+            };
+        }
+        if name == "$key" {
+            return Ok(None);
+        }
+        let value = match &attribute.value {
+            None => SpreadValue::Bare,
+            Some(JSXAttributeValue::StringLiteral(literal)) => {
+                let text = literal
+                    .value
+                    .as_str()
+                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                SpreadValue::Text(decode_jsx_attribute_entities(text))
+            }
+            Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                let Some(expression) = container.expression.as_expression() else {
+                    return Err(Unsupported::new(container.span, "empty spread prop"));
+                };
+                self.check_expression(expression, container.span)?;
+                SpreadValue::Expression {
+                    value: ExprRef(expression.node_id()),
+                    dynamic: self.dynamic(expression)?.is_dynamic(false, true),
+                }
+            }
+            Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
+                return Err(Unsupported::new(span, "JSX attribute value"));
+            }
+        };
+        spread.entries.push(SpreadEntry::Prop { name, span, value });
+        Ok(None)
     }
 
     /// A child expression: inlined when it folds, a hole otherwise.
@@ -706,8 +817,7 @@ impl Builder<'_, '_> {
     }
 
     /// An object attribute value, property by property. Refused: JSX inside (its output place
-    /// depends on how the object is split), methods and accessors, and a nested object whose
-    /// values Babel would fold.
+    /// depends on how the object is split), methods and accessors.
     fn object_value(&self, object: &ObjectExpression<'_>) -> Result<ObjectValue, Unsupported> {
         if contains_jsx(|find| find.visit_object_expression(object)) {
             return Err(Unsupported::new(object.span, "JSX in an object attribute"));
@@ -778,15 +888,23 @@ impl Builder<'_, '_> {
                 | Expression::BooleanLiteral(_)
                 | Expression::NullLiteral(_) => None,
                 Expression::ObjectExpression(nested) => {
-                    if self.object_value(nested)?.folds() {
-                        return Err(Unsupported::new(property.span, "nested object fold"));
-                    }
-                    None
+                    let folds: Vec<(u32, Fold)> = self
+                        .object_value(nested)?
+                        .properties
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(index, property)| Some((index as u32, property.fold?)))
+                        .collect();
+                    (!folds.is_empty()).then_some(Fold::Object(folds))
                 }
                 _ => match &evaluated {
-                    Some(ConfidentValue::Str(text)) => Some(Confident::Str(text.clone())),
-                    Some(ConfidentValue::Num(number)) => Some(Confident::Num(*number)),
-                    Some(ConfidentValue::Bool(flag)) => Some(Confident::Bool(*flag)),
+                    Some(ConfidentValue::Str(text)) => {
+                        Some(Fold::Literal(Confident::Str(text.clone())))
+                    }
+                    Some(ConfidentValue::Num(number)) => {
+                        Some(Fold::Literal(Confident::Num(*number)))
+                    }
+                    Some(ConfidentValue::Bool(flag)) => Some(Fold::Literal(Confident::Bool(*flag))),
                     Some(ConfidentValue::Nullish | ConfidentValue::Object) | None => None,
                 },
             };
@@ -975,6 +1093,22 @@ fn is_removed_attribute(name: &str) -> bool {
         || name.split_once(':').is_some_and(|(namespace, _)| {
             matches!(namespace, "on" | "oncapture" | "attr" | "bool" | "use")
         })
+}
+
+/// Whether a textarea's default value is known at compile time, which Babel moves into its
+/// content: the first `defaultValue`, or the first `value` when there is no `defaultValue`.
+fn folds_textarea_value(attrs: &[AttrSlot]) -> bool {
+    let first = |key: &str| {
+        attrs.iter().find(|slot| match slot {
+            AttrSlot::Inline { name, .. }
+            | AttrSlot::Write { name, .. }
+            | AttrSlot::Event { name, .. } => name == key,
+            AttrSlot::Ref(_) => false,
+        })
+    };
+    let inline = |slot: Option<&AttrSlot>| matches!(slot, Some(AttrSlot::Inline { .. }));
+    let default = first("defaultValue");
+    inline(default) || (default.is_none() && inline(first("value")))
 }
 
 /// Whether an attribute is written with this (identifier) name.

@@ -486,7 +486,7 @@ fn key<'a>(ast: &AstBuilder<'a>, span: Span, name: &str, identifier: bool) -> Pr
 }
 
 /// `name: value`.
-fn init_property<'a>(
+pub(crate) fn init_property<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     name: &str,
@@ -533,7 +533,7 @@ fn function<'a>(
 }
 
 /// `get name() { ...setup; return value; }`.
-fn getter<'a>(
+pub(crate) fn getter<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     name: &str,

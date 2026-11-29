@@ -29,6 +29,8 @@ pub struct Dynamic {
     pub marked: bool,
     /// The expression is JSX or holds JSX, inside functions too: a root of its own.
     pub has_jsx: bool,
+    /// A spread attribute that opens with a static-marker comment (`{/*@static*/ ...value}`).
+    pub opens_marked: bool,
 }
 
 impl Dynamic {
@@ -163,6 +165,14 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
             }
             let root = adjusted;
             let marked = self.module.is_marked(kind.span().start, self.marker);
+            let opens_marked = match kind {
+                AstKind::JSXSpreadAttribute(spread) => self.module.opens_with_marker(
+                    spread.span.start + 1,
+                    spread.argument.span().start,
+                    self.marker,
+                ),
+                _ => false,
+            };
             self.facts.nodes.insert(
                 kind.node_id(),
                 Dynamic {
@@ -170,6 +180,7 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
                     without_tags: root.without_tags,
                     marked,
                     has_jsx: root.jsx,
+                    opens_marked,
                 },
             );
         }
