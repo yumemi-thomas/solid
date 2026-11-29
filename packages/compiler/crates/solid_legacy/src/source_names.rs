@@ -54,7 +54,6 @@ use oxc_syntax::scope::ScopeFlags;
 use crate::config::{TransformResult, secondary_source_type};
 use crate::shared::ast::object_property;
 use crate::shared::ast_builder::AstBuilder;
-use crate::shared::oxc_compat::legacy_str;
 
 /// The modules whose primitives the pass names.
 const PRIMITIVE_SOURCES: &[&str] = &["solid-js", "@solidjs/signals"];
@@ -192,7 +191,7 @@ fn static_key_name(key: &PropertyKey<'_>) -> Option<String> {
     match key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
         PropertyKey::StringLiteral(literal) | PropertyKey::StaticStringLiteral(literal) => {
-            Some(legacy_str(literal.value).into_owned())
+            literal.value.as_str().map(str::to_string)
         }
         _ => None,
     }
@@ -354,7 +353,12 @@ fn collect_imports(program: &Program<'_>) -> Imports {
         let Statement::ImportDeclaration(import) = statement else {
             continue;
         };
-        if !PRIMITIVE_SOURCES.contains(&&*legacy_str(import.source.value)) {
+        if !import
+            .source
+            .value
+            .as_str()
+            .is_some_and(|source| PRIMITIVE_SOURCES.contains(&source))
+        {
             continue;
         }
         for specifier in import.specifiers.iter().flatten() {

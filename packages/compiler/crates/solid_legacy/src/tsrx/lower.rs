@@ -10,6 +10,7 @@ use oxc_ast::ast::{
 };
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_span::{GetSpan, Span};
+use oxc_str::JSStr;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator};
 use tsrx_syntax::ControlContext;
 
@@ -25,7 +26,6 @@ use super::{
     },
     tape::Node,
 };
-use crate::shared::oxc_compat::legacy_str;
 use crate::style::ClassMapEntry;
 use crate::{error::CompileError, shared::ast_builder::AstBuilder};
 
@@ -1246,10 +1246,9 @@ impl<'a, 'm> StyleScaffoldLowerer<'a, 'm> {
                 ));
             }
             Some(JSXAttributeValue::StringLiteral(value)) => {
-                value.value = self
-                    .ast
-                    .str(&format!("{} {hash}", legacy_str(value.value)))
-                    .into();
+                value.value =
+                    self.ast
+                        .concat_js_str([value.value, JSStr::from(" "), JSStr::from(hash)]);
                 value.raw = None;
             }
             Some(JSXAttributeValue::ExpressionContainer(container)) => {

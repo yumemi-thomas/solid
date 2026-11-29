@@ -25,7 +25,6 @@ use oxc_span::{GetSpan, Span};
 
 use crate::shared::ast::{expression_to_argument, variable_statement};
 use crate::shared::ast_builder::AstBuilder;
-use crate::shared::oxc_compat::{legacy_str, static_name};
 
 const SPAN: Span = Span::new(0, 0);
 
@@ -144,12 +143,12 @@ impl<'a> DirectivesTransform<'a> {
         let is_module_level = program
             .directives
             .iter()
-            .any(|directive| legacy_str(directive.expression.value) == self.directive);
+            .any(|directive| directive.expression.value == self.directive.as_str());
         if is_module_level {
             self.module_level_applied = true;
             program
                 .directives
-                .retain(|directive| legacy_str(directive.expression.value) != self.directive);
+                .retain(|directive| directive.expression.value != self.directive.as_str());
             self.transform_module_level(program)?;
             self.valid = true;
         } else {
@@ -861,13 +860,13 @@ impl<'a> FunctionLevelVisitor<'_, 'a> {
     fn body_has_directive(&self, body: &oxc_ast::ast::FunctionBody<'a>) -> bool {
         body.directives
             .iter()
-            .any(|directive| legacy_str(directive.expression.value) == self.transform.directive)
+            .any(|directive| directive.expression.value == self.transform.directive.as_str())
     }
 
     fn clean_directives(&self, body: &mut oxc_ast::ast::FunctionBody<'a>) {
         let directive = self.transform.directive.clone();
         body.directives
-            .retain(|entry| legacy_str(entry.expression.value) != directive);
+            .retain(|entry| entry.expression.value != directive.as_str());
     }
 
     /// Applies the transform when the expression is a marked function.
@@ -1035,7 +1034,8 @@ impl<'a> VisitMut<'a> for FunctionLevelVisitor<'_, 'a> {
 /// Computed keys and string keys that are not identifiers contribute no path
 /// segment.
 fn static_key_segment(key: &oxc_ast::ast::PropertyKey<'_>) -> Option<String> {
-    static_name(key).and_then(|name| identifier_segment(name.as_ref()))
+    key.static_name()
+        .and_then(|name| identifier_segment(name.as_str()?))
 }
 
 // --- Top-level binding tracing (module-level path) ----------------------------
@@ -1198,7 +1198,7 @@ fn collect_exported_bindings(
                     if let Some(key) = trace_binding(program, bindings, local.as_str()) {
                         let exported_name = match &specifier.exported {
                             oxc_ast::ast::ModuleExportName::StringLiteral(literal) => {
-                                legacy_str(literal.value).into_owned()
+                                literal.value.display().to_string()
                             }
                             other => other
                                 .identifier_name()
@@ -1334,7 +1334,7 @@ fn check_supported_exports(
                     span: export.span,
                     name,
                     reason: UnsupportedReason::ReExport {
-                        source: legacy_str(export.source.value).into_owned(),
+                        source: export.source.value.display().to_string(),
                     },
                 });
             }
@@ -1351,7 +1351,7 @@ fn check_supported_exports(
                         span: specifier.span,
                         name: export_specifier_name(specifier),
                         reason: UnsupportedReason::ReExport {
-                            source: legacy_str(export.source.value).into_owned(),
+                            source: export.source.value.display().to_string(),
                         },
                     });
                 }
@@ -1486,7 +1486,7 @@ fn check_exported_declaration(
 fn export_specifier_name(specifier: &oxc_ast::ast::ExportSpecifier<'_>) -> String {
     match &specifier.exported {
         oxc_ast::ast::ModuleExportName::StringLiteral(literal) => {
-            legacy_str(literal.value).into_owned()
+            literal.value.display().to_string()
         }
         other => other
             .identifier_name()

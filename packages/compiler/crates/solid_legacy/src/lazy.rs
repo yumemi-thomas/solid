@@ -20,7 +20,6 @@
 //! placeholder is the second argument.
 
 use crate::shared::ast_builder::AstBuilder;
-use crate::shared::oxc_compat::legacy_str;
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use oxc_allocator::Allocator;
@@ -148,9 +147,9 @@ fn collect_targets(program: &Program<'_>) -> Vec<Target> {
         let Statement::ImportDeclaration(import) = statement else {
             continue;
         };
-        let set = match &*legacy_str(import.source.value) {
-            "solid-js" => &mut lazy_symbols,
-            "@solidjs/web" => &mut client_only_symbols,
+        let set = match import.source.value.as_str() {
+            Some("solid-js") => &mut lazy_symbols,
+            Some("@solidjs/web") => &mut client_only_symbols,
             _ => continue,
         };
         for specifier in import.specifiers.iter().flatten() {
@@ -288,7 +287,7 @@ fn extract_dynamic_import_specifier(node: &Expression<'_>) -> Option<String> {
     let Expression::StringLiteral(source) = &import.source else {
         return None;
     };
-    Some(legacy_str(source.value).into_owned())
+    source.value.as_str().map(str::to_string)
 }
 
 struct Rewriter<'a> {

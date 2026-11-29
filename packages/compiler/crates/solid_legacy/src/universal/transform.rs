@@ -18,11 +18,10 @@ use crate::shared::condition::{
     ConditionBuilder, is_condition_shape, memo_wrap_thunk, transform_condition,
     transform_condition_inline, zero_arg_call_thunk,
 };
-use crate::shared::oxc_compat::legacy_str;
 use crate::shared::refs::{assignment_fallback, callable_test, unwrap_ts_ref_value};
 use crate::shared::utils::{
-    decode_html_entities, decode_jsx_attribute_entities, element_name, get_numbered_id,
-    is_component_name, static_jsx_expression, trim_jsx_text,
+    decode_html_entities, element_name, get_numbered_id, is_component_name,
+    jsx_attribute_string_value, static_jsx_expression, trim_jsx_text,
 };
 
 pub(crate) struct AstUniversalTransform<'a, 'source> {
@@ -589,17 +588,14 @@ impl<'a, 'source> AstUniversalTransform<'a, 'source> {
             Some(JSXAttributeValue::StringLiteral(value)) => {
                 if key == "children" {
                     if !has_children {
-                        *children_attr =
-                            Some(self.ast().jsx_expression_container(
+                        *children_attr = Some(self.ast().jsx_expression_container(
+                            value.span,
+                            JSXExpression::from(self.ast().expression_string_literal(
                                 value.span,
-                                JSXExpression::from(self.ast().expression_string_literal(
-                                    value.span,
-                                    self.ast().str(&decode_jsx_attribute_entities(&legacy_str(
-                                        value.value,
-                                    ))),
-                                    None,
-                                )),
-                            ));
+                                jsx_attribute_string_value(self.ast(), value.value),
+                                None,
+                            )),
+                        ));
                     }
                     return Ok(());
                 }
@@ -609,8 +605,7 @@ impl<'a, 'source> AstUniversalTransform<'a, 'source> {
                 // string, no HTML parser downstream. oxc keeps the raw source.
                 let value = self.ast().expression_string_literal(
                     value.span,
-                    self.ast()
-                        .str(&decode_jsx_attribute_entities(&legacy_str(value.value))),
+                    jsx_attribute_string_value(self.ast(), value.value),
                     None,
                 );
                 self.add_static_attr(
@@ -769,9 +764,7 @@ impl<'a, 'source> AstUniversalTransform<'a, 'source> {
                                     // JSX entities decode (#3127), as above.
                                     self.ast().expression_string_literal(
                                         value.span,
-                                        self.ast().str(&decode_jsx_attribute_entities(
-                                            &legacy_str(value.value),
-                                        )),
+                                        jsx_attribute_string_value(self.ast(), value.value),
                                         None,
                                     )
                                 }

@@ -17,7 +17,6 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::Span;
 
 use crate::shared::constants::{mathml_elements, svg_elements};
-use crate::shared::oxc_compat::legacy_str;
 use crate::shared::utils::{element_name, is_component_name};
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
@@ -90,7 +89,7 @@ enum Namespace {
     Undecided,
 }
 
-fn static_attribute(element: &JSXElement<'_>, name: &str) -> Option<String> {
+fn static_attribute<'a>(element: &JSXElement<'a>, name: &str) -> Option<&'a str> {
     element.opening_element.attributes.iter().find_map(|attr| {
         let JSXAttributeItem::Attribute(attr) = attr else {
             return None;
@@ -102,9 +101,9 @@ fn static_attribute(element: &JSXElement<'_>, name: &str) -> Option<String> {
             return None;
         }
         match &attr.value {
-            Some(JSXAttributeValue::StringLiteral(s)) => Some(legacy_str(s.value).into_owned()),
+            Some(JSXAttributeValue::StringLiteral(s)) => s.value.as_str(),
             Some(JSXAttributeValue::ExpressionContainer(c)) => match &c.expression {
-                JSXExpression::StringLiteral(s) => Some(legacy_str(s.value).into_owned()),
+                JSXExpression::StringLiteral(s) => s.value.as_str(),
                 _ => None,
             },
             _ => None,
@@ -113,10 +112,7 @@ fn static_attribute(element: &JSXElement<'_>, name: &str) -> Option<String> {
 }
 
 fn has_foreign_xmlns(element: &JSXElement<'_>) -> bool {
-    matches!(
-        static_attribute(element, "xmlns").as_deref(),
-        Some(SVG_NS | MATHML_NS)
-    )
+    matches!(static_attribute(element, "xmlns"), Some(SVG_NS | MATHML_NS))
 }
 
 fn classify(element: &JSXElement<'_>, tag_name: &str) -> Namespace {

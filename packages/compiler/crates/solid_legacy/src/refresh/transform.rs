@@ -34,7 +34,6 @@ use crate::shared::ast::{
 };
 use crate::shared::ast_builder::AstBuilder;
 use crate::shared::location::line_column;
-use crate::shared::oxc_compat::legacy_str;
 
 use super::signature::{CommentInfo, Printer};
 
@@ -302,7 +301,10 @@ impl<'a> RefreshTransform<'a> {
             if import.import_kind.is_type() {
                 continue;
             }
-            let definitions = definitions_for_source(&legacy_str(import.source.value));
+            let Some(source) = import.source.value.as_str() else {
+                continue;
+            };
+            let definitions = definitions_for_source(source);
             if definitions.is_empty() {
                 continue;
             }

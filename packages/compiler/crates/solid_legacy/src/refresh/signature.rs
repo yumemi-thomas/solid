@@ -16,8 +16,6 @@
 use oxc_ast::ast::*;
 use oxc_span::{GetSpan, Span};
 
-use crate::shared::oxc_compat::static_name;
-
 /// Comment payload captured from the parsed program (the printer runs after
 /// AST surgery, but spans still index the original source).
 #[derive(Clone)]
@@ -1385,9 +1383,10 @@ impl<'s> Printer<'s> {
             let _ = is_arrow;
         }
         if property.shorthand
-            && let Some(name) = static_name(&property.key)
+            && let Some(name) = property.key.static_name()
+            && let Some(name) = name.as_str()
         {
-            self.push(&name);
+            self.push(name);
             return;
         }
         self.print_property_key(&property.key, property.key.is_computed());

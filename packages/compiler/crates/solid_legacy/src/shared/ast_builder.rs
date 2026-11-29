@@ -61,6 +61,10 @@ impl<'a> AstBuilder<'a> {
         Str::from_str_in(value, &self.inner())
     }
 
+    pub(crate) fn concat_js_str<const N: usize>(&self, parts: [JSStr<'_>; N]) -> JSStr<'a> {
+        JSStr::from_js_strs_array_in(parts, &self.inner())
+    }
+
     pub(crate) fn alloc<T>(&self, value: T) -> ArenaBox<'a, T> {
         ArenaBox::new_in(value, &self.inner())
     }

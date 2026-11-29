@@ -42,8 +42,6 @@ use oxc_semantic::{Scoping, SemanticBuilder};
 use oxc_span::Span;
 use oxc_syntax::scope::ScopeId;
 
-use crate::shared::oxc_compat::{legacy_str, static_name};
-
 /// Validates every function-level server function in `program`, returning a
 /// human-readable error for the first invalid capture. Must run on the
 /// original (untransformed) AST.
@@ -206,7 +204,7 @@ impl CaptureValidator<'_> {
     fn body_has_directive(&self, body: &oxc_ast::ast::FunctionBody<'_>) -> bool {
         body.directives
             .iter()
-            .any(|directive| legacy_str(directive.expression.value) == self.directive)
+            .any(|directive| directive.expression.value == self.directive)
     }
 
     fn enter_server_scope(
@@ -261,8 +259,9 @@ impl CaptureValidator<'_> {
         if !body.is_some_and(|body| self.body_has_directive(body)) {
             return;
         }
-        let name = static_name(key)
-            .map(|name| format!("`{name}`"))
+        let name = key
+            .static_name()
+            .map(|name| format!("`{}`", name.display()))
             .unwrap_or_else(|| "this method".to_string());
         self.error = Some(CaptureError::Method { name, span });
     }

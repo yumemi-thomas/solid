@@ -36,7 +36,6 @@ use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 
 use super::validate::line_column;
-use crate::shared::oxc_compat::legacy_str;
 
 const BROADCAST: &str = "broadcast";
 /// `respond(value, init)`: only `value` is shared; each caller's response
@@ -66,7 +65,11 @@ pub(crate) fn validate_broadcast_captures(
             .iter()
             .filter_map(|statement| match statement {
                 Statement::ImportDeclaration(import)
-                    if sources.contains(&&*legacy_str(import.source.value)) =>
+                    if import
+                        .source
+                        .value
+                        .as_str()
+                        .is_some_and(|source| sources.contains(&source)) =>
                 {
                     import.specifiers.as_ref()
                 }
@@ -102,8 +105,9 @@ pub(crate) fn validate_broadcast_captures(
             .iter()
             .filter_map(|statement| match statement {
                 Statement::ImportDeclaration(import)
-                    if legacy_str(import.source.value) == WEB_SOURCE
-                        || sources.contains(&&*legacy_str(import.source.value)) =>
+                    if import.source.value.as_str().is_some_and(|source| {
+                        source == WEB_SOURCE || sources.contains(&source)
+                    }) =>
                 {
                     import.specifiers.as_ref()
                 }

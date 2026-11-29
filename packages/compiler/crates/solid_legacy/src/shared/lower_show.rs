@@ -32,7 +32,6 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 
 use crate::shared::ast_builder::AstBuilder;
-use crate::shared::oxc_compat::legacy_str;
 
 const SOLID_SOURCES: [&str; 2] = ["solid-js", "@solidjs/web"];
 
@@ -83,8 +82,10 @@ fn collect_facts(program: &Program<'_>, scoping: &Scoping, module_name: &str, fa
         if import.import_kind.is_type() {
             continue;
         }
-        let source = legacy_str(import.source.value);
-        if !SOLID_SOURCES.contains(&&*source) && source != module_name {
+        let Some(source) = import.source.value.as_str() else {
+            continue;
+        };
+        if !SOLID_SOURCES.contains(&source) && source != module_name {
             continue;
         }
         let Some(specifiers) = &import.specifiers else {

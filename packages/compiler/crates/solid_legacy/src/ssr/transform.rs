@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use crate::error::{Error, Result};
 use oxc_allocator::{Allocator, CloneIn, Vec as ArenaVec};
 use oxc_ast::ast::{
@@ -34,12 +32,11 @@ use crate::shared::constants::{
     DomPropertyState, child_properties, dom_with_state, is_event_name, is_link_attribute,
     reserved_namespace,
 };
-use crate::shared::oxc_compat::legacy_str;
 use crate::shared::utils::{
     child_slot_allocates_ids, decode_html_entities, decode_jsx_attribute_entities, element_name,
     escape_html_attribute, escape_html_text_expression, expression_can_return_hydratable_child,
     expression_is_function_shaped, format_number, is_component_name, is_void_element,
-    normalize_static_attribute_value, trim_jsx_text,
+    jsx_attribute_string_value, normalize_static_attribute_value, trim_jsx_text,
 };
 
 use super::template::SsrTemplate;
@@ -1199,13 +1196,9 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     std::vec::Vec::new(),
                 ),
                 Some(JSXAttributeValue::StringLiteral(value)) => {
-                    let value = decode_jsx_attribute_entities(&legacy_str(value.value));
+                    let value = jsx_attribute_string_value(self.ast(), value.value);
                     (
-                        self.ast().expression_string_literal(
-                            attr.span,
-                            self.ast().str(&value),
-                            None,
-                        ),
+                        self.ast().expression_string_literal(attr.span, value, None),
                         false,
                         std::vec::Vec::new(),
                     )
@@ -1858,18 +1851,12 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 self.ast().expression_boolean_literal(attr.span, true),
             )))),
             Some(JSXAttributeValue::StringLiteral(value)) => {
-                let value = decode_jsx_attribute_entities(&legacy_str(value.value));
-                Ok(Some(SpreadProp::Source(
-                    self.object_property(
-                        attr.span,
-                        &name,
-                        self.ast().expression_string_literal(
-                            attr.span,
-                            self.ast().str(&value),
-                            None,
-                        ),
-                    ),
-                )))
+                let value = jsx_attribute_string_value(self.ast(), value.value);
+                Ok(Some(SpreadProp::Source(self.object_property(
+                    attr.span,
+                    &name,
+                    self.ast().expression_string_literal(attr.span, value, None),
+                ))))
             }
             Some(JSXAttributeValue::ExpressionContainer(container)) => {
                 let Some(expression) = container.expression.as_expression() else {
@@ -2304,12 +2291,13 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             PlanValue::Expr(expression) => expression,
         };
 
-        let is_literal_container = matches!(
-            expression,
-            Expression::StringLiteral(_)
-                | Expression::NumericLiteral(_)
-                | Expression::BooleanLiteral(_)
-        );
+        // A string with a lone surrogate has no text to serialize, so it takes
+        // the dynamic branch like any other expression.
+        let is_literal_container = match &expression {
+            Expression::StringLiteral(literal) => literal.value.as_str().is_some(),
+            Expression::NumericLiteral(_) | Expression::BooleanLiteral(_) => true,
+            _ => false,
+        };
 
         if !reserved && !child_properties(&key) && is_literal_container {
             // Babel's static branch for literal expression containers.
@@ -2326,15 +2314,11 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                         }
                     }
                 }
-                Expression::StringLiteral(literal) => {
+                Expression::StringLiteral(literal) if let Some(value) = literal.value.as_str() => {
                     if link {
-                        record_link_static(
-                            link_entries,
-                            &key,
-                            legacy_str(literal.value).into_owned(),
-                        );
+                        record_link_static(link_entries, &key, value.to_string());
                     }
-                    let text = normalize_static_attribute_value(&key, &legacy_str(literal.value));
+                    let text = normalize_static_attribute_value(&key, value);
                     append_ssr_static_attribute(template.current_mut(), &key, &text);
                 }
                 Expression::NumericLiteral(literal) => {
@@ -2598,15 +2582,11 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 continue;
             }
             let value_escaped = self.escape_expression_recursive(property.value, true, true);
-            let name = if property.key.is_computed() {
+            let name = if property.key.is_computed() || has_lone_surrogate_key(&property.key) {
                 // Computed keys are user-controlled at runtime; wrap with
                 // `_$escape(..., true)` so the style helpers can stay pure
                 // string concat (the literal-key path is already safe).
-                let key = property
-                    .key
-                    .as_expression()
-                    .expect("computed keys are expressions")
-                    .clone_in(self.allocator);
+                let key = runtime_key_expression(&property.key, self.allocator);
                 self.uses_escape = true;
                 let escaped_key = self.helper_call(
                     span,
@@ -2701,7 +2681,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     }
                     oxc_ast::ast::PropertyKey::StringLiteral(value)
                     | oxc_ast::ast::PropertyKey::StaticStringLiteral(value) => {
-                        Some(escape_html_attribute(&legacy_str(value.value)))
+                        value.value.as_str().map(escape_html_attribute)
                     }
                     oxc_ast::ast::PropertyKey::NumericLiteral(value)
                     | oxc_ast::ast::PropertyKey::StaticNumericLiteral(value) => {
@@ -2765,11 +2745,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         property: &oxc_ast::ast::ObjectProperty<'a>,
     ) -> Expression<'a> {
         self.uses_escape = true;
-        let key = property
-            .key
-            .as_expression()
-            .expect("computed keys are expressions")
-            .clone_in(self.allocator);
+        let key = runtime_key_expression(&property.key, self.allocator);
         self.helper_call(
             span,
             "_$escape",
@@ -3030,16 +3006,16 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         let do_not_escape = do_not_escape || element_do_not_escape;
         // Literal after folding — Babel's `getStaticExpression` text path.
         match &value {
-            Expression::StringLiteral(literal) => {
+            // A lone surrogate has no text for the template: it is inserted at runtime.
+            Expression::StringLiteral(literal) if let Some(text) = literal.value.as_str() => {
                 if inner_html {
-                    template.push_opaque(&legacy_str(literal.value));
+                    template.push_opaque(text);
                 } else if do_not_escape {
-                    let text = legacy_str(literal.value).into_owned();
-                    template.current_mut().push_str(&text);
+                    template.current_mut().push_str(text);
                 } else {
                     template
                         .current_mut()
-                        .push_str(&escape_html_text_expression(&legacy_str(literal.value)));
+                        .push_str(&escape_html_text_expression(text));
                 }
                 return Ok(());
             }
@@ -3301,7 +3277,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             let text = match &attr.value {
                 None => Some(String::new()),
                 Some(JSXAttributeValue::StringLiteral(literal)) => {
-                    Some(legacy_str(literal.value).into_owned())
+                    literal.value.as_str().map(str::to_string)
                 }
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
                     self.static_jsx_expression_value(&container.expression)
@@ -3468,10 +3444,34 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             _ => branch,
         };
         let escape_literals = literals == Literals::Escape;
-        match value {
+        // A literal with a lone surrogate has no text to escape or inline at
+        // compile time (the caller skips inlining it too), so it escapes at
+        // runtime like any other expression; in an attribute, so do a
+        // template's static parts. Literals kept as written stay so.
+        let runtime_literal = match value {
             Expression::StringLiteral(literal) => {
-                if escape_literals {
-                    let escaped = escape_static(&legacy_str(literal.value));
+                literals != Literals::Keep && literal.value.has_lone_surrogate()
+            }
+            Expression::TemplateLiteral(template) => {
+                let escapes_quasis = if template.expressions.is_empty() {
+                    literals != Literals::Keep
+                } else {
+                    attr
+                };
+                escapes_quasis
+                    && template.quasis.iter().any(|quasi| {
+                        quasi
+                            .value
+                            .cooked
+                            .is_some_and(|cooked| cooked.has_lone_surrogate())
+                    })
+            }
+            _ => false,
+        };
+        match value {
+            Expression::StringLiteral(literal) if !runtime_literal => {
+                if escape_literals && let Some(text) = literal.value.as_str() {
+                    let escaped = escape_static(text);
                     *value = self.ast().expression_string_literal(
                         literal.span,
                         self.ast().str(&escaped),
@@ -3480,13 +3480,16 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 }
             }
             Expression::NumericLiteral(_) => {}
-            Expression::TemplateLiteral(template) if template.expressions.is_empty() => {
-                if escape_literals {
-                    let quasi = &template.quasis[0].value;
-                    let text = quasi
-                        .cooked
-                        .map_or(Cow::Borrowed(quasi.raw.as_str()), legacy_str);
-                    let escaped = escape_static(&text);
+            Expression::TemplateLiteral(template)
+                if template.expressions.is_empty() && !runtime_literal =>
+            {
+                let quasi = &template.quasis[0].value;
+                let text = match quasi.cooked {
+                    Some(cooked) => cooked.as_str(),
+                    None => Some(quasi.raw.as_str()),
+                };
+                if escape_literals && let Some(text) = text {
+                    let escaped = escape_static(text);
                     *value = self.ast().expression_string_literal(
                         template.span,
                         self.ast().str(&escaped),
@@ -3506,7 +3509,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     self.escape_body_returns(&mut body.statements, attr, returns);
                 }
             }
-            Expression::TemplateLiteral(template) => {
+            Expression::TemplateLiteral(template) if !runtime_literal => {
                 // Interpolations are escaped recursively. The static quasis
                 // are not — `url("${x}")` would otherwise leave a raw `"`
                 // inside style="..." / attr="...". Escape those parts at
@@ -3587,12 +3590,13 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             .quasis
             .iter()
             .map(|quasi| {
-                let src = quasi
-                    .value
-                    .cooked
-                    .map_or(Cow::Borrowed(quasi.value.raw.as_str()), legacy_str);
-                let escaped = escape_html_attribute(&src);
-                if escaped == *src {
+                // Quasis with a lone surrogate take the runtime escape instead.
+                let src = match quasi.value.cooked {
+                    Some(cooked) => cooked.as_str()?,
+                    None => quasi.value.raw.as_str(),
+                };
+                let escaped = escape_html_attribute(src);
+                if escaped == src {
                     None
                 } else {
                     let raw = escaped
@@ -4246,9 +4250,10 @@ impl<'a> AstSsrTransform<'a, '_> {
         match &attr.value {
             None => markup.push_str(&format!(" {key}")),
             Some(JSXAttributeValue::StringLiteral(value)) => {
+                // A lone surrogate has no markup text, so the value stays a source.
                 let text = normalize_static_attribute_value(
                     key,
-                    &decode_jsx_attribute_entities(&legacy_str(value.value)),
+                    &decode_jsx_attribute_entities(value.value.as_str()?),
                 );
                 append_ssr_static_attribute(&mut markup, key, &text);
             }
@@ -4259,9 +4264,10 @@ impl<'a> AstSsrTransform<'a, '_> {
                             markup.push_str(&format!(" {key}"));
                         }
                     }
-                    JSXExpression::StringLiteral(literal) => {
-                        let text =
-                            normalize_static_attribute_value(key, &legacy_str(literal.value));
+                    JSXExpression::StringLiteral(literal)
+                        if let Some(text) = literal.value.as_str() =>
+                    {
+                        let text = normalize_static_attribute_value(key, text);
                         append_ssr_static_attribute(&mut markup, key, &text);
                     }
                     JSXExpression::NumericLiteral(literal) => {
@@ -4441,12 +4447,36 @@ enum LinkStatic {
     Omitted,
 }
 
+/// A non-computed string key whose value has a lone surrogate has no text to
+/// inline into markup, so it is escaped at runtime like a computed key.
+fn has_lone_surrogate_key(key: &oxc_ast::ast::PropertyKey<'_>) -> bool {
+    matches!(key, oxc_ast::ast::PropertyKey::StaticStringLiteral(literal)
+        if literal.value.has_lone_surrogate())
+}
+
+/// The key of a property escaped at runtime: a computed key's expression, or
+/// the string literal of a lone-surrogate static key.
+fn runtime_key_expression<'a>(
+    key: &oxc_ast::ast::PropertyKey<'a>,
+    allocator: &'a Allocator,
+) -> Expression<'a> {
+    match key {
+        oxc_ast::ast::PropertyKey::StaticStringLiteral(literal) => {
+            Expression::StringLiteral(literal.clone_in(allocator))
+        }
+        key => key
+            .as_expression()
+            .expect("computed keys are expressions")
+            .clone_in(allocator),
+    }
+}
+
 fn link_static_value(value: &PlanValue<'_>) -> Option<LinkStatic> {
     match value {
         PlanValue::None => Some(LinkStatic::Bare),
         PlanValue::Literal(text) => Some(LinkStatic::Text(text.clone())),
         PlanValue::Expr(Expression::StringLiteral(literal)) => {
-            Some(LinkStatic::Text(legacy_str(literal.value).into_owned()))
+            Some(LinkStatic::Text(literal.value.as_str()?.to_string()))
         }
         PlanValue::Expr(Expression::NumericLiteral(literal)) => {
             Some(LinkStatic::Text(format_number(literal.value)))

@@ -1,5 +1,3 @@
-use std::borrow::Cow;
-
 use crate::error::{Error, Result};
 use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::{
@@ -10,7 +8,6 @@ use oxc_span::{GetSpan, SPAN, Span};
 
 use crate::shared::ast_builder::AstBuilder;
 use crate::shared::bindings::BindingTable;
-use crate::shared::oxc_compat::legacy_str;
 use crate::shared::utils::{
     StaticValue, decode_jsx_attribute_entities, escape_html_text_expression, format_number,
     leading_comment_is,
@@ -116,7 +113,7 @@ impl<'a> AttrPlanner<'a, '_> {
     pub(crate) fn evaluate_confident(&self, expression: &Expression<'a>) -> Option<ConfidentValue> {
         match expression {
             Expression::StringLiteral(value) => {
-                Some(ConfidentValue::Str(legacy_str(value.value).into_owned()))
+                Some(ConfidentValue::Str(value.value.as_str()?.to_string()))
             }
             Expression::NumericLiteral(value) => Some(ConfidentValue::Num(value.value)),
             Expression::BooleanLiteral(value) => Some(ConfidentValue::Bool(value.value)),
@@ -146,12 +143,10 @@ impl<'a> AttrPlanner<'a, '_> {
                 let mut result = String::new();
                 let mut expressions = template.expressions.iter();
                 for (index, quasi) in template.quasis.iter().enumerate() {
-                    result.push_str(
-                        &quasi
-                            .value
-                            .cooked
-                            .map_or(Cow::Borrowed(quasi.value.raw.as_str()), legacy_str),
-                    );
+                    result.push_str(match quasi.value.cooked {
+                        Some(cooked) => cooked.as_str()?,
+                        None => quasi.value.raw.as_str(),
+                    });
                     if index < template.quasis.len() - 1 {
                         let expression = expressions.next()?;
                         let value = self.evaluate_confident(expression)?;
@@ -374,10 +369,18 @@ impl<'a> AttrPlanner<'a, '_> {
             }
             let (value, marker_static) = match &attr.value {
                 None => (PlanValue::None, false),
-                Some(JSXAttributeValue::StringLiteral(value)) => (
-                    PlanValue::Literal(decode_jsx_attribute_entities(&legacy_str(value.value))),
-                    false,
-                ),
+                Some(JSXAttributeValue::StringLiteral(value)) => match value.value.as_str() {
+                    Some(text) => (
+                        PlanValue::Literal(decode_jsx_attribute_entities(text)),
+                        false,
+                    ),
+                    // A lone surrogate has no text form: keep the value as a string
+                    // expression, which is how Oxc's codegen prints such an attribute.
+                    None => (
+                        PlanValue::Expr(Expression::StringLiteral(value.clone_in(self.allocator))),
+                        false,
+                    ),
+                },
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
                     let Some(expression) = container.expression.as_expression() else {
                         // Empty expression containers are dropped.
@@ -639,9 +642,10 @@ impl<'a> AttrPlanner<'a, '_> {
                             continue;
                         };
                         match &property.value {
-                            Expression::StringLiteral(value) => {
-                                inlined_style
-                                    .push_str(&format!("{key}:{};", legacy_str(value.value)));
+                            Expression::StringLiteral(value)
+                                if let Some(text) = value.value.as_str() =>
+                            {
+                                inlined_style.push_str(&format!("{key}:{text};"));
                             }
                             Expression::NumericLiteral(value) => {
                                 inlined_style
@@ -777,8 +781,10 @@ impl<'a> AttrPlanner<'a, '_> {
 
         let mut static_classes = std::vec::Vec::new();
         let mut cursor = 0;
-        while let Some(ArrayExpressionElement::StringLiteral(value)) = array.elements.get(cursor) {
-            static_classes.push(legacy_str(value.value).into_owned());
+        while let Some(ArrayExpressionElement::StringLiteral(value)) = array.elements.get(cursor)
+            && let Some(text) = value.value.as_str()
+        {
+            static_classes.push(text.to_string());
             cursor += 1;
         }
         if static_classes.is_empty() || cursor != array.elements.len() - 1 {
@@ -845,7 +851,10 @@ impl<'a> AttrPlanner<'a, '_> {
                                     || match &property.key {
                                         oxc_ast::ast::PropertyKey::StringLiteral(key)
                                         | oxc_ast::ast::PropertyKey::StaticStringLiteral(key) => {
-                                            key.value.contains(' ') || key.value.contains(':')
+                                            // A lone surrogate has no class name text.
+                                            key.value.as_str().is_none_or(|key| {
+                                                key.contains(' ') || key.contains(':')
+                                            })
                                         }
                                         _ => false,
                                     }
@@ -1012,10 +1021,12 @@ pub(crate) fn static_style_key(key: &oxc_ast::ast::PropertyKey<'_>) -> Option<St
         }
         oxc_ast::ast::PropertyKey::StringLiteral(value)
         | oxc_ast::ast::PropertyKey::StaticStringLiteral(value) => {
-            Some(legacy_str(value.value).into_owned())
+            value.value.as_str().map(str::to_string)
         }
-        oxc_ast::ast::PropertyKey::NumericLiteral(value)
-        | oxc_ast::ast::PropertyKey::StaticNumericLiteral(value) => Some(value.value.to_string()),
+        oxc_ast::ast::PropertyKey::NumericLiteral(_)
+        | oxc_ast::ast::PropertyKey::StaticNumericLiteral(_) => key
+            .static_name()
+            .and_then(|name| name.as_str().map(str::to_string)),
         _ => None,
     }
 }

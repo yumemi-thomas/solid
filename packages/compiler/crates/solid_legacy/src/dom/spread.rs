@@ -8,8 +8,9 @@ use crate::shared::array::expression_to_array_element;
 use crate::shared::ast::arrow_return_expression;
 use crate::shared::condition::zero_arg_call_thunk;
 use crate::shared::constants::dom_with_state;
-use crate::shared::oxc_compat::legacy_str;
-use crate::shared::utils::{decode_jsx_attribute_entities, opening_comment_is};
+use crate::shared::utils::{
+    decode_jsx_attribute_entities, jsx_attribute_string_value, opening_comment_is,
+};
 
 impl<'a> AstDomTransform<'a, '_> {
     /// Port of Babel's `processSpreads` (dom/element.ts).
@@ -188,9 +189,11 @@ impl<'a> AstDomTransform<'a, '_> {
         // `/*@static*/` marker is lost with the original node's comments).
         if name == "style" && !self.inline_styles {
             match &attr.value {
-                Some(JSXAttributeValue::StringLiteral(value)) => {
+                Some(JSXAttributeValue::StringLiteral(value))
+                    if let Some(text) = value.value.as_str() =>
+                {
                     let planner = self.attr_planner();
-                    let text = decode_jsx_attribute_entities(&legacy_str(value.value));
+                    let text = decode_jsx_attribute_entities(text);
                     let template = planner.style_string_template_literal(attr.span, &text);
                     let wrapped = planner.style_no_inline_iife(attr.span, template);
                     return Ok(self.object_getter_property(attr.span, &name, wrapped));
@@ -213,12 +216,11 @@ impl<'a> AstDomTransform<'a, '_> {
                 self.ast().expression_boolean_literal(attr.span, true),
             )),
             Some(JSXAttributeValue::StringLiteral(value)) => {
-                let value = decode_jsx_attribute_entities(&legacy_str(value.value));
+                let value = jsx_attribute_string_value(self.ast(), value.value);
                 Ok(self.object_property(
                     attr.span,
                     &name,
-                    self.ast()
-                        .expression_string_literal(attr.span, self.ast().str(&value), None),
+                    self.ast().expression_string_literal(attr.span, value, None),
                 ))
             }
             Some(JSXAttributeValue::ExpressionContainer(container)) => {
