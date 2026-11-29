@@ -32,5 +32,4 @@ export const asWritten = (
   />
 );
 export const textarea = <textarea value="v" defaultValue={label} />;
-export const empty = <view a={} b="x" />;
 export const objectFold = <view config={{ size: n, nested: { label } }} />;

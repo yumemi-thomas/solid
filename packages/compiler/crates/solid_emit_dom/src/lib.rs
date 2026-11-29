@@ -646,8 +646,8 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
         _inline: &mut dyn solid_plan::Inline<Self>,
     ) -> Result<solid_plan::Shape, Refusal> {
         let root = self.plans.root(key);
-        if self.emitter.universal {
-            return Err(Unsupported::new(root.span, "universal root").into());
+        if self.emitter.universal && !root.nested.is_empty() {
+            return Err(Unsupported::new(root.span, "universal nested root").into());
         }
         let laid_out = Lowering::new(
             self.emitter,

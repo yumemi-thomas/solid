@@ -721,3 +721,11 @@ static-value checks to `--facts` (§6).
   `--coverage --why` lists `jsx/universal`.
 - **A DOM fix the probes found:** the DOM splicer never walked the declarators it split off
   before a root's setup, so a TS-wrapped root among them stayed raw (`universal-declarators.tsx`).
+- **Slices 1–2 (as built):** native roots with static attributes as written, text runs merged
+  with folded expressions (decoded, unescaped), a `_el$` for each run when the element has
+  several children (the plan's child count is legacy's `significant`), nested elements flattened
+  into the root's declarations and calls, component and fragment children, and holes (raw,
+  thunk, callee, conditions with a hoisted `_c$`) with their anchors. A fragment in a hole is a
+  nested root, so the §7 rule reaches compiled output only with inline nested roots (slice 7);
+  `--facts` counts a question about a node holding a fragment in a native element's hole as a
+  rewritten node.

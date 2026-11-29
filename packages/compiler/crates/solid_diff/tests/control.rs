@@ -912,10 +912,11 @@ fn rebuilt_ssr_transform_probes() {
     );
 }
 
-/// The rebuilt universal `transform` agrees with legacy, under every universal option variant,
-/// on every input it compiles.
+/// The rebuilt universal `transform` is exercised: under every universal option variant it
+/// compiles real inputs with `createElement` calls, and agrees with legacy on every input it
+/// compiles.
 #[test]
-fn rebuilt_universal_transform_agrees() {
+fn rebuilt_universal_transform_compiles_real_inputs() {
     use solid_diff::{Coverage, rebuild_coverage};
     let inputs = solid_diff::inputs::discover();
     let tasks: Vec<_> = all_tasks()
@@ -927,7 +928,7 @@ fn rebuilt_universal_transform_agrees() {
         for task in &tasks {
             let inputs = &inputs;
             scope.spawn(move || {
-                let mut compiled = 0;
+                let mut elements = 0;
                 for input in inputs.iter().filter(|input| task.applies_to(input)) {
                     let coverage = rebuild_coverage(task, input).expect("a transform task");
                     if matches!(coverage, Coverage::Fallback(_)) {
@@ -940,9 +941,17 @@ fn rebuilt_universal_transform_agrees() {
                         task.name,
                         input.path
                     );
-                    compiled += 1;
+                    let probe = input.path.components().any(|c| c.as_os_str() == "probes");
+                    if coverage == Coverage::Templates && !probe {
+                        elements += 1;
+                    }
                 }
-                eprintln!("{}: {compiled} inputs compiled", task.name);
+                eprintln!("{}: {elements} real inputs with elements", task.name);
+                assert!(
+                    elements >= 700,
+                    "{}: only {elements} real inputs compiled with elements",
+                    task.name
+                );
             });
         }
     });
@@ -964,8 +973,34 @@ fn rebuilt_universal_transform_probes() {
             .unwrap_or_else(|| panic!("probe {name}"));
         rebuild_coverage(&task, input).unwrap()
     };
-    assert_eq!(
-        coverage("universal-conditions-fragments.tsx"),
-        Coverage::Fallback("universal root")
-    );
+    for probe in ["universal-text.tsx", "universal-class-fields.tsx"] {
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
+    }
+    for (probe, reason) in [
+        // A fragment in a hole is a root of its own.
+        (
+            "universal-conditions-fragments.tsx",
+            "universal nested root",
+        ),
+        ("universal-conditions-show.tsx", "universal nested root"),
+        ("universal-nested.tsx", "universal nested root"),
+        (
+            "universal-conditions-deep.tsx",
+            "fragment inside a condition branch",
+        ),
+        (
+            "universal-declarators.tsx",
+            "JSX under TypeScript wrappers beside a bare root",
+        ),
+        ("universal-attrs.tsx", "universal dynamic attribute"),
+        ("universal-options.tsx", "universal dynamic attribute"),
+        ("universal-refs.tsx", "universal ref"),
+        ("universal-spreads.tsx", "universal spread"),
+        (
+            "universal-children-attribute.tsx",
+            "universal children attribute",
+        ),
+    ] {
+        assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
+    }
 }
