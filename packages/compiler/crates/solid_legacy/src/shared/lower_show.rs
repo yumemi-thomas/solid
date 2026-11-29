@@ -82,7 +82,9 @@ fn collect_facts(program: &Program<'_>, scoping: &Scoping, module_name: &str, fa
         if import.import_kind.is_type() {
             continue;
         }
-        let source = import.source.value.as_str();
+        let Some(source) = import.source.value.as_str() else {
+            continue;
+        };
         if !SOLID_SOURCES.contains(&source) && source != module_name {
             continue;
         }
@@ -297,12 +299,7 @@ impl<'a> Lower<'_, 'a> {
         self.ast.expression_unary(
             span,
             UnaryOperator::Void,
-            self.ast.expression_numeric_literal(
-                span,
-                0.0,
-                None,
-                oxc_syntax::number::NumberBase::Decimal,
-            ),
+            self.ast.expression_numeric_literal(span, 0.0, None),
         )
     }
 

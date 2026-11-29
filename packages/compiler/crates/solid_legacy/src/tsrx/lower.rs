@@ -10,6 +10,7 @@ use oxc_ast::ast::{
 };
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_span::{GetSpan, Span};
+use oxc_str::JSStr;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator};
 use tsrx_syntax::ControlContext;
 
@@ -1245,7 +1246,9 @@ impl<'a, 'm> StyleScaffoldLowerer<'a, 'm> {
                 ));
             }
             Some(JSXAttributeValue::StringLiteral(value)) => {
-                value.value = self.ast.str(&format!("{} {hash}", value.value));
+                value.value =
+                    self.ast
+                        .concat_js_str([value.value, JSStr::from(" "), JSStr::from(hash)]);
                 value.raw = None;
             }
             Some(JSXAttributeValue::ExpressionContainer(container)) => {
@@ -1259,23 +1262,21 @@ impl<'a, 'm> StyleScaffoldLowerer<'a, 'm> {
                 let empty = self.ast.str("");
                 let suffix = self.ast.str(&format!(" {hash}"));
                 let quasis = self.ast.vec_from_array([
-                    self.ast.template_element_with_lone_surrogates(
+                    self.ast.template_element(
                         Span::default(),
                         TemplateElementValue {
                             raw: empty,
-                            cooked: Some(empty),
+                            cooked: Some(empty.into()),
                         },
                         false,
-                        false,
                     ),
-                    self.ast.template_element_with_lone_surrogates(
+                    self.ast.template_element(
                         Span::default(),
                         TemplateElementValue {
                             raw: suffix,
-                            cooked: Some(suffix),
+                            cooked: Some(suffix.into()),
                         },
                         true,
-                        false,
                     ),
                 ]);
                 container.expression = self

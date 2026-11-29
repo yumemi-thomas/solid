@@ -261,7 +261,7 @@ impl CaptureValidator<'_> {
         }
         let name = key
             .static_name()
-            .map(|name| format!("`{name}`"))
+            .map(|name| format!("`{}`", name.display()))
             .unwrap_or_else(|| "this method".to_string());
         self.error = Some(CaptureError::Method { name, span });
     }

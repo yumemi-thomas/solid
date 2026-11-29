@@ -655,7 +655,7 @@ impl<'s> Printer<'s> {
                 if function.generator {
                     self.push("*");
                 }
-                self.print_property_key(&method.key, method.computed);
+                self.print_property_key(&method.key, method.key.is_computed());
                 self.print_params(&function.params);
                 if let Some(return_type) = &function.return_type {
                     self.push(": ");
@@ -672,7 +672,7 @@ impl<'s> Printer<'s> {
                 if property.r#static {
                     self.push("static ");
                 }
-                self.print_property_key(&property.key, property.computed);
+                self.print_property_key(&property.key, property.key.is_computed());
                 if let Some(type_annotation) = &property.type_annotation {
                     self.push(": ");
                     self.print_ts_type(&type_annotation.type_annotation);
@@ -756,7 +756,7 @@ impl<'s> Printer<'s> {
                 // `{ a }` or `{ a = 1 }`.
                 self.print_binding_pattern(&property.value);
             } else {
-                self.print_property_key(&property.key, property.computed);
+                self.print_property_key(&property.key, property.key.is_computed());
                 self.push(": ");
                 self.print_binding_pattern(&property.value);
             }
@@ -1366,7 +1366,7 @@ impl<'s> Printer<'s> {
                 if function.generator {
                     self.push("*");
                 }
-                self.print_property_key(&property.key, property.computed);
+                self.print_property_key(&property.key, property.key.is_computed());
                 self.print_params(&function.params);
                 if let Some(return_type) = &function.return_type {
                     self.push(": ");
@@ -1384,11 +1384,12 @@ impl<'s> Printer<'s> {
         }
         if property.shorthand
             && let Some(name) = property.key.static_name()
+            && let Some(name) = name.as_str()
         {
-            self.push(&name);
+            self.push(name);
             return;
         }
-        self.print_property_key(&property.key, property.computed);
+        self.print_property_key(&property.key, property.key.is_computed());
         self.push(": ");
         self.print_expr(&property.value, P_ASSIGN, false);
     }

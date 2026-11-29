@@ -89,7 +89,7 @@ enum Namespace {
     Undecided,
 }
 
-fn static_attribute(element: &JSXElement<'_>, name: &str) -> Option<String> {
+fn static_attribute<'a>(element: &JSXElement<'a>, name: &str) -> Option<&'a str> {
     element.opening_element.attributes.iter().find_map(|attr| {
         let JSXAttributeItem::Attribute(attr) = attr else {
             return None;
@@ -101,9 +101,9 @@ fn static_attribute(element: &JSXElement<'_>, name: &str) -> Option<String> {
             return None;
         }
         match &attr.value {
-            Some(JSXAttributeValue::StringLiteral(s)) => Some(s.value.to_string()),
+            Some(JSXAttributeValue::StringLiteral(s)) => s.value.as_str(),
             Some(JSXAttributeValue::ExpressionContainer(c)) => match &c.expression {
-                JSXExpression::StringLiteral(s) => Some(s.value.to_string()),
+                JSXExpression::StringLiteral(s) => s.value.as_str(),
                 _ => None,
             },
             _ => None,
@@ -112,10 +112,7 @@ fn static_attribute(element: &JSXElement<'_>, name: &str) -> Option<String> {
 }
 
 fn has_foreign_xmlns(element: &JSXElement<'_>) -> bool {
-    matches!(
-        static_attribute(element, "xmlns").as_deref(),
-        Some(SVG_NS | MATHML_NS)
-    )
+    matches!(static_attribute(element, "xmlns"), Some(SVG_NS | MATHML_NS))
 }
 
 fn classify(element: &JSXElement<'_>, tag_name: &str) -> Namespace {

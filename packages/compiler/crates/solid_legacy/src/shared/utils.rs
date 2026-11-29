@@ -2,10 +2,12 @@ use crate::error::{Error, Result};
 use oxc_ast::ast::BinaryOperator;
 use oxc_ast::ast::{Expression, JSXChild, JSXElementName, JSXExpression};
 use oxc_span::Span;
+use oxc_str::JSStr;
 use oxc_syntax::identifier::is_white_space;
 use oxc_syntax::line_terminator::is_line_terminator;
 use oxc_syntax::xml_entities::XML_ENTITIES;
 
+use crate::shared::ast_builder::AstBuilder;
 use crate::shared::constants::void_elements;
 
 #[derive(Clone)]
@@ -63,7 +65,9 @@ pub(crate) fn static_jsx_expression(
     bindings: Option<&crate::shared::bindings::BindingTable>,
 ) -> Option<StaticValue> {
     match expression {
-        JSXExpression::StringLiteral(value) => Some(StaticValue::String(value.value.to_string())),
+        JSXExpression::StringLiteral(value) => {
+            Some(StaticValue::String(value.value.as_str()?.to_string()))
+        }
         JSXExpression::NumericLiteral(value) => Some(StaticValue::Number(value.value)),
         JSXExpression::Identifier(identifier) => {
             static_identifier(identifier.name.as_str(), bindings)
@@ -84,7 +88,9 @@ pub(crate) fn static_expression(
     bindings: Option<&crate::shared::bindings::BindingTable>,
 ) -> Option<StaticValue> {
     match expression {
-        Expression::StringLiteral(value) => Some(StaticValue::String(value.value.to_string())),
+        Expression::StringLiteral(value) => {
+            Some(StaticValue::String(value.value.as_str()?.to_string()))
+        }
         Expression::NumericLiteral(value) => Some(StaticValue::Number(value.value)),
         Expression::Identifier(identifier) => static_identifier(identifier.name.as_str(), bindings),
         Expression::UnaryExpression(unary) => {
@@ -194,14 +200,10 @@ fn static_template_literal(
     let mut result = String::new();
     let mut expressions = template.expressions.iter();
     for (index, quasi) in template.quasis.iter().enumerate() {
-        result.push_str(
-            quasi
-                .value
-                .cooked
-                .as_ref()
-                .map(|cooked| cooked.as_str())
-                .unwrap_or(quasi.value.raw.as_str()),
-        );
+        result.push_str(match quasi.value.cooked {
+            Some(cooked) => cooked.as_str()?,
+            None => quasi.value.raw.as_str(),
+        });
         if index < template.quasis.len() - 1 {
             let value = static_expression(expressions.next()?, bindings)?;
             result.push_str(&value.into_template_value());
@@ -398,6 +400,16 @@ pub(crate) fn escape_html_attribute(value: &str) -> String {
 /// legacy forms), matching the Babel plugin's `html-entities` `decode()`.
 pub(crate) fn decode_html_entities(value: &str) -> String {
     htmlize::unescape(value).into_owned()
+}
+
+/// A JSX string attribute's value for a string literal, entities decoded.
+/// JSX strings have no escapes, so a value with a lone surrogate (only a
+/// generated AST has one) has no entities and is kept as is.
+pub(crate) fn jsx_attribute_string_value<'a>(ast: AstBuilder<'a>, value: JSStr<'a>) -> JSStr<'a> {
+    match value.as_str() {
+        Some(text) => ast.str(&decode_jsx_attribute_entities(text)).into(),
+        None => value,
+    }
 }
 
 pub(crate) fn decode_jsx_attribute_entities(value: &str) -> String {

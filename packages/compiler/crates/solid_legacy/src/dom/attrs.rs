@@ -46,10 +46,10 @@ fn input_may_be_checkable(attributes: &[JSXAttributeItem<'_>]) -> bool {
                 }
                 let literal = match &attr.value {
                     None => None,
-                    Some(JSXAttributeValue::StringLiteral(literal)) => Some(literal.value.as_str()),
+                    Some(JSXAttributeValue::StringLiteral(literal)) => literal.value.as_str(),
                     Some(JSXAttributeValue::ExpressionContainer(container)) => {
                         match &container.expression {
-                            JSXExpression::StringLiteral(literal) => Some(literal.value.as_str()),
+                            JSXExpression::StringLiteral(literal) => literal.value.as_str(),
                             _ => return true,
                         }
                     }
@@ -308,8 +308,10 @@ impl<'a> AstDomTransform<'a, '_> {
                     Expression::StringLiteral(literal) => {
                         if child_properties(&plan.key) || select_value {
                             PlanDisposition::Runtime
+                        } else if let Some(text) = literal.value.as_str() {
+                            PlanDisposition::Inline(Some(text.to_string()))
                         } else {
-                            PlanDisposition::Inline(Some(literal.value.to_string()))
+                            PlanDisposition::Runtime
                         }
                     }
                     Expression::NumericLiteral(literal) => {

@@ -190,7 +190,9 @@ struct Target {
 fn static_key_name(key: &PropertyKey<'_>) -> Option<String> {
     match key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-        PropertyKey::StringLiteral(literal) => Some(literal.value.to_string()),
+        PropertyKey::StringLiteral(literal) | PropertyKey::StaticStringLiteral(literal) => {
+            literal.value.as_str().map(str::to_string)
+        }
         _ => None,
     }
 }
@@ -351,7 +353,12 @@ fn collect_imports(program: &Program<'_>) -> Imports {
         let Statement::ImportDeclaration(import) = statement else {
             continue;
         };
-        if !PRIMITIVE_SOURCES.contains(&import.source.value.as_str()) {
+        if !import
+            .source
+            .value
+            .as_str()
+            .is_some_and(|source| PRIMITIVE_SOURCES.contains(&source))
+        {
             continue;
         }
         for specifier in import.specifiers.iter().flatten() {

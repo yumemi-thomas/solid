@@ -65,7 +65,11 @@ pub(crate) fn validate_broadcast_captures(
             .iter()
             .filter_map(|statement| match statement {
                 Statement::ImportDeclaration(import)
-                    if sources.contains(&import.source.value.as_str()) =>
+                    if import
+                        .source
+                        .value
+                        .as_str()
+                        .is_some_and(|source| sources.contains(&source)) =>
                 {
                     import.specifiers.as_ref()
                 }
@@ -101,8 +105,9 @@ pub(crate) fn validate_broadcast_captures(
             .iter()
             .filter_map(|statement| match statement {
                 Statement::ImportDeclaration(import)
-                    if import.source.value == WEB_SOURCE
-                        || sources.contains(&import.source.value.as_str()) =>
+                    if import.source.value.as_str().is_some_and(|source| {
+                        source == WEB_SOURCE || sources.contains(&source)
+                    }) =>
                 {
                     import.specifiers.as_ref()
                 }

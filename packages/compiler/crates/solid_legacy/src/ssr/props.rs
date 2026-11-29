@@ -207,12 +207,14 @@ enum Member<'s, 'a> {
 }
 
 fn key_name(property: &ObjectProperty<'_>) -> Option<String> {
-    if property.computed {
+    if property.key.is_computed() {
         return None;
     }
     match &property.key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-        PropertyKey::StringLiteral(s) => Some(s.value.to_string()),
+        PropertyKey::StringLiteral(s) | PropertyKey::StaticStringLiteral(s) => {
+            s.value.as_str().map(str::to_string)
+        }
         _ => None,
     }
 }

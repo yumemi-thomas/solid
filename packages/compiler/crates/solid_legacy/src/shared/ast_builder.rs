@@ -9,11 +9,8 @@
 use oxc_allocator::{Allocator, ArenaBox, ArenaVec};
 use oxc_ast::{ast::*, builder::AstBuilder as OxcAstBuilder};
 use oxc_span::Span;
-use oxc_str::{Ident, Str};
-use oxc_syntax::{
-    number::NumberBase,
-    operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator},
-};
+use oxc_str::{Ident, JSStr, Str};
+use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator};
 
 #[derive(Clone, Copy)]
 pub(crate) struct AstBuilder<'a> {
@@ -64,6 +61,10 @@ impl<'a> AstBuilder<'a> {
         Str::from_str_in(value, &self.inner())
     }
 
+    pub(crate) fn concat_js_str<const N: usize>(&self, parts: [JSStr<'_>; N]) -> JSStr<'a> {
+        JSStr::from_js_strs_array_in(parts, &self.inner())
+    }
+
     pub(crate) fn alloc<T>(&self, value: T) -> ArenaBox<'a, T> {
         ArenaBox::new_in(value, &self.inner())
     }
@@ -81,15 +82,14 @@ impl<'a> AstBuilder<'a> {
         span: Span,
         value: f64,
         raw: Option<Str<'a>>,
-        base: NumberBase,
     ) -> Expression<'a> {
-        Expression::new_numeric_literal(span, value, raw, base, &self.inner())
+        Expression::new_numeric_literal(span, value, raw, &self.inner())
     }
 
     pub(crate) fn expression_string_literal(
         &self,
         span: Span,
-        value: impl Into<Str<'a>>,
+        value: impl Into<JSStr<'a>>,
         raw: Option<Str<'a>>,
     ) -> Expression<'a> {
         Expression::new_string_literal(span, value, raw, &self.inner())
@@ -346,7 +346,13 @@ impl<'a> AstBuilder<'a> {
         shorthand: bool,
         computed: bool,
     ) -> BindingProperty<'a> {
-        BindingProperty::new(span, key, value, shorthand, computed, &self.inner())
+        BindingProperty::new(
+            span,
+            property_key(key, computed),
+            value,
+            shorthand,
+            &self.inner(),
+        )
     }
 
     pub(crate) fn formal_parameters(
@@ -441,7 +447,7 @@ impl<'a> AstBuilder<'a> {
     pub(crate) fn alloc_string_literal(
         &self,
         span: Span,
-        value: impl Into<Str<'a>>,
+        value: impl Into<JSStr<'a>>,
         raw: Option<Str<'a>>,
     ) -> ArenaBox<'a, StringLiteral<'a>> {
         StringLiteral::boxed(span, value, raw, &self.inner())
@@ -450,7 +456,7 @@ impl<'a> AstBuilder<'a> {
     pub(crate) fn string_literal(
         &self,
         span: Span,
-        value: impl Into<Str<'a>>,
+        value: impl Into<JSStr<'a>>,
         raw: Option<Str<'a>>,
     ) -> StringLiteral<'a> {
         StringLiteral::new(span, value, raw, &self.inner())
@@ -486,11 +492,10 @@ impl<'a> AstBuilder<'a> {
         ObjectPropertyKind::new_object_property(
             span,
             kind,
-            key,
+            property_key(key, computed),
             value,
             method,
             shorthand,
-            computed,
             &self.inner(),
         )
     }
@@ -636,7 +641,7 @@ impl<'a> AstBuilder<'a> {
     pub(crate) fn module_export_name_string_literal(
         &self,
         span: Span,
-        value: impl Into<Str<'a>>,
+        value: impl Into<JSStr<'a>>,
         raw: Option<Str<'a>>,
     ) -> ModuleExportName<'a> {
         ModuleExportName::new_string_literal(span, value, raw, &self.inner())
@@ -728,7 +733,7 @@ impl<'a> AstBuilder<'a> {
         &self,
         span: Span,
         name: &str,
-        value: impl Into<Str<'a>>,
+        value: impl Into<JSStr<'a>>,
     ) -> JSXAttributeItem<'a> {
         JSXAttributeItem::Attribute(JSXAttribute::boxed(
             span,
@@ -792,14 +797,13 @@ impl<'a> AstBuilder<'a> {
         ))
     }
 
-    pub(crate) fn template_element_with_lone_surrogates(
+    pub(crate) fn template_element(
         &self,
         span: Span,
         value: TemplateElementValue<'a>,
         tail: bool,
-        lone_surrogates: bool,
     ) -> TemplateElement<'a> {
-        TemplateElement::new_with_lone_surrogates(span, value, tail, lone_surrogates, &self.inner())
+        TemplateElement::new(span, value, tail, &self.inner())
     }
 
     pub(crate) fn expression_new(
@@ -843,7 +847,23 @@ impl<'a> AstBuilder<'a> {
         self.expression_unary(
             span,
             UnaryOperator::Void,
-            self.expression_numeric_literal(span, 0.0, None, NumberBase::Decimal),
+            self.expression_numeric_literal(span, 0.0, None),
         )
+    }
+}
+
+/// Oxc 0.160 dropped the `computed` flag: a key's variant now says whether it
+/// is computed (`"a"` in `{ "a": 1 }` is `StaticStringLiteral`, in
+/// `{ ["a"]: 1 }` it is `StringLiteral`). Move a literal key to the variant
+/// matching the flag the compiler passes.
+fn property_key(key: PropertyKey<'_>, computed: bool) -> PropertyKey<'_> {
+    match (key, computed) {
+        (PropertyKey::StringLiteral(literal), false) => PropertyKey::StaticStringLiteral(literal),
+        (PropertyKey::NumericLiteral(literal), false) => PropertyKey::StaticNumericLiteral(literal),
+        (PropertyKey::BigIntLiteral(literal), false) => PropertyKey::StaticBigIntLiteral(literal),
+        (PropertyKey::StaticStringLiteral(literal), true) => PropertyKey::StringLiteral(literal),
+        (PropertyKey::StaticNumericLiteral(literal), true) => PropertyKey::NumericLiteral(literal),
+        (PropertyKey::StaticBigIntLiteral(literal), true) => PropertyKey::BigIntLiteral(literal),
+        (key, _) => key,
     }
 }

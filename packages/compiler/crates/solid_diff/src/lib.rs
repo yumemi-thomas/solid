@@ -13,6 +13,7 @@ use napi::Either;
 use solid_legacy::{RendererOption, SourceNamesOption};
 
 pub mod inputs;
+pub mod snapshot;
 pub mod tasks;
 
 pub use inputs::{Input, InputKind};

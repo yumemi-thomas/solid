@@ -140,7 +140,7 @@ pub fn transform_directives(
     let is_module_level = program
         .directives
         .iter()
-        .any(|entry| entry.expression.value == directive);
+        .any(|entry| entry.expression.value == directive.as_str());
     if !is_module_level {
         validate::validate_captures(&program, &code, filename, &directive)
             .map_err(Error::from_reason)?;

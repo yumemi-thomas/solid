@@ -148,8 +148,8 @@ fn collect_targets(program: &Program<'_>) -> Vec<Target> {
             continue;
         };
         let set = match import.source.value.as_str() {
-            "solid-js" => &mut lazy_symbols,
-            "@solidjs/web" => &mut client_only_symbols,
+            Some("solid-js") => &mut lazy_symbols,
+            Some("@solidjs/web") => &mut client_only_symbols,
             _ => continue,
         };
         for specifier in import.specifiers.iter().flatten() {
@@ -287,7 +287,7 @@ fn extract_dynamic_import_specifier(node: &Expression<'_>) -> Option<String> {
     let Expression::StringLiteral(source) = &import.source else {
         return None;
     };
-    Some(source.value.to_string())
+    source.value.as_str().map(str::to_string)
 }
 
 struct Rewriter<'a> {

@@ -301,7 +301,10 @@ impl<'a> RefreshTransform<'a> {
             if import.import_kind.is_type() {
                 continue;
             }
-            let definitions = definitions_for_source(import.source.value.as_str());
+            let Some(source) = import.source.value.as_str() else {
+                continue;
+            };
+            let definitions = definitions_for_source(source);
             if definitions.is_empty() {
                 continue;
             }

@@ -89,6 +89,9 @@ jobs:
         # napi-build locates crt1-reactor.o relative to RUSTC. Cargo otherwise
         # supplies the rustup proxy name, which produces a WASM module that
         # deadlocks before its thread runtime is initialized.
+        # The matrix's toolchain pin beats packages/compiler/rust-toolchain.toml.
+        env:
+          RUSTUP_TOOLCHAIN: ${{ matrix.settings.toolchain }}
         run: RUSTC="$(rustup which rustc)" pnpm exec napi build --platform --release --strip --target ${{ matrix.settings.target }} --manifest-path ./Cargo.toml
 
       # The parity suites compile every fixture through the babel plugin for
