@@ -17,7 +17,8 @@ use std::sync::OnceLock;
 use divan::Bencher;
 use solidjs_compiler::{
     TransformDirectivesOptions, TransformLazyOptions, TransformOptions, TransformRefreshOptions,
-    transform, transform_directives, transform_lazy, transform_refresh,
+    TransformSourceNamesOptions, transform, transform_directives, transform_lazy,
+    transform_refresh, transform_source_names,
 };
 
 fn main() {
@@ -258,6 +259,27 @@ mod corpus {
                         Some(TransformLazyOptions {
                             filename: Some(input.filename.clone()),
                             source_map: Some(true),
+                        }),
+                    )
+                    .map(|out| out.code.len())
+                    .unwrap_or(0)
+                })
+                .sum::<usize>()
+        });
+    }
+
+    #[divan::bench]
+    fn source_names(bencher: Bencher) {
+        bencher.bench(|| {
+            corpus_sample()
+                .iter()
+                .map(|input| {
+                    transform_source_names(
+                        input.code.clone(),
+                        Some(TransformSourceNamesOptions {
+                            filename: Some(input.filename.clone()),
+                            source_map: Some(true),
+                            ..TransformSourceNamesOptions::default()
                         }),
                     )
                     .map(|out| out.code.len())
