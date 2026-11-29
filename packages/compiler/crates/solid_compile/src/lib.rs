@@ -4,16 +4,31 @@
 //! Each public function is one of the compiler's entry points, as a choice of passes.
 
 use oxc_allocator::Allocator;
-pub use solid_kernel::Diagnostic;
+pub use solid_kernel::{Diagnostic, Severity};
 use solid_kernel::{Diagnostics, Document, SourceType};
 pub use solid_passes::Bundler;
-use solid_passes::{Lazy, Pass, PassCx, Refresh, SourceNames};
-use solid_semantic::{Needs, Options};
+use solid_passes::{Lazy, Pass, PassCx, Refresh, RuntimeImport, ServerFns, SourceNames};
+pub use solid_passes::{ServerFunction, ServerFunctions};
+use solid_semantic::{Needs, Options, ServerOptions};
 
 pub struct Output {
     pub code: String,
     pub map: Option<String>,
     pub diagnostics: Vec<Diagnostic>,
+    /// What `transformDirectives` extracted; empty for the other entry points.
+    pub server_functions: ServerFunctions,
+}
+
+impl Output {
+    /// The input, unparsed.
+    fn source(source: &str) -> Self {
+        Self {
+            code: source.to_owned(),
+            map: None,
+            diagnostics: Vec::new(),
+            server_functions: ServerFunctions::default(),
+        }
+    }
 }
 
 /// What to return when no pass changed anything.
@@ -49,6 +64,7 @@ fn run(source: &str, path: &str, run: Run<'_>) -> Result<Output, Diagnostic> {
         }
     }
     let changed = cx.changed();
+    let server_functions = std::mem::take(&mut cx.server_functions);
     if let Some(error) = diagnostics
         .iter()
         .find(|d| d.severity == solid_kernel::Severity::Error)
@@ -60,6 +76,7 @@ fn run(source: &str, path: &str, run: Run<'_>) -> Result<Output, Diagnostic> {
             code: source.to_owned(),
             map: None,
             diagnostics: diagnostics.into_vec(),
+            server_functions,
         });
     }
     let printed = solid_kernel::print(&module.program, run.source_map.then_some(path));
@@ -67,6 +84,7 @@ fn run(source: &str, path: &str, run: Run<'_>) -> Result<Output, Diagnostic> {
         code: printed.code,
         map: printed.map,
         diagnostics: diagnostics.into_vec(),
+        server_functions,
     })
 }
 
@@ -79,11 +97,7 @@ pub struct LazyOptions<'o> {
 /// The `lazy()` module-URL pass on its own (`transformLazy`).
 pub fn transform_lazy(source: &str, options: &LazyOptions<'_>) -> Result<Output, Diagnostic> {
     let Some(filename) = options.filename else {
-        return Ok(Output {
-            code: source.to_owned(),
-            map: None,
-            diagnostics: Vec::new(),
-        });
+        return Ok(Output::source(source));
     };
     run(
         source,
@@ -158,11 +172,7 @@ pub fn transform_source_names(
         .iter()
         .any(|module| source.contains(module))
     {
-        return Ok(Output {
-            code: source.to_owned(),
-            map: None,
-            diagnostics: Vec::new(),
-        });
+        return Ok(Output::source(source));
     }
     let location_base = options
         .filename
@@ -180,6 +190,99 @@ pub fn transform_source_names(
             source_map: options.source_map,
             when_unchanged: WhenUnchanged::ReturnSource,
             analysis: Options::default(),
+        },
+    )
+}
+
+/// The server-function runtime, unless an integration points the imports elsewhere.
+const SERVER_RUNTIME: &str = "@solidjs/web/server-functions";
+
+/// A runtime import override: `{ kind: "named" | "default", name, source }`.
+pub struct ImportOption<'o> {
+    pub default: bool,
+    pub name: Option<&'o str>,
+    pub source: &'o str,
+}
+
+pub struct DirectivesOptions<'o> {
+    /// Required: function ids hash the file's path.
+    pub filename: Option<&'o str>,
+    /// Ids hash the path relative to it, so client and server builds of one checkout agree.
+    pub root: Option<&'o str>,
+    /// The client build replaces server functions with references; the server registers them.
+    pub client: bool,
+    /// Pass each function's name to the runtime, for devtools.
+    pub dev: bool,
+    /// `use server` by default.
+    pub directive: Option<&'o str>,
+    pub source_map: bool,
+    /// `registerServerReference`, used on the server.
+    pub register: Option<ImportOption<'o>>,
+    /// `createServerReference`, used on both sides.
+    pub create: Option<ImportOption<'o>>,
+}
+
+fn runtime_import<'o>(option: Option<&ImportOption<'o>>, name: &'o str) -> RuntimeImport<'o> {
+    match option {
+        Some(option) => RuntimeImport {
+            default: option.default,
+            name: option.name.unwrap_or(name),
+            source: option.source,
+        },
+        None => RuntimeImport {
+            default: false,
+            name,
+            source: SERVER_RUNTIME,
+        },
+    }
+}
+
+/// The `"use server"` pass on its own (`transformDirectives`): extraction, then, on the client,
+/// removal of what only the extracted functions used.
+pub fn transform_directives(
+    source: &str,
+    options: &DirectivesOptions<'_>,
+) -> Result<Output, Diagnostic> {
+    let Some(filename) = options.filename else {
+        return Err(Diagnostic::error(
+            "solid/configuration",
+            solid_kernel::Span::default(),
+            "transformDirectives requires a `filename` option (function IDs hash the file path)",
+        ));
+    };
+    let directive = options.directive.unwrap_or("use server");
+    let relative = solid_kernel::location::relative_path(options.root, filename);
+    let pass = ServerFns {
+        filename,
+        directive,
+        client: options.client,
+        dev: options.dev,
+        hash: format!("{:x}", solid_kernel::hash::xxhash32(relative.as_bytes(), 0)),
+        register: runtime_import(options.register.as_ref(), "registerServerReference"),
+        create: runtime_import(options.create.as_ref(), "createServerReference"),
+    };
+    // Only the runtime's own `broadcast` is checked: the default module, or the one an
+    // integration points the imports at.
+    let runtime_sources: Vec<&str> = std::iter::once(SERVER_RUNTIME)
+        .chain(options.register.iter().map(|option| option.source))
+        .chain(options.create.iter().map(|option| option.source))
+        .collect();
+    run(
+        source,
+        filename,
+        Run {
+            passes: &[&pass],
+            analysis: Options {
+                server: ServerOptions {
+                    directive,
+                    client: options.client,
+                    runtime_sources: &runtime_sources,
+                },
+                ..Options::default()
+            },
+            source_type: solid_syntax::lenient_source_type(filename),
+            source_map: options.source_map,
+            when_unchanged: WhenUnchanged::ReturnSource,
         },
     )
 }

@@ -37,6 +37,9 @@ pub const REBUILT: Exports = Exports {
     source_names: |code, options| {
         solidjs_compiler::rebuilt::transform_source_names(&code, options.as_ref())
     },
+    directives: |code, options| {
+        solidjs_compiler::rebuilt::transform_directives(&code, options.as_ref())
+    },
     ..LEGACY
 };
 

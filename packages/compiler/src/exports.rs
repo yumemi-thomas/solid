@@ -38,6 +38,19 @@ fn route(
     new: impl FnOnce() -> Result<TransformResult>,
     legacy: impl FnOnce() -> Result<TransformResult>,
 ) -> Result<TransformResult> {
+    route_with(export, filename, new, legacy, |a, b| {
+        a.code == b.code && a.map == b.map && a.css == b.css && a.css_hash == b.css_hash
+    })
+}
+
+/// [`route`] for any result type, compared with `same`.
+fn route_with<R>(
+    export: &str,
+    filename: Option<&str>,
+    new: impl FnOnce() -> Result<R>,
+    legacy: impl FnOnce() -> Result<R>,
+    same: impl FnOnce(&R, &R) -> bool,
+) -> Result<R> {
     match pipeline() {
         Pipeline::New => new(),
         Pipeline::Legacy => legacy(),
@@ -45,9 +58,7 @@ fn route(
             let rebuilt = new();
             let expected = legacy();
             let same = match (&rebuilt, &expected) {
-                (Ok(a), Ok(b)) => {
-                    a.code == b.code && a.map == b.map && a.css == b.css && a.css_hash == b.css_hash
-                }
+                (Ok(a), Ok(b)) => same(a, b),
                 (Err(a), Err(b)) => a.reason == b.reason,
                 _ => false,
             };
@@ -81,7 +92,42 @@ pub fn transform_directives(
     code: String,
     options: Option<TransformDirectivesOptions>,
 ) -> Result<TransformDirectivesResult> {
-    solid_legacy::transform_directives(code, options)
+    let filename = options.as_ref().and_then(|o| o.filename.clone());
+    route_with(
+        "transformDirectives",
+        filename.as_deref(),
+        || rebuilt::transform_directives(&code, options.as_ref()),
+        || solid_legacy::transform_directives(code.clone(), options.as_ref().map(clone_directives)),
+        |a, b| {
+            let functions = |result: &TransformDirectivesResult| {
+                result
+                    .functions
+                    .iter()
+                    .map(|f| (f.id.clone(), f.name.clone(), f.exports.clone()))
+                    .collect::<Vec<_>>()
+            };
+            a.code == b.code && a.map == b.map && a.valid == b.valid && functions(a) == functions(b)
+        },
+    )
+}
+
+fn clone_directives(options: &TransformDirectivesOptions) -> TransformDirectivesOptions {
+    let clone_import =
+        |option: &solid_legacy::DirectiveImportOption| solid_legacy::DirectiveImportOption {
+            kind: option.kind.clone(),
+            name: option.name.clone(),
+            source: option.source.clone(),
+        };
+    TransformDirectivesOptions {
+        filename: options.filename.clone(),
+        root: options.root.clone(),
+        mode: options.mode.clone(),
+        env: options.env.clone(),
+        directive: options.directive.clone(),
+        source_map: options.source_map,
+        register: options.register.as_ref().map(clone_import),
+        create: options.create.as_ref().map(clone_import),
+    }
 }
 
 /// The `lazy()` / `lazyModule()` module-URL pass — injects

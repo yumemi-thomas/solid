@@ -11,13 +11,16 @@ use solid_kernel::Diagnostics;
 use solid_semantic::{Facts, Needs};
 use solid_syntax::Module;
 
+pub(crate) mod dce;
 pub mod lazy;
 pub mod refresh;
 
 pub use lazy::Lazy;
+pub mod server_fns;
 pub mod source_names;
 
 pub use refresh::{Bundler, Refresh};
+pub use server_fns::{RuntimeImport, ServerFns, ServerFunction, ServerFunctions};
 pub use source_names::SourceNames;
 
 pub trait Pass {
@@ -30,6 +33,8 @@ pub struct PassCx<'a, 'f> {
     pub ast: AstBuilder<'a>,
     pub facts: &'f Facts,
     pub diagnostics: &'f mut Diagnostics,
+    /// What the server-function pass extracted, for the host's manifest.
+    pub server_functions: ServerFunctions,
     changed: bool,
 }
 
@@ -43,6 +48,7 @@ impl<'a, 'f> PassCx<'a, 'f> {
             ast: AstBuilder::new(allocator),
             facts,
             diagnostics,
+            server_functions: ServerFunctions::default(),
             changed: false,
         }
     }
