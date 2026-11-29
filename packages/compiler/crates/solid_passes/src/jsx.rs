@@ -369,7 +369,9 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                     *value = self.wrapped(key, span, in_place);
                 }
             }
-            Some(Expression::ArrowFunctionExpression(arrow)) => {
+            Some(Expression::ArrowFunctionExpression(arrow))
+                if matches!(arrow.get_expression(), Some(Expression::JSXElement(_))) =>
+            {
                 let body = arrow.get_expression_mut().and_then(|body| self.take(body));
                 if let Some(built) = body {
                     debug_assert!(matches!(built.site, RootSite::ArrowClassField { .. }));

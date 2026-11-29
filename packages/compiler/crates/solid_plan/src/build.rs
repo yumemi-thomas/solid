@@ -48,6 +48,7 @@ pub fn build(
         stack: Vec::new(),
         stack_functions: Vec::new(),
         functions: 0,
+        class_arrow_fragments: Default::default(),
         error: None,
     };
     builder.visit_program(&module.program);
@@ -74,6 +75,8 @@ pub(crate) struct Builder<'f, 'm> {
     stack_functions: Vec<u32>,
     /// How many non-arrow functions the walk is inside.
     functions: u32,
+    /// The fragment bodies of class property arrows.
+    class_arrow_fragments: rustc_hash::FxHashSet<NodeId>,
     error: Option<Unsupported>,
 }
 
@@ -169,15 +172,6 @@ impl Builder<'_, '_> {
         plan: Result<PlanNode, Unsupported>,
         site: RootSite,
     ) {
-        let plan = plan.and_then(|plan| {
-            // Legacy lowers a class arrow's fragment body after the class, out of source order.
-            if matches!(plan, PlanNode::Fragment(_))
-                && matches!(site, RootSite::ArrowClassField { .. })
-            {
-                return Err(Unsupported::new(span, "fragment class arrow"));
-            }
-            Ok(plan)
-        });
         match plan {
             Ok(plan) => {
                 let parent = self.stack.last().copied();
@@ -250,12 +244,13 @@ impl Builder<'_, '_> {
 
     /// Records the `this` sites a root that owns its `this` replaces.
     fn this_sites(&mut self, key: RootKey, visit: impl FnOnce(&mut ThisSites<'_>)) {
+        let Some(root) = self.plans.roots.get(&key) else {
+            return;
+        };
+        // Most roots never spell `this`.
         if self.error.is_some()
-            || !self
-                .plans
-                .roots
-                .get(&key)
-                .is_some_and(|root| root.this_owner == key)
+            || root.this_owner != key
+            || !self.source[root.span.start as usize..root.span.end as usize].contains("this")
         {
             return;
         }
@@ -270,6 +265,14 @@ impl Builder<'_, '_> {
         };
         visit(&mut sites);
         if sites.found {
+            // Legacy replaces this body's `this` while the class field is read, with no function
+            // around, and never declares the capture.
+            if let RootKey::Jsx(node) = key
+                && self.class_arrow_fragments.contains(&node)
+            {
+                let span = self.plans.roots[&key].span;
+                return self.fail(Unsupported::new(span, "this in a fragment class arrow"));
+            }
             self.plans.this_capturers.insert(key);
         }
     }
@@ -368,6 +371,7 @@ impl Builder<'_, '_> {
         let mut flags = ElementFlags::default();
         let mut attrs = Vec::with_capacity(opening.attributes.len());
         let mut xmlns = None;
+        let mut children_attribute: Option<&JSXAttribute<'_>> = None;
         // With a spread, every attribute but `ref` is a prop of the one value `spread` applies.
         let mut spread = opening
             .attributes
@@ -424,8 +428,26 @@ impl Builder<'_, '_> {
             if is_removed_attribute(&name) {
                 return Err(Unsupported::new(attribute.span, "removed 1.x attribute"));
             }
-            if name == "children" && spread.is_none() {
-                return Err(Unsupported::new(attribute.span, "children attribute"));
+            // Without a spread, the last `children` attribute (unless a later `textContent`
+            // resets it) is the child of an element without JSX children; it is never written.
+            if spread.is_none() && matches!(&attribute.name, JSXAttributeName::Identifier(_)) {
+                if name == "children" {
+                    match &attribute.value {
+                        Some(JSXAttributeValue::ExpressionContainer(container))
+                            if container.expression.as_expression().is_some() =>
+                        {
+                            children_attribute = Some(attribute);
+                        }
+                        Some(JSXAttributeValue::StringLiteral(_)) => {
+                            children_attribute = Some(attribute);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                if name == "textContent" {
+                    children_attribute = None;
+                }
             }
             if name == "xmlns" && xmlns.is_none() {
                 xmlns = string_value(attribute.value.as_ref());
@@ -532,9 +554,23 @@ impl Builder<'_, '_> {
         if tag.contains('-') {
             flags.custom_element = true;
         }
-        flags.has_jsx_children = !element.children.is_empty();
+        let promoted = match children_attribute {
+            Some(attribute)
+                if element.children.is_empty() && !crate::dom::is_void_element(&tag) =>
+            {
+                Some(self.children_attribute(attribute)?)
+            }
+            _ => None,
+        };
+        flags.has_jsx_children = !element.children.is_empty() || promoted.is_some();
         flags.several_children = significant_children(&element.children) > 1;
-        let mut children = Vec::with_capacity(element.children.len());
+        let mut children = Vec::with_capacity(element.children.len() + 1);
+        let children_source = if let Some(child) = promoted {
+            children.push(PlanNode::Insert(child));
+            ChildrenSource::ChildrenAttribute
+        } else {
+            ChildrenSource::Jsx
+        };
         for (index, child) in element.children.iter().enumerate() {
             match child {
                 JSXChild::Text(text) => {
@@ -595,10 +631,40 @@ impl Builder<'_, '_> {
             attrs,
             spread,
             children,
-            children_source: ChildrenSource::Jsx,
+            children_source,
             flags,
             xmlns,
         })
+    }
+
+    /// A `children` attribute as the element's child: its expression as a hole, a string as
+    /// the static text it is, as written.
+    fn children_attribute(&self, attribute: &JSXAttribute<'_>) -> Result<Insert, Unsupported> {
+        match &attribute.value {
+            Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                let expression = container.expression.as_expression().expect("checked");
+                self.hole(container, expression, false)
+            }
+            Some(JSXAttributeValue::StringLiteral(literal)) => {
+                let text = literal
+                    .value
+                    .as_str()
+                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                let value = StaticValue::String(text.to_owned());
+                Ok(Insert {
+                    value: PlanExpr::Folded(value.clone()),
+                    kind: InsertKind::Static,
+                    span: literal.span,
+                    folded: Some(value),
+                    literal: true,
+                    follows_expression: false,
+                    spread: false,
+                    function: false,
+                    hole: Hole::Raw,
+                })
+            }
+            _ => unreachable!("only promoted with a value"),
+        }
     }
 
     /// An attribute of an element with a spread: a prop of the spread's value, or a `ref` slot
@@ -1487,22 +1553,21 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
         let site = match value {
             Expression::JSXElement(element) => Some((element.node_id(), false)),
             Expression::JSXFragment(fragment) => Some((fragment.node_id(), false)),
+            // Any other expression body (a fragment included) is left for the deferred walk
+            // after the class statement, which lowers its roots in place.
             Expression::ArrowFunctionExpression(arrow) if arrow.is_expression() => {
+                if let Some(Expression::JSXFragment(fragment)) = arrow.get_expression() {
+                    self.class_arrow_fragments.insert(fragment.node_id());
+                }
+                if !matches!(arrow.get_expression(), Some(Expression::JSXElement(_)))
+                    && contains_jsx(|find| find.visit_arrow_function_expression(arrow))
+                {
+                    self.plans.deferred_class_arrows = true;
+                }
                 match arrow.get_expression() {
                     Some(Expression::JSXElement(element)) => Some((element.node_id(), true)),
-                    Some(Expression::JSXFragment(fragment)) => Some((fragment.node_id(), true)),
                     _ => None,
                 }
-                .or_else(|| {
-                    // Any other expression body is lowered after the class statement.
-                    if contains_jsx(|find| find.visit_arrow_function_expression(arrow)) {
-                        self.fail(Unsupported::new(
-                            arrow.span,
-                            "JSX in a class property arrow",
-                        ));
-                    }
-                    None
-                })
                 .inspect(|_| {
                     if contains_jsx(|find| find.visit_formal_parameters(&arrow.params)) {
                         self.fail(Unsupported::new(

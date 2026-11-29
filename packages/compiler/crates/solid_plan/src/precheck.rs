@@ -1,7 +1,7 @@
 //! A syntactic pass that finds, before any analysis, the constructs [`build`](crate::build)
-//! rejects whatever the facts say: removed 1.x attributes, and `children` without a spread, on
-//! native elements, JSX attribute values, coverage pragmas, and the positions legacy reaches out of source order, in every root,
-//! nested ones included. A module that holds one costs a parse and this walk, not an analysis.
+//! rejects whatever the facts say: removed 1.x attributes on native elements, JSX attribute
+//! values, coverage pragmas, and the positions legacy reaches out of source order, in every
+//! root, nested ones included. A module that holds one costs a parse and this walk, not an analysis.
 //!
 //! It only ever rejects what the builder rejects too (the builder checks everything again), so
 //! it changes no outcome, only how fast the refusal comes.
@@ -62,12 +62,7 @@ impl Precheck<'_> {
                 JSXAttributeItem::Attribute(attribute) => {
                     if !component {
                         let removed = match &attribute.name {
-                            JSXAttributeName::Identifier(name) => {
-                                if name.name == "children" && !spread {
-                                    return self.fail(attribute.span, "children attribute");
-                                }
-                                name.name == "classList"
-                            }
+                            JSXAttributeName::Identifier(name) => name.name == "classList",
                             JSXAttributeName::NamespacedName(name) => matches!(
                                 name.namespace.name.as_str(),
                                 "on" | "oncapture" | "attr" | "bool" | "use"
@@ -198,19 +193,6 @@ impl<'a> Visit<'a> for Precheck<'_> {
         }
         if find.jsx {
             return self.fail(property.span, "JSX in a class property key");
-        }
-        if let Some(Expression::ArrowFunctionExpression(arrow)) = &property.value
-            && arrow.is_expression()
-            && !matches!(
-                arrow.get_expression(),
-                Some(Expression::JSXElement(_) | Expression::JSXFragment(_))
-            )
-        {
-            let mut find = Find::default();
-            find.visit_arrow_function_expression(arrow);
-            if find.jsx {
-                return self.fail(arrow.span, "JSX in a class property arrow");
-            }
         }
         oxc_ast_visit::walk::walk_property_definition(self, property);
     }

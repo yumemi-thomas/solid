@@ -8,24 +8,42 @@ pub enum State {
 }
 
 pub fn dom_with_state(tag: &str, name: &str) -> Option<State> {
-    match tag.to_ascii_uppercase().as_str() {
-        "INPUT" => match name {
+    // Only these names are stateful anywhere; most attributes stop here.
+    if !matches!(
+        name,
+        "value"
+            | "checked"
+            | "selected"
+            | "muted"
+            | "defaultValue"
+            | "defaultChecked"
+            | "defaultSelected"
+            | "defaultMuted"
+    ) || !(4..=8).contains(&tag.len())
+    {
+        return None;
+    }
+    let mut upper = [0u8; 8];
+    upper[..tag.len()].copy_from_slice(tag.as_bytes());
+    upper.make_ascii_uppercase();
+    match &upper[..tag.len()] {
+        b"INPUT" => match name {
             "value" | "checked" => Some(State::Stateful),
             "defaultValue" | "defaultChecked" => Some(State::Locked),
             _ => None,
         },
-        "SELECT" => (name == "value").then_some(State::Stateful),
-        "OPTION" => match name {
+        b"SELECT" => (name == "value").then_some(State::Stateful),
+        b"OPTION" => match name {
             "value" | "selected" => Some(State::Stateful),
             "defaultSelected" => Some(State::Locked),
             _ => None,
         },
-        "TEXTAREA" => match name {
+        b"TEXTAREA" => match name {
             "value" => Some(State::Stateful),
             "defaultValue" => Some(State::Locked),
             _ => None,
         },
-        "VIDEO" | "AUDIO" => match name {
+        b"VIDEO" | b"AUDIO" => match name {
             "muted" => Some(State::Stateful),
             "defaultMuted" => Some(State::Locked),
             _ => None,
@@ -42,4 +60,25 @@ pub(crate) fn stateful_beside_default(tag: &str, name: &str, has: impl Fn(&str) 
     }
     let default = format!("default{}{}", name[..1].to_uppercase(), &name[1..]);
     dom_with_state(tag, &default).is_some() && has(&default)
+}
+
+/// An HTML element with no content or closing tag.
+pub fn is_void_element(tag: &str) -> bool {
+    matches!(
+        tag,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
 }

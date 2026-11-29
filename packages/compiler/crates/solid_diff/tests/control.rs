@@ -432,6 +432,7 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-attrs-object-nested-fold.tsx",
         "dom-attrs-spreads.tsx",
         "dom-this.tsx",
+        "dom-small-forms.tsx",
         "dom-components-children.tsx",
         "dom-components-in-elements.tsx",
         "dom-fragments.tsx",
@@ -510,6 +511,10 @@ fn rebuilt_transform_falls_back_per_module() {
         ("dom-attrs-object-method.tsx", "object method attribute"),
         ("dom-this-ref.tsx", "this as a ref or handler"),
         (
+            "dom-this-fragment-arrow.tsx",
+            "this in a fragment class arrow",
+        ),
+        (
             "dom-this-computed-key.tsx",
             "function in a computed method key",
         ),
@@ -571,7 +576,7 @@ fn precheck_refuses_only_what_the_builder_refuses() {
     eprintln!("precheck refused {refused}");
     // The floor falls as the builder learns what the precheck used to refuse; it only keeps
     // the check from passing on nothing.
-    assert!(refused > 30, "only {refused} refused");
+    assert!(refused > 15, "only {refused} refused");
 }
 
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their

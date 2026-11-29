@@ -840,9 +840,11 @@ fn evaluable_identifiers<'n, 'a>(
         Expression::ParenthesizedExpression(parenthesized) => {
             evaluable_identifiers(&parenthesized.expression, out);
         }
-        // A `ref` looks through `!` and `as` to its target.
+        // A `ref` looks through `!` and `as` to its target (a component's through `satisfies`
+        // too).
         Expression::TSNonNullExpression(inner) => evaluable_identifiers(&inner.expression, out),
         Expression::TSAsExpression(inner) => evaluable_identifiers(&inner.expression, out),
+        Expression::TSSatisfiesExpression(inner) => evaluable_identifiers(&inner.expression, out),
         Expression::TemplateLiteral(template) => {
             for expression in &template.expressions {
                 evaluable_identifiers(expression, out);

@@ -868,14 +868,20 @@ fn special_case_properties(
     plans: &mut [PlannedAttribute<'_>],
     span: Span,
 ) -> Result<(), Refusal> {
-    let upper = tag.to_ascii_uppercase();
-    let properties: &[&str] = match upper.as_str() {
-        "INPUT" => &["value", "defaultValue", "checked", "defaultChecked"],
-        "SELECT" => &["value"],
-        "OPTION" => &["value", "selected", "defaultSelected"],
-        "TEXTAREA" => &["value", "defaultValue"],
-        "VIDEO" | "AUDIO" => &["muted", "defaultMuted"],
-        _ => return Ok(()),
+    let is = |name: &str| tag.eq_ignore_ascii_case(name);
+    let textarea = is("textarea");
+    let properties: &[&str] = if is("input") {
+        &["value", "defaultValue", "checked", "defaultChecked"]
+    } else if is("select") {
+        &["value"]
+    } else if is("option") {
+        &["value", "selected", "defaultSelected"]
+    } else if textarea {
+        &["value", "defaultValue"]
+    } else if is("video") || is("audio") {
+        &["muted", "defaultMuted"]
+    } else {
+        return Ok(());
     };
     let present: Vec<(&str, usize)> = properties
         .iter()
@@ -899,7 +905,7 @@ fn special_case_properties(
         let is_default =
             property.contains("default") || !present.iter().any(|(other, _)| *other == default_key);
         let attribute = property.replace("default", "").to_lowercase();
-        if is_default && upper == "TEXTAREA" && attribute == "value" && !null && literal {
+        if is_default && textarea && attribute == "value" && !null && literal {
             return Err(Unsupported::new(span, "textarea value").into());
         }
         if is_default && literal {

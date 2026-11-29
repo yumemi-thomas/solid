@@ -7,7 +7,7 @@ use oxc_span::{GetSpan, Span};
 use solid_semantic::Shadowing;
 
 use crate::build::{Builder, is_condition_shape, is_plain_zero_arg_call};
-use crate::text::{decode_jsx_attribute_entities, trim_jsx_text};
+use crate::text::{decode_html_entities, decode_jsx_attribute_entities, trim_jsx_text};
 use crate::{
     Callee, Component, ComponentChild, ComponentRef, ExprRef, Fragment, FragmentChild, Hole,
     PlanNode, PropEntry, PropForm, Unsupported,
@@ -25,12 +25,6 @@ pub(crate) fn is_component_tag(name: &JSXElementName<'_>) -> bool {
             .is_some_and(|first| first.is_ascii_uppercase() || first == '_' || first == '$'),
         JSXElementName::MemberExpression(_) | JSXElementName::ThisExpression(_) => true,
     }
-}
-
-/// Full HTML entity decoding (named, numeric and the semicolon-less legacy forms), as the
-/// transform decodes component and fragment text.
-fn decode_html_entities(value: &str) -> String {
-    htmlize::unescape(value).into_owned()
 }
 
 impl Builder<'_, '_> {
@@ -327,9 +321,9 @@ impl Builder<'_, '_> {
                     }
                     None => planned.push(ComponentChild::Node(self.node(element, false)?)),
                 },
-                JSXChild::Fragment(fragment) => {
-                    let fragment = self.fragment(fragment)?;
-                    if splits_a_written_call(&fragment) {
+                JSXChild::Fragment(source) => {
+                    let fragment = self.fragment(source)?;
+                    if splits_a_written_call(&fragment) && writes_an_arrow_call(source) {
                         return Err(Unsupported::new(
                             fragment.span,
                             "fragment of a called arrow",
@@ -477,6 +471,26 @@ pub(crate) fn is_zero_arg_arrow_call(expression: &Expression<'_>) -> bool {
         && !call.optional
         && matches!(&call.callee, Expression::ArrowFunctionExpression(arrow)
             if arrow.params.items.is_empty() && arrow.params.rest.is_none() && !arrow.r#async)
+}
+
+/// Whether a fragment's one significant child is a written zero-argument arrow call (through
+/// nested fragments): legacy splits it as if it had built that call.
+fn writes_an_arrow_call(fragment: &JSXFragment<'_>) -> bool {
+    let mut significant = fragment.children.iter().filter(|child| match child {
+        JSXChild::Text(text) => !trim_jsx_text(&text.value).is_empty(),
+        JSXChild::ExpressionContainer(container) => {
+            !matches!(container.expression, JSXExpression::EmptyExpression(_))
+        }
+        JSXChild::Element(_) | JSXChild::Fragment(_) | JSXChild::Spread(_) => true,
+    });
+    match (significant.next(), significant.next()) {
+        (Some(JSXChild::ExpressionContainer(container)), None) => container
+            .expression
+            .as_expression()
+            .is_some_and(is_zero_arg_arrow_call),
+        (Some(JSXChild::Fragment(inner)), None) => writes_an_arrow_call(inner),
+        _ => false,
+    }
 }
 
 /// Whether a component's fragment child lowers to one value written as it is. Legacy splits a

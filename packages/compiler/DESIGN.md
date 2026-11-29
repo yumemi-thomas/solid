@@ -303,6 +303,11 @@ root's value, or in a class field arrow). The builder writes each captured `this
 as expressions are moved, and the `jsx` pass places the statements. Refused: a bare `this` as a
 ref or handler value (legacy reads the `_self$` it wrote there as a binding).
 
+**Children from attributes** (as built): without a spread, the last `children` attribute of
+an element with no JSX children (a later `textContent` resets it; void elements keep none) is
+planned as its one child (`ChildrenSource::ChildrenAttribute`) and never written. A textarea's
+literal default value, which legacy moves into its content the same way, is still refused.
+
 **Spreads on native elements** (as built) make every attribute but `ref` a prop of one value
 (`Spread`: sources in a `SpreadForm`, props with their values as written); the DOM emitter
 writes it as `spread(el, props, skipChildren)`, renames stateful `prop:` keys and wraps a

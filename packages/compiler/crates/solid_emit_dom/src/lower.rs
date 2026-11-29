@@ -238,7 +238,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         let last = find_last_element(children);
         // Two or more holes: each gets its own truthy marker (solidjs/solid#2830).
         let per_slot = slot_count(children) > 1;
-        let dropped = leading_line_break(&element.tag, children, element)?;
+        let dropped = leading_line_break(&element.tag, children);
         self.dropped = dropped;
         if dropped > 0 {
             template.push_both("\n");
@@ -782,7 +782,7 @@ impl DomEmitter<'_> {
             let child_context = self.child_close_context(tag, context);
             let children = &element.children;
             let last = find_last_element(children);
-            let dropped = leading_line_break(tag, children, element)?;
+            let dropped = leading_line_break(tag, children);
             if dropped > 0 {
                 template.push_both("\n");
             }
@@ -889,13 +889,9 @@ fn push_close(html: &mut String, tag: &str) {
 
 /// How many leading children a `<pre>` or `<listing>` drops: a leading run of text that is
 /// exactly one line break, which the HTML parser would eat (the template writes `\n` instead).
-fn leading_line_break(
-    tag: &str,
-    children: &[PlanNode],
-    element: &Element,
-) -> Result<usize, Refusal> {
+fn leading_line_break(tag: &str, children: &[PlanNode]) -> usize {
     if !matches!(tag, "pre" | "listing") {
-        return Ok(0);
+        return 0;
     }
     let mut html = String::new();
     let mut count = 0;
@@ -919,11 +915,13 @@ fn leading_line_break(
         count += 1;
     }
     let html = html.replace("\r\n", "\n").replace('\r', "\n");
-    if html.contains('&') {
-        // Deciding needs the HTML entity table.
-        return Err(Unsupported::new(element.span, "entity in a leading pre line").into());
-    }
-    Ok(if html == "\n" { count } else { 0 })
+    // The parser drops the line break the text decodes to.
+    let line_break = if html.contains('&') {
+        solid_plan::text::decode_html_entities(&html) == "\n"
+    } else {
+        html == "\n"
+    };
+    if line_break { count } else { 0 }
 }
 
 /// The owner tag a template-root SVG or MathML element is parsed under, by tag or `xmlns`.

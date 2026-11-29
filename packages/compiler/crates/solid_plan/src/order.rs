@@ -193,8 +193,12 @@ pub fn traverse<L: Lower>(
 ) -> Result<EmitOrder, L::Error> {
     // With no root inside another, the transform walk lowers every root, in document order,
     // and the deferred walks find nothing (the plan refuses JSX where the transform walk does
-    // not reach it); a `this` capture needs the walk's functions.
-    if plans.roots.len() == plans.top_level.len() && plans.this_capturers.is_empty() {
+    // not reach it, except a class property arrow's body); a `this` capture needs the walk's
+    // functions.
+    if plans.roots.len() == plans.top_level.len()
+        && plans.this_capturers.is_empty()
+        && !plans.deferred_class_arrows
+    {
         for &key in &plans.top_level {
             lower.lower(key, false)?;
         }
@@ -948,12 +952,15 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             return;
         }
         if let Expression::ArrowFunctionExpression(arrow) = value
-            && let Some(Expression::JSXElement(element)) = arrow.get_expression()
+            && let Some(body) = arrow.get_expression()
         {
-            let jsx = Jsx::Element(element);
-            if self.lower_root(jsx, Placement::ArrowBody).is_some() {
-                self.arrow_bodies.insert(arrow.node_id(), jsx.key());
+            if let Expression::JSXElement(element) = body {
+                let jsx = Jsx::Element(element);
+                if self.lower_root(jsx, Placement::ArrowBody).is_some() {
+                    self.arrow_bodies.insert(arrow.node_id(), jsx.key());
+                }
             }
+            // Any other expression body waits for the deferred walk after the class.
             return;
         }
         self.walk_expression(value, false);

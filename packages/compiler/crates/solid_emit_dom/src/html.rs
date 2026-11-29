@@ -1,25 +1,7 @@
 //! HTML knowledge the DOM templates need: void and namespaced elements, which closing tags the
 //! parser implies, and escaping.
 
-pub(crate) fn is_void_element(tag: &str) -> bool {
-    matches!(
-        tag,
-        "area"
-            | "base"
-            | "br"
-            | "col"
-            | "embed"
-            | "hr"
-            | "img"
-            | "input"
-            | "link"
-            | "meta"
-            | "param"
-            | "source"
-            | "track"
-            | "wbr"
-    )
-}
+pub(crate) use solid_plan::dom::is_void_element;
 
 /// Properties that hold an element's content: never template attributes.
 pub(crate) fn is_child_property(name: &str) -> bool {

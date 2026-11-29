@@ -191,8 +191,8 @@ fn anything_dynamic_is_unsupported() {
         "coverage pragma"
     );
     assert_eq!(
-        reason("class K { x = () => <></>; }"),
-        "fragment class arrow"
+        reason("class K { x = () => <>{this.y}</>; }"),
+        "this in a fragment class arrow"
     );
     assert_eq!(
         reason("function f() { return <p onClick={[this, 1]} />; }"),
@@ -215,11 +215,7 @@ fn anything_dynamic_is_unsupported() {
         "removed 1.x attribute"
     );
     assert_eq!(
-        reason("const a = <p children=\"x\" />;"),
-        "children attribute"
-    );
-    assert_eq!(
-        reason("class K { x = () => use(<p />); }"),
+        reason("class K { x = (a = <p />) => <b />; }"),
         "JSX in a class property arrow"
     );
     assert_eq!(

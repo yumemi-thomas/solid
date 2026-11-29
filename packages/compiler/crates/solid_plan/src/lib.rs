@@ -70,6 +70,9 @@ pub struct Plans {
     /// The roots whose pre-pass captures `this`: where the traversal allocates and places
     /// `_self$`.
     pub this_capturers: rustc_hash::FxHashSet<RootKey>,
+    /// A class property arrow's expression body (not an element) holds JSX, which legacy lowers
+    /// after the class statement, out of document order.
+    pub deferred_class_arrows: bool,
 }
 
 impl Plans {
