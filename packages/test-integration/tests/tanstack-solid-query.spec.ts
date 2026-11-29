@@ -227,9 +227,13 @@ function locateCompilerBinding(): string {
   // A binding older than the compiler's sources would silently gate the
   // release on the previous compiler — the exact failure this gate exists
   // to catch. (CI builds it in the release job; this guards local runs.)
-  if (statSync(found).mtimeMs < newestMtime(join(compilerDir, "src"))) {
+  const newestSource = Math.max(
+    newestMtime(join(compilerDir, "src")),
+    newestMtime(join(compilerDir, "crates"))
+  );
+  if (statSync(found).mtimeMs < newestSource) {
     throw new Error(
-      `${found} is older than packages/compiler/src. Rebuild with \`pnpm --filter @solidjs/compiler run build\`.`
+      `${found} is older than the compiler's Rust sources. Rebuild with \`pnpm --filter @solidjs/compiler run build\`.`
     );
   }
   return found;

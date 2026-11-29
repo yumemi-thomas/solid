@@ -11,7 +11,7 @@ import type { NodePath } from "@babel/traverse";
  * generate (a custom renderer's `setProp` owns its own naming), and every
  * other namespace — `prop:`, `xlink:`, `xml:`, `xmlns:`, `svg:`, … — still
  * compiles as before. The message text is mirrored in the native compiler
- * (`packages/compiler/src/shared/removed.rs`); keep the two in sync.
+ * (`packages/compiler/crates/solid_legacy/src/shared/removed.rs`); keep the two in sync.
  */
 export function removedAttributeMessage(tagName: string, key: string): string | undefined {
   if (key === "classList") {

@@ -311,7 +311,7 @@ of three times (a change in `solidjs/solid-vite-plugin`, after this lands).
 
 ## Migration
 
-New crates are built beside the current `src/`. Each step ends with the corpus at zero moves.
+New crates are built beside `crates/solid_legacy` (today's code, moved unchanged). Each step ends with the corpus at zero moves.
 
 1. **Gates** (done, local): corpus, ledger, benchmarks.
 2. **Base**: `solid_kernel`, `solid_syntax` (TSX only), `solid_semantic` with `scoping`, `imports`,
@@ -320,7 +320,7 @@ New crates are built beside the current `src/`. Each step ends with the corpus a
    exports switch to it one at a time.
 4. **JSX DOM**: `solid_plan` and `DomEmitter`. `transform` with `generate: "dom"` switches.
 5. **SSR, universal, dynamic.**
-6. **TSRX** lowered directly; then the old `src/` is deleted.
+6. **TSRX** lowered directly; then `crates/solid_legacy` is deleted.
 
 Output changes we want (template order, the `xmlns` spread prop, unused SSR `var`s) are separate
 ledger commits after the step that makes them easy, never inside a step.
