@@ -163,7 +163,20 @@ fn compare_input(
         // Node ids are final only after analysis: semantic renumbers what the parser assigned.
         let mut index = SpanIndex(FxHashMap::default());
         index.visit_program(&module.program);
-        let planned = planned_answers(&module.program, &facts);
+        let dom_elements = match *mode {
+            "dom" | "dom-hydratable" | "dom/static-marker" => Some(None),
+            "dynamic" => Some(options.renderers.as_ref().map(|renderers| {
+                renderers
+                    .iter()
+                    .flat_map(|renderer| renderer.elements.clone())
+                    .collect::<Vec<_>>()
+            })),
+            _ => None,
+        };
+        let mut planned = planned_answers(&module.program, &facts, dom_elements.as_ref());
+        if dom_elements.is_some() {
+            folded_answers(&module, marker, &index, &mut planned);
+        }
         let options = TransformOptions {
             filename: Some(input.filename.clone()),
             ..clone(options)
@@ -204,8 +217,11 @@ fn compare_input(
                 .filter(|(planned_kind, _)| *planned_kind == kind)
                 .map(|(_, dynamic)| dynamic.is_dynamic(check_tags, true))
                 .collect();
+            // A style object the DOM splits is asked about with its static keys gone: a node
+            // at the source object's span, which the plan answers.
+            let split = kind == AstType::ObjectExpression && !plan.is_empty();
             match answer {
-                _ if rewritten && !plan.is_empty() => {
+                _ if (rewritten || split) && !plan.is_empty() => {
                     if plan.contains(&legacy) {
                         report.planned += 1;
                     } else {
@@ -231,17 +247,95 @@ fn compare_input(
 }
 
 /// The plan's answers about the nodes `lowerShow` produces, by span: the ternary, the
-/// consequent and wrapping fragments, and `void 0`.
+/// consequent and wrapping fragments, and `void 0`; and, in the DOM (on `dom_elements`, every
+/// native element when `None`), about what is left of a spread-free `style` object once its
+/// static keys are split out: its computed and unnamed keys, reading what they read.
 fn planned_answers(
     program: &oxc_ast::ast::Program<'_>,
     facts: &solid_semantic::Facts,
+    dom_elements: Option<&Option<Vec<String>>>,
 ) -> FxHashMap<(u32, u32), Vec<(AstType, solid_semantic::Dynamic)>> {
     struct Shows<'f> {
         facts: &'f solid_semantic::Facts,
+        dom_elements: Option<&'f Option<Vec<String>>>,
         answers: FxHashMap<(u32, u32), Vec<(AstType, solid_semantic::Dynamic)>>,
+    }
+    impl Shows<'_> {
+        fn split_style(&mut self, element: &oxc_ast::ast::JSXElement<'_>) {
+            use oxc_ast::ast::*;
+            let Some(dom_elements) = self.dom_elements else {
+                return;
+            };
+            let JSXElementName::Identifier(tag) = &element.opening_element.name else {
+                return;
+            };
+            if dom_elements
+                .as_ref()
+                .is_some_and(|tags| !tags.iter().any(|t| t == tag.name.as_str()))
+                || element
+                    .opening_element
+                    .attributes
+                    .iter()
+                    .any(|item| matches!(item, JSXAttributeItem::SpreadAttribute(_)))
+            {
+                return;
+            }
+            for item in &element.opening_element.attributes {
+                let JSXAttributeItem::Attribute(attribute) = item else {
+                    continue;
+                };
+                let (
+                    JSXAttributeName::Identifier(name),
+                    Some(JSXAttributeValue::ExpressionContainer(container)),
+                ) = (&attribute.name, &attribute.value)
+                else {
+                    continue;
+                };
+                let JSXExpression::ObjectExpression(object) = &container.expression else {
+                    continue;
+                };
+                if name.name != "style"
+                    || object
+                        .properties
+                        .iter()
+                        .any(|p| matches!(p, ObjectPropertyKind::SpreadProperty(_)))
+                {
+                    continue;
+                }
+                let jsx = self.facts.jsx();
+                let mut left = solid_semantic::Dynamic::default();
+                for property in &object.properties {
+                    let ObjectPropertyKind::ObjectProperty(property) = property else {
+                        continue;
+                    };
+                    let named = matches!(
+                        property.key,
+                        PropertyKey::StaticIdentifier(_) | PropertyKey::StaticNumericLiteral(_)
+                    ) || matches!(&property.key, PropertyKey::StaticStringLiteral(s) if s.value.as_str().is_some());
+                    if named {
+                        continue;
+                    }
+                    let mut parts = vec![property.value.node_id()];
+                    if let Some(key) = property.key.as_expression() {
+                        parts.push(key.node_id());
+                    }
+                    for part in parts {
+                        if let Some(dynamic) = jsx.get(part) {
+                            left.with_tags |= dynamic.with_tags;
+                            left.without_tags |= dynamic.without_tags;
+                        }
+                    }
+                }
+                self.answers
+                    .entry((object.span.start, object.span.end))
+                    .or_default()
+                    .push((AstType::ObjectExpression, left));
+            }
+        }
     }
     impl<'a> Visit<'a> for Shows<'_> {
         fn visit_jsx_element(&mut self, element: &oxc_ast::ast::JSXElement<'a>) {
+            self.split_style(element);
             if let Some(lowering) = self.facts.show().get(element.node_id())
                 && let Some(dynamics) =
                     solid_plan::show::dynamics(self.facts.jsx(), element, lowering)
@@ -265,10 +359,125 @@ fn planned_answers(
     }
     let mut shows = Shows {
         facts,
+        dom_elements,
         answers: FxHashMap::default(),
     };
     shows.visit_program(program);
     shows.answers
+}
+
+/// The plan's answers about the values the DOM writes at runtime from what it decided at
+/// compile time: a string attribute or a bare one (a literal at the attribute's span), and a
+/// confident value folded in place (a literal at the expression's span). None reads anything.
+fn folded_answers(
+    module: &solid_syntax::Module<'_>,
+    marker: &str,
+    index: &SpanIndex,
+    answers: &mut FxHashMap<(u32, u32), Vec<(AstType, solid_semantic::Dynamic)>>,
+) {
+    use solid_plan::{AttrSlot, ComponentChild, Confident, FragmentChild, InlineValue, PlanNode};
+    let built_ins = solid_compile::DEFAULT_BUILT_INS;
+    let facts = analyze(
+        module,
+        Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
+        &Options {
+            static_marker: marker,
+            built_ins: &built_ins,
+            lower_show: Some("@solidjs/web"),
+            ..Options::default()
+        },
+    );
+    let owned = solid_compile::default_built_ins();
+    let options = solid_plan::PlanOptions {
+        wrap_conditionals: true,
+        built_ins: &owned,
+        lower_show: Some("@solidjs/web"),
+    };
+    let Ok(plans) = solid_plan::build(module, &facts, &options) else {
+        return;
+    };
+    let spans: FxHashMap<NodeId, (u32, u32)> = index
+        .0
+        .iter()
+        .flat_map(|(span, nodes)| nodes.iter().map(move |(id, _)| (*id, *span)))
+        .collect();
+    let literal = |value: &Confident| match value {
+        Confident::Str(_) => AstType::StringLiteral,
+        Confident::Num(_) => AstType::NumericLiteral,
+        Confident::Bool(_) => AstType::BooleanLiteral,
+    };
+    let mut add = |span: (u32, u32), kind: AstType| {
+        answers
+            .entry(span)
+            .or_default()
+            .push((kind, solid_semantic::Dynamic::default()));
+    };
+    let mut stack: Vec<&PlanNode> = plans.roots.values().map(|root| &root.node).collect();
+    while let Some(node) = stack.pop() {
+        match node {
+            PlanNode::Element(element) => {
+                for slot in &element.attrs {
+                    match slot {
+                        AttrSlot::Inline {
+                            value,
+                            span,
+                            expression,
+                            ..
+                        } => match (value, expression) {
+                            (InlineValue::Text(_), _) => {
+                                add((span.start, span.end), AstType::StringLiteral)
+                            }
+                            (InlineValue::Bare, _) => {
+                                add((span.start, span.end), AstType::BooleanLiteral)
+                            }
+                            (InlineValue::Folded(value), Some((source, false))) => {
+                                if let Some(&span) = spans.get(&source.0) {
+                                    add(span, literal(value));
+                                }
+                            }
+                            (InlineValue::Folded(_), _) => {}
+                        },
+                        AttrSlot::Write {
+                            object,
+                            class_array,
+                            ..
+                        } => {
+                            let objects = object
+                                .iter()
+                                .map(|object| &**object)
+                                .chain(class_array.iter().map(|array| &array.object));
+                            for object in objects {
+                                for property in &object.properties {
+                                    if let (Some(fold), Some(&span)) =
+                                        (&property.fold, spans.get(&property.value.0))
+                                    {
+                                        add(span, literal(fold));
+                                    }
+                                }
+                            }
+                        }
+                        AttrSlot::Event { .. } | AttrSlot::Ref(_) => {}
+                    }
+                }
+                stack.extend(element.children.iter());
+            }
+            PlanNode::Component(component) => {
+                for child in &component.children {
+                    if let ComponentChild::Node(node) = child {
+                        stack.push(node);
+                    }
+                }
+            }
+            PlanNode::Fragment(fragment) => {
+                for child in &fragment.children {
+                    if let FragmentChild::Node(node) = child {
+                        stack.push(node);
+                    }
+                }
+            }
+            PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => {}
+        }
+    }
 }
 
 fn clone(options: &TransformOptions) -> TransformOptions {

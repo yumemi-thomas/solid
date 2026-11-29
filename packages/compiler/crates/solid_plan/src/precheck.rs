@@ -1,8 +1,8 @@
 //! A syntactic pass that finds, before any analysis, the constructs [`build`](crate::build)
-//! rejects whatever the facts say: spread and object attributes on native elements, JSX
-//! attribute values, the root's `this` (in an expression or a nested tag), coverage pragmas,
-//! and the positions legacy reaches out of source order, in every root, nested ones included. A module that holds one costs a parse and this
-//! walk, not an analysis.
+//! rejects whatever the facts say: spread, `children` and removed 1.x attributes on native
+//! elements, JSX attribute values, the root's `this` (in an expression or a nested tag),
+//! coverage pragmas, and the positions legacy reaches out of source order, in every root,
+//! nested ones included. A module that holds one costs a parse and this walk, not an analysis.
 //!
 //! It only ever rejects what the builder rejects too (the builder checks everything again), so
 //! it changes no outcome, only how fast the refusal comes.
@@ -52,7 +52,26 @@ impl Precheck<'_> {
         }
         for item in &element.opening_element.attributes {
             let attribute = match item {
-                JSXAttributeItem::Attribute(attribute) => attribute,
+                JSXAttributeItem::Attribute(attribute) => {
+                    if !component {
+                        let removed = match &attribute.name {
+                            JSXAttributeName::Identifier(name) => {
+                                if name.name == "children" {
+                                    return self.fail(attribute.span, "children attribute");
+                                }
+                                name.name == "classList"
+                            }
+                            JSXAttributeName::NamespacedName(name) => matches!(
+                                name.namespace.name.as_str(),
+                                "on" | "oncapture" | "attr" | "bool" | "use"
+                            ),
+                        };
+                        if removed {
+                            return self.fail(attribute.span, "removed 1.x attribute");
+                        }
+                    }
+                    attribute
+                }
                 JSXAttributeItem::SpreadAttribute(spread) => {
                     if !component {
                         return self.fail(item.span(), "spread attribute");
@@ -65,9 +84,6 @@ impl Precheck<'_> {
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
                     if let Some(expression) = container.expression.as_expression() {
                         self.expression(expression, container.span);
-                        if !component && matches!(expression, Expression::ObjectExpression(_)) {
-                            self.fail(expression.span(), "object attribute");
-                        }
                     }
                 }
                 Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {

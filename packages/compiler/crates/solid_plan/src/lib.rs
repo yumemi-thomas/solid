@@ -9,6 +9,7 @@
 //! answers [`Unsupported`] for the whole module as soon as it meets anything outside it. The
 //! types cover the rest, so a later slice fills in a variant instead of reshaping the plan.
 
+pub use confident::ConfidentValue;
 use oxc_span::Span;
 use oxc_syntax::node::NodeId;
 use rustc_hash::FxHashMap;
@@ -17,6 +18,7 @@ pub use solid_semantic::StaticValue;
 mod build;
 mod component;
 pub mod confident;
+pub mod dom;
 mod order;
 mod precheck;
 pub mod show;
@@ -168,6 +170,12 @@ pub struct ElementFlags {
     /// An attribute written as an expression container whose expression is not a string or
     /// number literal (empty containers included), whatever it folds to.
     pub expression_attrs: bool,
+    /// An attribute the DOM transform writes at runtime whatever its value: `textContent`,
+    /// `innerHTML`, `innerText`, a `prop:` attribute, a valued `<select value>`, or a stateful
+    /// property beside its `default` form (Babel's `detectExpressions`).
+    pub runtime_named_attrs: bool,
+    /// A `style` attribute with a value (written at runtime when styles are not inlined).
+    pub style_attribute: bool,
     /// The element has JSX children at all, whitespace-only text and empty containers included.
     pub has_jsx_children: bool,
     /// More than one child renders content (Babel's `checkLength`): whitespace-only text that
@@ -217,6 +225,11 @@ pub enum AttrSlot {
         /// The value is a zero-argument call of a function expression (`(() => v)()`): what
         /// reads it can run the function itself.
         called_function: bool,
+        /// An object literal, property by property (the DOM splits `style` and `class` objects
+        /// and folds the confident values of the rest).
+        object: Option<Box<ObjectValue>>,
+        /// A `class` array of string literals ending in an object literal (`["a", { b: c }]`).
+        class_array: Option<Box<ClassArray>>,
     },
     Event {
         name: String,
@@ -243,6 +256,67 @@ pub enum Confident {
     Str(String),
     Num(f64),
     Bool(bool),
+}
+
+/// An object literal written as an attribute value.
+#[derive(Debug)]
+pub struct ObjectValue {
+    pub properties: Vec<ObjectProperty>,
+}
+
+impl ObjectValue {
+    /// Whether Babel folds a value of the object in place.
+    pub fn folds(&self) -> bool {
+        self.properties
+            .iter()
+            .any(|property| property.fold.is_some())
+    }
+}
+
+/// One property of an object attribute value.
+#[derive(Debug)]
+pub struct ObjectProperty {
+    pub span: Span,
+    pub key: ObjectKey,
+    /// The value, or a spread's argument.
+    pub value: ExprRef,
+    /// What the value evaluates to at compile time.
+    pub evaluated: Option<ConfidentValue>,
+    /// `null` or `undefined` as written (a style property that sets nothing).
+    pub nullish: bool,
+    /// What the value is printed as: Babel folds a confident value that is not a literal in place.
+    pub fold: Option<Confident>,
+    /// The value reads something reactive (tags do not count).
+    pub dynamic: bool,
+    /// A static-marker comment precedes the value (not for a shorthand property).
+    pub marked: bool,
+    /// The value is a unary expression: a class toggle's effect reads it without `!!`.
+    pub unary: bool,
+    /// `name = value`: a style property write sets the right side.
+    pub assigns_identifier: bool,
+    /// The value is a zero-argument call of a function expression.
+    pub called_function: bool,
+}
+
+/// An object property's key, as the style and class splitting read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ObjectKey {
+    /// An identifier, string or number key; `quoted` for a string.
+    Static { name: String, quoted: bool },
+    /// A key with no text (a BigInt, a string with a lone surrogate).
+    Unnamed { quoted: bool },
+    /// `[key]`: whether the key evaluates at compile time, and whether it reads something
+    /// reactive.
+    Computed { confident: bool, dynamic: bool },
+    /// `...value`.
+    Spread,
+}
+
+/// `class={["a", "b", { c: d }]}`: the leading strings and the final object.
+#[derive(Debug)]
+pub struct ClassArray {
+    pub strings: Vec<String>,
+    pub object: ObjectValue,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

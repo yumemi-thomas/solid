@@ -273,6 +273,16 @@ possibly at the end of a list whose later statements were learned by then; its i
 the source-order answer unless a binding of that name is learned later in such a list, which
 answers `Unknown`.
 
+**Object attribute values** (as built) are planned property by property (`ObjectValue`: each
+key as the splitters read it, the value's compile-time evaluation, the literal Babel folds it
+to, whether it reads something reactive or carries a static marker), and a `class` array of
+strings ending in an object as `ClassArray`. The DOM emitter's attribute planning then runs
+Babel's passes on that description, never on the tree: `inlineStyles: false` wrapping, static
+style merging, `style:name` and `class:name` splitting, class arrays, class combination. The
+builder moves the parts out of the object (`Sources::take_part`) and rebuilds what is left,
+folded values replaced by literals. JSX inside an object value is refused, so the output
+shape of a split object holds no root.
+
 ## Emitters
 
 ```rust

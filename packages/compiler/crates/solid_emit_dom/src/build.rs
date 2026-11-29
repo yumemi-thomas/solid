@@ -41,7 +41,11 @@ pub trait Nested<'a> {
 /// A root's container expressions, moved out of its JSX, by node; each one's nested roots are
 /// lowered as it is taken.
 pub struct Sources<'a, 'n> {
+    allocator: &'a oxc_allocator::Allocator,
     expressions: FxHashMap<NodeId, Expression<'a>>,
+    /// Object attribute values whose property values were split out into `expressions`, by
+    /// the attribute's expression, with the node of each value they held.
+    shells: FxHashMap<NodeId, (Expression<'a>, Vec<NodeId>)>,
     nested: &'n mut dyn Nested<'a>,
     /// The spans of the roots nested in the root's expressions.
     nested_spans: Vec<Span>,
@@ -61,7 +65,9 @@ impl<'a, 'n> Sources<'a, 'n> {
         roots: &'n FxHashMap<solid_plan::RootKey, NodeLayout<'n>>,
     ) -> Self {
         Self {
+            allocator: ast.allocator(),
             expressions: take_sources(root, ast),
+            shells: FxHashMap::default(),
             nested,
             nested_spans,
             roots,
@@ -91,6 +97,86 @@ impl<'a, 'n> Sources<'a, 'n> {
         let mut expression = self.remove(value);
         self.splice(&mut expression);
         expression
+    }
+
+    /// Moves the values of an object attribute (or of a class array's final object) out of it,
+    /// each under its own node; the object stays as a shell.
+    // Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    fn explode(&mut self, container: ExprRef) {
+        if self.shells.contains_key(&container.0) {
+            return;
+        }
+        let mut whole = self.remove(container);
+        let object = match &mut whole {
+            Expression::ObjectExpression(object) => object,
+            Expression::ArrayExpression(array) => match array.elements.last_mut() {
+                Some(ArrayExpressionElement::ObjectExpression(object)) => object,
+                _ => unreachable!("a class array ends in an object"),
+            },
+            _ => unreachable!("planned as an object"),
+        };
+        let mut values = Vec::with_capacity(object.properties.len());
+        for property in object.properties.iter_mut() {
+            let value = match property {
+                ObjectPropertyKind::ObjectProperty(property) => &mut property.value,
+                ObjectPropertyKind::SpreadProperty(spread) => &mut spread.argument,
+            };
+            values.push(value.node_id());
+            self.expressions
+                .insert(value.node_id(), value.take_in(&self.allocator));
+        }
+        self.shells.insert(container.0, (whole, values));
+    }
+
+    /// A property value split out of the object attribute `container`.
+    pub(crate) fn take_part(&mut self, container: ExprRef, value: ExprRef) -> Expression<'a> {
+        if !self.expressions.contains_key(&value.0) {
+            self.explode(container);
+        }
+        self.take(value)
+    }
+
+    /// An object attribute with the properties `keep` (all when `None`), the values `folds`
+    /// names replaced by their literals.
+    pub(crate) fn take_object(
+        &mut self,
+        source: ExprRef,
+        keep: Option<&[u32]>,
+        folds: &[(u32, Confident)],
+    ) -> Expression<'a> {
+        if keep.is_none() && folds.is_empty() && !self.shells.contains_key(&source.0) {
+            return self.take(source);
+        }
+        self.explode(source);
+        let (mut whole, values) = self.shells.remove(&source.0).expect("exploded");
+        let Expression::ObjectExpression(object) = &mut whole else {
+            unreachable!("an object attribute is an object");
+        };
+        let ast = AstBuilder::new(self.allocator);
+        let mut properties = ArenaVec::with_capacity_in(object.properties.len(), &ast);
+        for (index, mut property) in object.properties.drain(..).enumerate() {
+            let index = index as u32;
+            if keep.is_some_and(|keep| !keep.contains(&index)) {
+                continue;
+            }
+            let fold = folds
+                .iter()
+                .find(|(folded, _)| *folded == index)
+                .map(|(_, fold)| fold);
+            let slot = match &mut property {
+                ObjectPropertyKind::ObjectProperty(property) => &mut property.value,
+                ObjectPropertyKind::SpreadProperty(spread) => &mut spread.argument,
+            };
+            let value = self.take(ExprRef(values[index as usize]));
+            *slot = match fold {
+                Some(fold) => folded(&ast, oxc_span::GetSpan::span(&value), fold),
+                None => value,
+            };
+            properties.push(property);
+        }
+        object.properties = properties;
+        whole
     }
 
     /// An expression with its nested roots lowered, a root itself with its setup apart.
@@ -849,15 +935,67 @@ fn attr_value<'a>(
         AttrValue::Source(source) => take(sources, *source),
         AttrValue::Text(text) => string(ast, span, text),
         AttrValue::True => Expression::new_boolean_literal(span, true, ast),
-        AttrValue::Folded(folded, source) => {
+        AttrValue::Folded(value, source) => {
             // A folded value replaces its expression, keeping its span.
             let span = oxc_span::GetSpan::span(&take(sources, *source));
-            match folded {
-                Confident::Str(text) => string(ast, span, text),
-                Confident::Num(value) => Expression::new_numeric_literal(span, *value, None, ast),
-                Confident::Bool(value) => Expression::new_boolean_literal(span, *value, ast),
+            folded(ast, span, value)
+        }
+        AttrValue::Object {
+            source,
+            keep,
+            folds,
+        } => sources.take_object(*source, keep.as_deref(), folds),
+        AttrValue::Part {
+            container,
+            value,
+            fold,
+        } => {
+            let part = sources.take_part(*container, *value);
+            match fold {
+                Some(fold) => folded(ast, oxc_span::GetSpan::span(&part), fold),
+                None => part,
             }
         }
+        AttrValue::NoInline(inner, span) => {
+            let span = *span;
+            let (setup, value) = match &**inner {
+                // A string style is written as a template literal, its text the raw value.
+                AttrValue::Text(text) => {
+                    let quasi = TemplateElement::new(
+                        SPAN,
+                        TemplateElementValue {
+                            raw: Str::from_str_in(text, ast),
+                            cooked: Some(Str::from_str_in(text, ast).into()),
+                        },
+                        true,
+                        ast,
+                    );
+                    let literal = Expression::new_template_literal(
+                        span,
+                        ArenaVec::from_value_in(quasi, ast),
+                        ArenaVec::new_in(ast),
+                        ast,
+                    );
+                    (Vec::new(), literal)
+                }
+                AttrValue::Source(source) => sources.take_returned(*source),
+                inner @ (AttrValue::True
+                | AttrValue::Folded(..)
+                | AttrValue::Object { .. }
+                | AttrValue::Part { .. }
+                | AttrValue::NoInline(..)) => (Vec::new(), attr_value(ast, span, inner, sources)),
+            };
+            iife(ast, span, setup, value)
+        }
+    }
+}
+
+/// A confident value as the literal Babel folds it to, spanned like its expression.
+fn folded<'a>(ast: &AstBuilder<'a>, span: Span, value: &Confident) -> Expression<'a> {
+    match value {
+        Confident::Str(text) => string(ast, span, text),
+        Confident::Num(value) => Expression::new_numeric_literal(span, *value, None, ast),
+        Confident::Bool(value) => Expression::new_boolean_literal(span, *value, ast),
     }
 }
 
@@ -897,6 +1035,8 @@ fn assign<'a>(
 }
 
 /// Babel's `setAttr` for a decided shape.
+// Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
+#[allow(clippy::wildcard_enum_match_arm)]
 fn set_attr<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
@@ -966,6 +1106,28 @@ fn set_attr<'a>(
             "_$setAttribute",
             vec![element, string(ast, span, name), value],
         ),
+        WriteShape::StyleProperty { name, unwrap } => {
+            // `x = v` writes `v`.
+            let value = match value {
+                Expression::AssignmentExpression(assignment) if *unwrap => assignment.unbox().right,
+                value => value,
+            };
+            call_named(
+                ast,
+                span,
+                "_$setStyleProperty",
+                vec![element, string(ast, span, name), value],
+            )
+        }
+        WriteShape::ClassToggle { name, coerce } => {
+            let value = if *coerce {
+                not_not(ast, span, value)
+            } else {
+                value
+            };
+            let toggle = member(ast, span, member(ast, span, element, "classList"), "toggle");
+            call_with(ast, span, toggle, vec![string(ast, span, name), value])
+        }
     }
 }
 
@@ -1344,6 +1506,11 @@ fn effect_statement<'a>(
         })
     };
     let read = |slot: &crate::EffectSlot, value: Expression<'a>| {
+        let value = if slot.negate {
+            not_not(ast, slot.span, value)
+        } else {
+            value
+        };
         if slot.read_shallow {
             call_named(ast, slot.span, "_$readShallow", vec![value])
         } else {
@@ -1353,7 +1520,7 @@ fn effect_statement<'a>(
     let (span, getter, setter) = if let [slot] = effect.slots.as_slice() {
         let span = slot.span;
         let use_prev = slot.key == "class" || slot.key == "style";
-        let value = read(slot, take(sources, slot.value));
+        let value = read(slot, attr_value(ast, span, &slot.value, sources));
         let called = slot.called_function && !slot.read_shallow;
         let getter = wrap_for_effect(ast, span, value, called);
         let prev = use_prev.then(|| identifier(ast, span, "_$p"));
@@ -1385,7 +1552,7 @@ fn effect_statement<'a>(
         for (index, slot) in effect.slots.iter().enumerate() {
             let name = numbered_id(index);
             let slot_span = slot.span;
-            let value = read(slot, take(sources, slot.value));
+            let value = read(slot, attr_value(ast, slot_span, &slot.value, sources));
             values.push(property(ast, slot_span, &name, value));
             let element = identifier(ast, slot_span, &slot.element);
             let current = || identifier(ast, slot_span, &name);

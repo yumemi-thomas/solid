@@ -427,6 +427,8 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-attrs-runtime.tsx",
         "dom-attrs-events.tsx",
         "dom-attrs-refs.tsx",
+        "dom-attrs-objects.tsx",
+        "dom-attrs-named-runtime.tsx",
         "dom-components-children.tsx",
         "dom-components-in-elements.tsx",
         "dom-fragments.tsx",
@@ -474,6 +476,10 @@ fn rebuilt_transform_falls_back_per_module() {
         ("dom-nested-copied.tsx", "JSX in a copied expression"),
         ("dom-nested-ref-assignable.tsx", "JSX in a ref"),
         ("dom-nested-class.tsx", "JSX in a class inside a root"),
+        ("dom-attrs-object-jsx.tsx", "JSX in an object attribute"),
+        ("dom-attrs-object-nested-fold.tsx", "nested object fold"),
+        ("dom-attrs-object-handler-fold.tsx", "folded object handler"),
+        ("dom-attrs-object-method.tsx", "object method attribute"),
     ] {
         assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
     }
@@ -530,7 +536,9 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         );
     }
     eprintln!("precheck refused {refused}");
-    assert!(refused > 400, "only {refused} refused");
+    // The floor falls as the builder learns what the precheck used to refuse; it only keeps
+    // the check from passing on nothing.
+    assert!(refused > 100, "only {refused} refused");
 }
 
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their

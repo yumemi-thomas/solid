@@ -1,0 +1,37 @@
+// Object attribute values: style and class objects split, merged and folded as Babel does, in
+// every option set (inline styles off, static marker, effect wrapper off, source names).
+declare const sig: () => string, n: () => number, flag: boolean, x: any, rest: any, k: string;
+declare let assigned: string;
+const W = 10, C = "red", ON = true;
+export const merged = <div style={{ color: "red", width: 2 + 3, height: `${W}px`, top: C }} />;
+export const withString = <div style="margin: 0;" title="t" />;
+export const split = <div style={{ color: sig(), "font-size": x, margin: 0, 1: n() }} />;
+export const spread = <div style={{ ...rest, color: "red", top: sig() }} />;
+export const computed = <div style={{ [k]: 1 + 1, color: C, top: sig() }} />;
+export const nullish = <span style={{ color: null, width: undefined, left: void 0, flag: ON, b: true }} />;
+export const markedStyle = <div style={/*@static*/ { color: sig(), top: x }} />;
+export const markedProperty = <div style={{ color: /*@static*/ sig(), top: sig() }} />;
+export const shorthand = <div style={{ x, C }} />;
+export const called = <div style={{ color: (() => "red")() }} />;
+export const assignment = <div style={{ color: (assigned = sig()) }} />;
+export const assignmentStatic = <div style={{ color: (assigned = "a") }} />;
+export const nested = <p><b style={{ color: "red" }}>x</b><i style={{ top: sig() }} /></p>;
+export const classObject = <div class={{ active: sig(), hidden: false, shown: true, neg: !sig(), on: ON }} />;
+export const classStatic = <div class={{ a: true, b: 1, c: "" }} />;
+export const classOnce = <div class={{ a: x, b: !x }} />;
+export const classCalled = <div class={{ a: (() => x)() }} />;
+export const classQuoted = <div class={{ "a b": sig(), c: sig() }} />;
+export const classSpread = <div class={{ ...rest, c: sig() }} />;
+export const classComputed = <div class={{ [k]: sig() }} />;
+export const classArray = <div class={["a", "b c", { d: sig(), e: true, f: false }]} />;
+export const classArrayClash = <div class={["a", { a: sig() }]} />;
+export const classArrayColon = <div class={["a", { "b:c": sig() }]} />;
+export const classArrayPlain = <div class={["a", x, { b: sig() }]} />;
+export const classAndStyle = <div class={{ a: sig() }} style={{ color: sig() }} title={sig()} />;
+export const otherObject = <div title={{ a: 1 + 1, b: x, c: C }} data-x={{ y: sig() }} />;
+export const objectProp = <input value={{ a: 1 }} prop:thing={{ b: C }} />;
+export const handlerObject = <div onClick={{ handleEvent: x }} />;
+export const emptyObject = <div style={{}} class={{}} />;
+export const stringKeys = <div style={{ "--custom": "1px", "background-color": sig() }} />;
+export const nestedObject = <div style={{ a: { b: 1 } }} />;
+export const methods = <div title={{ a: () => 1 }} />;

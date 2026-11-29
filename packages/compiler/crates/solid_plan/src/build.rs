@@ -22,9 +22,10 @@ use solid_syntax::Module;
 use crate::confident::{ConfidentValue, evaluate_confident};
 use crate::text::{decode_jsx_attribute_entities, trim_jsx_text};
 use crate::{
-    AttrSlot, BoundHandler, ChildrenSource, Condition, Confident, Element, ElementFlags, ExprRef,
-    Handler, Hole, InlineValue, Insert, InsertKind, PlanExpr, PlanNode, PlanOptions, Plans,
-    RefKind, RefShape, Root, RootKey, RootSite, Unsupported, WriteKind,
+    AttrSlot, BoundHandler, ChildrenSource, ClassArray, Condition, Confident, Element,
+    ElementFlags, ExprRef, Handler, Hole, InlineValue, Insert, InsertKind, ObjectKey,
+    ObjectProperty, ObjectValue, PlanExpr, PlanNode, PlanOptions, Plans, RefKind, RefShape, Root,
+    RootKey, RootSite, Unsupported, WriteKind,
 };
 
 /// The plans of every JSX root of `module`, or the first construct outside what is implemented.
@@ -305,6 +306,35 @@ impl Builder<'_, '_> {
                 "action" if tag == "form" => flags.claim_target = true,
                 _ => {}
             }
+            match &attribute.name {
+                JSXAttributeName::Identifier(identifier) => {
+                    let local = identifier.name.as_str();
+                    if matches!(local, "textContent" | "innerHTML" | "innerText")
+                        || (tag == "select" && local == "value" && attribute.value.is_some())
+                        || crate::dom::stateful_beside_default(&tag, local, |other| {
+                            has_attribute(&opening.attributes, other)
+                        })
+                    {
+                        flags.runtime_named_attrs = true;
+                    }
+                    if local == "style"
+                        && match &attribute.value {
+                            Some(JSXAttributeValue::StringLiteral(_)) => true,
+                            Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                                !matches!(container.expression, JSXExpression::EmptyExpression(_))
+                            }
+                            _ => false,
+                        }
+                    {
+                        flags.style_attribute = true;
+                    }
+                }
+                JSXAttributeName::NamespacedName(namespaced) => {
+                    if namespaced.namespace.name == "prop" {
+                        flags.runtime_named_attrs = true;
+                    }
+                }
+            }
             if let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
                 && !matches!(
                     container.expression,
@@ -569,9 +599,8 @@ impl Builder<'_, '_> {
                 .ok_or_else(|| Unsupported::new(span, "lone surrogate")),
             Expression::NumericLiteral(literal) => Ok(Some((Confident::Num(literal.value), true))),
             Expression::BooleanLiteral(literal) => Ok(Some((Confident::Bool(literal.value), true))),
-            Expression::NullLiteral(_) => Ok(None),
-            // Babel folds the property values of an object in place.
-            Expression::ObjectExpression(_) => Err(Unsupported::new(span, "object attribute")),
+            // Babel folds the property values of an object in place (`object_value`).
+            Expression::NullLiteral(_) | Expression::ObjectExpression(_) => Ok(None),
             _ => {
                 let lookup = Lookup::new(self.values);
                 let value = evaluate_confident(expression, &lookup);
@@ -594,6 +623,15 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<AttrSlot, Unsupported> {
         let value = PlanExpr::Source(ExprRef(expression.node_id()));
+        let object = match expression {
+            Expression::ObjectExpression(object) => Some(Box::new(self.object_value(object)?)),
+            _ => None,
+        };
+        if object.as_ref().is_some_and(|object| object.folds())
+            && (name == "ref" || is_event_name(&name))
+        {
+            return Err(Unsupported::new(span, "folded object handler"));
+        }
         if name == "ref" {
             let kind = self.ref_kind(expression)?;
             // An assignable target is read twice (its value, then the assignment); a ref that is
@@ -641,15 +679,12 @@ impl Builder<'_, '_> {
                 span,
             });
         }
-        if name == "class"
-            && let Expression::ArrayExpression(array) = expression
-            && array
-                .elements
-                .iter()
-                .any(|element| matches!(element, ArrayExpressionElement::ObjectExpression(_)))
-        {
-            return Err(Unsupported::new(span, "class array"));
-        }
+        let class_array = match expression {
+            Expression::ArrayExpression(array) if name == "class" => {
+                self.class_array(array, span)?.map(Box::new)
+            }
+            _ => None,
+        };
         let dynamic = self.dynamic(expression)?;
         let lookup = Lookup::new(self.values);
         let confident = evaluate_confident(expression, &lookup).is_some();
@@ -665,7 +700,160 @@ impl Builder<'_, '_> {
             fresh: is_fresh_value(expression),
             null: matches!(expression, Expression::NullLiteral(_)),
             called_function: is_called_function(expression),
+            object,
+            class_array,
         })
+    }
+
+    /// An object attribute value, property by property. Refused: JSX inside (its output place
+    /// depends on how the object is split), methods and accessors, and a nested object whose
+    /// values Babel would fold.
+    fn object_value(&self, object: &ObjectExpression<'_>) -> Result<ObjectValue, Unsupported> {
+        if contains_jsx(|find| find.visit_object_expression(object)) {
+            return Err(Unsupported::new(object.span, "JSX in an object attribute"));
+        }
+        let mut properties = Vec::with_capacity(object.properties.len());
+        for property in &object.properties {
+            let property = match property {
+                ObjectPropertyKind::SpreadProperty(spread) => {
+                    properties.push(ObjectProperty {
+                        span: spread.span,
+                        key: ObjectKey::Spread,
+                        value: ExprRef(spread.argument.node_id()),
+                        evaluated: None,
+                        nullish: false,
+                        fold: None,
+                        dynamic: true,
+                        marked: false,
+                        unary: false,
+                        assigns_identifier: false,
+                        called_function: false,
+                    });
+                    continue;
+                }
+                ObjectPropertyKind::ObjectProperty(property) => property,
+            };
+            if property.method || property.kind != PropertyKind::Init {
+                return Err(Unsupported::new(property.span, "object method attribute"));
+            }
+            let value = &property.value;
+            let key = match &property.key {
+                PropertyKey::StaticIdentifier(identifier) => ObjectKey::Static {
+                    name: identifier.name.to_string(),
+                    quoted: false,
+                },
+                PropertyKey::StaticStringLiteral(literal) => match literal.value.as_str() {
+                    Some(name) => ObjectKey::Static {
+                        name: name.to_owned(),
+                        quoted: true,
+                    },
+                    None => ObjectKey::Unnamed { quoted: true },
+                },
+                PropertyKey::StaticNumericLiteral(_) => match property
+                    .key
+                    .static_name()
+                    .and_then(|name| name.as_str().map(str::to_owned))
+                {
+                    Some(name) => ObjectKey::Static {
+                        name,
+                        quoted: false,
+                    },
+                    None => ObjectKey::Unnamed { quoted: false },
+                },
+                PropertyKey::StaticBigIntLiteral(_) | PropertyKey::PrivateIdentifier(_) => {
+                    ObjectKey::Unnamed { quoted: false }
+                }
+                key => {
+                    let key = key.as_expression().expect("a computed key");
+                    ObjectKey::Computed {
+                        confident: self.evaluate(key, property.span)?.is_some(),
+                        dynamic: self.dynamic(key)?.is_dynamic(false, false),
+                    }
+                }
+            };
+            let evaluated = self.evaluate(value, property.span)?;
+            let fold = match value {
+                Expression::StringLiteral(_)
+                | Expression::NumericLiteral(_)
+                | Expression::BooleanLiteral(_)
+                | Expression::NullLiteral(_) => None,
+                Expression::ObjectExpression(nested) => {
+                    if self.object_value(nested)?.folds() {
+                        return Err(Unsupported::new(property.span, "nested object fold"));
+                    }
+                    None
+                }
+                _ => match &evaluated {
+                    Some(ConfidentValue::Str(text)) => Some(Confident::Str(text.clone())),
+                    Some(ConfidentValue::Num(number)) => Some(Confident::Num(*number)),
+                    Some(ConfidentValue::Bool(flag)) => Some(Confident::Bool(*flag)),
+                    Some(ConfidentValue::Nullish | ConfidentValue::Object) | None => None,
+                },
+            };
+            let dynamic = self.dynamic(value)?;
+            properties.push(ObjectProperty {
+                span: property.span,
+                key,
+                value: ExprRef(value.node_id()),
+                evaluated,
+                nullish: match value {
+                    Expression::NullLiteral(_) => true,
+                    Expression::Identifier(identifier) => identifier.name == "undefined",
+                    _ => false,
+                },
+                fold,
+                dynamic: dynamic.is_dynamic(false, false),
+                marked: !property.shorthand && dynamic.marked,
+                unary: matches!(value, Expression::UnaryExpression(_)),
+                assigns_identifier: matches!(value, Expression::AssignmentExpression(assignment)
+                    if matches!(assignment.left, AssignmentTarget::AssignmentTargetIdentifier(_))),
+                called_function: is_called_function(value),
+            });
+        }
+        Ok(ObjectValue { properties })
+    }
+
+    /// `class={["a", { b: c }]}`: string literals, then one object (Babel splits only that).
+    fn class_array(
+        &self,
+        array: &ArrayExpression<'_>,
+        span: Span,
+    ) -> Result<Option<ClassArray>, Unsupported> {
+        let mut strings = Vec::new();
+        for element in &array.elements {
+            match element {
+                ArrayExpressionElement::StringLiteral(literal) => match literal.value.as_str() {
+                    Some(text) => strings.push(text.to_owned()),
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+        if strings.is_empty() || strings.len() + 1 != array.elements.len() {
+            return Ok(None);
+        }
+        let Some(ArrayExpressionElement::ObjectExpression(object)) = array.elements.last() else {
+            return Ok(None);
+        };
+        if contains_jsx(|find| find.visit_array_expression(array)) {
+            return Err(Unsupported::new(span, "JSX in an object attribute"));
+        }
+        Ok(Some(ClassArray {
+            strings,
+            object: self.object_value(object)?,
+        }))
+    }
+
+    /// `evaluate_confident` with the bindings the transform sees.
+    fn evaluate(
+        &self,
+        expression: &Expression<'_>,
+        span: Span,
+    ) -> Result<Option<ConfidentValue>, Unsupported> {
+        let lookup = Lookup::new(self.values);
+        let value = evaluate_confident(expression, &lookup);
+        lookup.check(span)?;
+        Ok(value)
     }
 
     /// How a `ref` applies, through `!` and `as` (which it drops).
@@ -787,6 +975,14 @@ fn is_removed_attribute(name: &str) -> bool {
         || name.split_once(':').is_some_and(|(namespace, _)| {
             matches!(namespace, "on" | "oncapture" | "attr" | "bool" | "use")
         })
+}
+
+/// Whether an attribute is written with this (identifier) name.
+fn has_attribute(attributes: &[JSXAttributeItem<'_>], name: &str) -> bool {
+    attributes.iter().any(|item| {
+        matches!(item, JSXAttributeItem::Attribute(attribute)
+            if matches!(&attribute.name, JSXAttributeName::Identifier(local) if local.name == name))
+    })
 }
 
 /// A string attribute's raw value, or a string literal in a container.

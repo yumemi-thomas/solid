@@ -196,16 +196,34 @@ pub enum Operation<'p> {
 }
 
 /// A value an attribute writes.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub enum AttrValue {
     /// The source expression, moved.
     Source(ExprRef),
     /// A string attribute's text.
     Text(String),
     /// A valueless attribute: `true`.
+    #[default]
     True,
     /// A value folded from the source expression (rebuilt, spanned like it).
     Folded(solid_plan::Confident, ExprRef),
+    /// An object attribute rebuilt from its source: the properties `keep` (every one when
+    /// `None`), the confident values in `folds` replaced by literals as Babel folds them.
+    Object {
+        source: ExprRef,
+        keep: Option<Vec<u32>>,
+        folds: Vec<(u32, solid_plan::Confident)>,
+    },
+    /// The value of a property split out of the object (or class array) `container`, folded
+    /// when `fold` says so.
+    Part {
+        container: ExprRef,
+        value: ExprRef,
+        fold: Option<solid_plan::Confident>,
+    },
+    /// `(() => { return value; })()`: a style with `inlineStyles` off (a text value as a
+    /// template literal), spanned `span`.
+    NoInline(Box<AttrValue>, Span),
 }
 
 /// How one attribute write compiles (Babel's `setAttr`).
@@ -230,6 +248,10 @@ pub enum WriteShape {
     },
     /// `_$setAttribute(el, name, v)`.
     SetAttribute(String),
+    /// `_$setStyleProperty(el, name, v)`; `unwrap` writes the right side of `x = v`.
+    StyleProperty { name: String, unwrap: bool },
+    /// `el.classList.toggle(name, v)`, the value `!!`-coerced when `coerce`.
+    ClassToggle { name: String, coerce: bool },
 }
 
 #[derive(Debug)]
@@ -280,10 +302,14 @@ pub struct RefCall {
 #[derive(Debug)]
 pub struct EffectSlot {
     pub span: Span,
+    /// Where the attribute starts in the source (a split property's attribute), for the label.
+    pub offset: u32,
     pub element: String,
     pub tag: String,
     pub key: String,
-    pub value: ExprRef,
+    pub value: AttrValue,
+    /// A class toggle's value, read as `!!value`.
+    pub negate: bool,
     pub shape: WriteShape,
     /// Read through `_$readShallow` (a `class`/`style` value that may be a proxy).
     pub read_shallow: bool,

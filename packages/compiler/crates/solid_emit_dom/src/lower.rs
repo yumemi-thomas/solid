@@ -700,6 +700,8 @@ fn detect_expressions(emitter: &DomEmitter<'_>, children: &[PlanNode], index: us
             emitter.captures_owner(element)
                 || element.flags.claim_target
                 || element.flags.expression_attrs
+                || element.flags.runtime_named_attrs
+                || (!emitter.options.inline_styles && element.flags.style_attribute)
                 || (!element.children.is_empty()
                     && detect_expressions(emitter, &element.children, 0))
         }

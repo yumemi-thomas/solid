@@ -85,11 +85,7 @@ fn template(layout: &RootLayout<'_>) -> Shape {
             Operation::InsertNode(insert) => {
                 setup.push(Stmt::Expression(in_place(node(&insert.node))));
             }
-            Operation::Write(write) => match write.value {
-                AttrValue::Source(source) => setup.push(Stmt::Expression(Out::source(source))),
-                // A folded value replaces its expression.
-                AttrValue::Folded(..) | AttrValue::Text(_) | AttrValue::True => {}
-            },
+            Operation::Write(write) => setup.push(Stmt::Expression(attr_out(&write.value))),
             Operation::Event(event) => setup.push(Stmt::Expression(event_out(event))),
             Operation::Ref(reference) => match reference.ref_id {
                 // `_$ref(() => value, el)`.
@@ -331,20 +327,41 @@ fn event_out(event: &EventCall) -> Out {
     }
 }
 
+/// `attr_value`: where an attribute's value puts its source expression.
+fn attr_out(value: &AttrValue) -> Out {
+    match value {
+        AttrValue::Source(source) => Out::source(*source),
+        // A folded value replaces its expression; the plan refuses JSX in object values.
+        AttrValue::Folded(..)
+        | AttrValue::Text(_)
+        | AttrValue::True
+        | AttrValue::Object { .. }
+        | AttrValue::Part { .. } => Out::none(),
+        // `(() => { return value; })()`.
+        AttrValue::NoInline(inner, _) => Out::Seq(vec![Out::returning(attr_out(inner))]),
+    }
+}
+
 /// `effect_statement`: the getter (the setter holds no source).
 fn effect_out(effect: &EffectCall) -> Out {
     let read = |slot: &crate::EffectSlot| {
-        let value = Out::source(slot.value);
-        if slot.read_shallow {
+        let value = attr_out(&slot.value);
+        if slot.read_shallow || slot.negate {
             Out::Seq(vec![value])
         } else {
             value
         }
     };
     match effect.slots.as_slice() {
-        [slot] if !slot.read_shallow && slot.called_function => {
-            Out::part(slot.value, vec![Step::Callee])
-        }
+        [slot] if !slot.read_shallow && slot.called_function => match &slot.value {
+            AttrValue::Source(value) => Out::part(*value, vec![Step::Callee]),
+            value @ (AttrValue::Text(_)
+            | AttrValue::True
+            | AttrValue::Folded(..)
+            | AttrValue::Object { .. }
+            | AttrValue::Part { .. }
+            | AttrValue::NoInline(..)) => attr_out(value),
+        },
         [slot] => Out::concise(read(slot)),
         slots => Out::returning(Out::Seq(slots.iter().map(read).collect())),
     }

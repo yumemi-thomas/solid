@@ -193,8 +193,12 @@ fn anything_dynamic_is_unsupported() {
         "this in a root"
     );
     assert_eq!(
-        reason("const a = <p title={{ a: 1 }} />;"),
-        "object attribute"
+        reason("const a = <p title={{ a: <b /> }} />;"),
+        "JSX in an object attribute"
+    );
+    assert_eq!(
+        reason("const a = <p style={{ a() {} }} />;"),
+        "object method attribute"
     );
     assert_eq!(reason("const a = <p {...x} />;"), "spread attribute");
     assert_eq!(
