@@ -1,10 +1,11 @@
 //! Builds the plans of a module's JSX roots.
 //!
 //! Implemented: native elements (static and runtime attributes, text, holes, nested elements),
-//! components (`component.rs`) and fragments, at every site legacy lowers a root at. Everything
-//! else (JSX nested in an expression, spreads and object values on native elements, the root's
-//! `this` outside its own tag, `<Show>` while `lowerShow` rewrites it, coverage pragmas,
-//! positions the legacy transform reaches out of source order) is [`Unsupported`].
+//! components (`component.rs`) and fragments, at every site legacy lowers a root at, and the
+//! roots nested in their expressions (planned where they are; `order.rs` decides when they are
+//! lowered). Everything else (spreads and object values on native elements, the root's `this`,
+//! `<Show>` while `lowerShow` rewrites it, coverage pragmas, JSX in refs and in classes inside
+//! a root, positions the legacy transform reaches out of source order) is [`Unsupported`].
 
 use std::cell::Cell;
 
@@ -43,6 +44,7 @@ pub fn build(
         show_tags: show_tags(module, options),
         sites: FxHashMap::default(),
         plans: Plans::default(),
+        stack: Vec::new(),
         error: None,
     };
     builder.visit_program(&module.program);
@@ -63,6 +65,8 @@ pub(crate) struct Builder<'f, 'm> {
     /// Roots in statement positions, found before their statement is walked.
     sites: FxHashMap<NodeId, RootSite>,
     plans: Plans,
+    /// The roots whose expressions are being walked, innermost last.
+    stack: Vec<RootKey>,
     error: Option<Unsupported>,
 }
 
@@ -118,6 +122,18 @@ impl Builder<'_, '_> {
         if !any_jsx {
             return;
         }
+        // The transform walks only the initializers; JSX in a pattern waits for the deferred
+        // walk, out of source order.
+        if declaration
+            .declarations
+            .iter()
+            .any(|declarator| contains_jsx(|find| find.visit_binding_pattern(&declarator.id)))
+        {
+            return self.fail(Unsupported::new(
+                declaration.span,
+                "JSX in a declaration pattern",
+            ));
+        }
         for (index, declarator) in declaration.declarations.iter().enumerate() {
             let node = match &declarator.init {
                 Some(Expression::JSXElement(element)) => element.node_id(),
@@ -148,7 +164,17 @@ impl Builder<'_, '_> {
         match plan {
             Ok(plan) => {
                 let key = RootKey::Jsx(node);
-                self.plans.top_level.push(key);
+                let parent = self.stack.last().copied();
+                match parent {
+                    Some(parent) => self
+                        .plans
+                        .roots
+                        .get_mut(&parent)
+                        .expect("a parent is planned first")
+                        .nested
+                        .push(key),
+                    None => self.plans.top_level.push(key),
+                }
                 self.plans.roots.insert(
                     key,
                     Root {
@@ -158,10 +184,69 @@ impl Builder<'_, '_> {
                         site,
                         this_capture: None,
                         nested: Vec::new(),
+                        parent,
                     },
                 );
             }
             Err(error) => self.fail(error),
+        }
+    }
+
+    /// Plans the roots nested in the expressions of the root `key` (an element's or fragment's
+    /// attributes and children, through its inline elements and fragments).
+    fn nested_roots(&mut self, key: RootKey, visit: impl FnOnce(&mut Self)) {
+        if self.error.is_none() && self.plans.roots.contains_key(&key) {
+            self.stack.push(key);
+            visit(self);
+            self.stack.pop();
+        }
+    }
+
+    fn element_expressions<'a>(&mut self, element: &JSXElement<'a>) {
+        for attribute in &element.opening_element.attributes {
+            match attribute {
+                JSXAttributeItem::Attribute(attribute) => match &attribute.value {
+                    Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                        if let Some(expression) = container.expression.as_expression() {
+                            self.nested_in(expression);
+                        }
+                    }
+                    Some(JSXAttributeValue::Element(element)) => self.element_expressions(element),
+                    Some(JSXAttributeValue::Fragment(fragment)) => {
+                        self.children_expressions(&fragment.children);
+                    }
+                    Some(JSXAttributeValue::StringLiteral(_)) | None => {}
+                },
+                JSXAttributeItem::SpreadAttribute(spread) => self.nested_in(&spread.argument),
+            }
+        }
+        self.children_expressions(&element.children);
+    }
+
+    fn children_expressions<'a>(&mut self, children: &[JSXChild<'a>]) {
+        for child in children {
+            match child {
+                JSXChild::Element(element) => self.element_expressions(element),
+                JSXChild::Fragment(fragment) => self.children_expressions(&fragment.children),
+                JSXChild::ExpressionContainer(container) => {
+                    if let Some(expression) = container.expression.as_expression() {
+                        self.nested_in(expression);
+                    }
+                }
+                JSXChild::Spread(spread) => self.nested_in(&spread.expression),
+                JSXChild::Text(_) => {}
+            }
+        }
+    }
+
+    /// Plans the roots in one of a root's expressions, if it holds any.
+    fn nested_in(&mut self, expression: &Expression<'_>) {
+        if self
+            .jsx
+            .get(expression.node_id())
+            .is_some_and(|dynamic| dynamic.has_jsx)
+        {
+            self.visit_expression(expression);
         }
     }
 
@@ -425,16 +510,13 @@ impl Builder<'_, '_> {
             .ok_or_else(|| Unsupported::new(expression.span(), "unclassified expression"))
     }
 
-    /// Expressions the plan can carry as they are: no JSX inside (a nested root) and no
-    /// `this` of the root's function (captured as `_self$`).
+    /// Expressions the plan can carry as they are: no `this` of the root's function (captured
+    /// as `_self$`). JSX inside is a nested root of its own.
     pub(crate) fn check_expression(
         &self,
         expression: &Expression<'_>,
         span: Span,
     ) -> Result<(), Unsupported> {
-        if contains_jsx(|find| find.visit_expression(expression)) {
-            return Err(Unsupported::new(span, "nested root"));
-        }
         let mut this = FindThis(false);
         this.visit_expression(expression);
         if this.0 {
@@ -482,11 +564,15 @@ impl Builder<'_, '_> {
     ) -> Result<AttrSlot, Unsupported> {
         let value = PlanExpr::Source(ExprRef(expression.node_id()));
         if name == "ref" {
-            return Ok(AttrSlot::Ref(RefShape {
-                value,
-                kind: self.ref_kind(expression)?,
-                span,
-            }));
+            let kind = self.ref_kind(expression)?;
+            // An assignable target is read twice (its value, then the assignment); a ref that is
+            // JSX itself is returned from the `_$ref` thunk without its TypeScript wrappers.
+            if contains_jsx(|find| find.visit_expression(expression))
+                && (kind == RefKind::Assignable || is_jsx(expression.get_inner_expression()))
+            {
+                return Err(Unsupported::new(span, "JSX in a ref"));
+            }
+            return Ok(AttrSlot::Ref(RefShape { value, kind, span }));
         }
         if is_event_name(&name) {
             let resolvable = match expression {
@@ -547,6 +633,7 @@ impl Builder<'_, '_> {
             confident,
             fresh: is_fresh_value(expression),
             null: matches!(expression, Expression::NullLiteral(_)),
+            called_function: is_called_function(expression),
         })
     }
 
@@ -684,13 +771,13 @@ fn string_value(value: Option<&JSXAttributeValue<'_>>) -> Option<String> {
 }
 
 /// Whether a subtree holds JSX.
-fn contains_jsx(visit: impl FnOnce(&mut FindJsx)) -> bool {
+pub(crate) fn contains_jsx(visit: impl FnOnce(&mut FindJsx)) -> bool {
     let mut find = FindJsx(false);
     visit(&mut find);
     find.0
 }
 
-struct FindJsx(bool);
+pub(crate) struct FindJsx(bool);
 
 /// A `this` that belongs to the root's function: outside nested non-arrow functions and classes.
 struct FindThis(bool);
@@ -737,6 +824,23 @@ fn is_fresh_value(expression: &Expression<'_>) -> bool {
         }),
         _ => false,
     }
+}
+
+fn is_jsx(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression,
+        Expression::JSXElement(_) | Expression::JSXFragment(_)
+    )
+}
+
+/// `(() => ...)()` or `(function () { ... })()` with no arguments.
+fn is_called_function(expression: &Expression<'_>) -> bool {
+    matches!(expression, Expression::CallExpression(call)
+    if call.arguments.is_empty()
+        && matches!(
+            call.callee,
+            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+        ))
 }
 
 /// `onX` with an upper-case `X`.
@@ -954,10 +1058,23 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
         self.visit_expression(value);
     }
 
+    fn visit_class(&mut self, class: &Class<'a>) {
+        // The transform reaches a class inside a root with the deferred walk, which lowers its
+        // property values out of source order.
+        if !self.stack.is_empty() && contains_jsx(|find| find.visit_class(class)) {
+            return self.fail(Unsupported::new(class.span, "JSX in a class inside a root"));
+        }
+        oxc_ast_visit::walk::walk_class(self, class);
+    }
+
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
         if self.error.is_none() {
-            let plan = self.node(element, true);
+            // A nested root's own `this` tag is captured with its parent's.
+            let plan = self.node(element, self.stack.is_empty());
             self.root(element.node_id(), element.span, plan);
+            self.nested_roots(RootKey::Jsx(element.node_id()), |builder| {
+                builder.element_expressions(element);
+            });
         }
     }
 
@@ -965,6 +1082,9 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
         if self.error.is_none() {
             let plan = self.fragment(fragment).map(PlanNode::Fragment);
             self.root(fragment.node_id(), fragment.span, plan);
+            self.nested_roots(RootKey::Jsx(fragment.node_id()), |builder| {
+                builder.children_expressions(&fragment.children);
+            });
         }
     }
 }

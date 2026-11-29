@@ -12,7 +12,7 @@ use solid_plan::{Callee, ComponentChild, ComponentRef, FragmentChild, Hole, Prop
 
 use crate::build::{
     Built, Sources, assignment_fallback, build_node, call_named, call_with, condition_value,
-    identifier, member, named_pattern, parameter, string, take, thunk, var_statement,
+    identifier, member, named_pattern, parameter, string, take, thunk, thunk_with, var_statement,
 };
 use crate::{ComponentLayout, FragmentLayout, Label, NodeLayout};
 
@@ -22,7 +22,7 @@ pub(crate) fn build_component<'a>(
     ast: &AstBuilder<'a>,
     layout: &ComponentLayout<'_>,
     memo: Option<&str>,
-    sources: &mut Sources<'a>,
+    sources: &mut Sources<'a, '_>,
 ) -> Built<'a> {
     let plan = layout.plan;
     let span = plan.span;
@@ -63,11 +63,14 @@ pub(crate) fn build_component<'a>(
                 value,
                 form,
             } => {
-                let value = take(sources, *value);
                 running.push(match form {
-                    PropForm::Static => init_property(ast, *span, name, value),
-                    PropForm::Getter => getter(ast, *span, name, Vec::new(), value),
+                    PropForm::Static => init_property(ast, *span, name, take(sources, *value)),
+                    PropForm::Getter => {
+                        let (setup, value) = sources.take_returned(*value);
+                        getter(ast, *span, name, setup, value)
+                    }
                     PropForm::Condition(condition) => {
+                        let value = take(sources, *value);
                         let value_span = value.span();
                         let value = condition_value(
                             ast, value_span, value, condition, None, memo, &mut None,
@@ -75,7 +78,8 @@ pub(crate) fn build_component<'a>(
                         getter(ast, *span, name, Vec::new(), value)
                     }
                     PropForm::InlinedCall => {
-                        getter_with_statements(ast, *span, name, inlined_call(ast, *span, value))
+                        let statements = sources.take_inlined(ast, *span, *value);
+                        getter_with_statements(ast, *span, name, statements)
                     }
                 });
             }
@@ -85,11 +89,11 @@ pub(crate) fn build_component<'a>(
                 dynamic,
             } => {
                 flush(&mut running, &mut objects);
-                let value = take(sources, *value);
                 objects.push(if *dynamic {
-                    thunk(ast, *span, value)
+                    let (setup, value) = sources.take_returned(*value);
+                    thunk_with(ast, *span, setup, value)
                 } else {
-                    value
+                    take(sources, *value)
                 });
             }
             PropEntry::Ref { span, value, kind } => {
@@ -157,7 +161,7 @@ fn build_children<'a>(
     ast: &AstBuilder<'a>,
     layout: &ComponentLayout<'_>,
     memo: Option<&str>,
-    sources: &mut Sources<'a>,
+    sources: &mut Sources<'a, '_>,
 ) -> Option<ObjectPropertyKind<'a>> {
     let plan = layout.plan;
     let span = plan.span;
@@ -174,20 +178,32 @@ fn build_children<'a>(
                     span,
                     dynamic,
                     condition,
-                } => {
-                    let value = take(sources, *value);
-                    let value = match condition {
-                        Some(condition) => {
-                            condition_value(ast, *span, value, condition, None, memo, &mut None)
-                        }
-                        None => value,
-                    };
-                    (Built::value(value, *span), *dynamic)
-                }
+                } => match condition {
+                    Some(condition) => {
+                        let value = take(sources, *value);
+                        let value =
+                            condition_value(ast, *span, value, condition, None, memo, &mut None);
+                        (Built::value(value, *span), *dynamic)
+                    }
+                    None if *dynamic => {
+                        let (setup, value) = sources.take_returned(*value);
+                        let built = Built {
+                            value,
+                            setup,
+                            span: *span,
+                        };
+                        (built, true)
+                    }
+                    None => (Built::value(take(sources, *value), *span), false),
+                },
                 ComponentChild::Spread { value, dynamic } => {
-                    let value = take(sources, *value);
-                    let value_span = value.span();
-                    (Built::value(value, value_span), *dynamic)
+                    let (setup, value) = if *dynamic {
+                        sources.take_returned(*value)
+                    } else {
+                        (Vec::new(), take(sources, *value))
+                    };
+                    let span = value.span();
+                    (Built { value, setup, span }, *dynamic)
                 }
                 ComponentChild::Node(_) => {
                     let node = nodes.next().expect("a layout for every node child");
@@ -210,26 +226,30 @@ fn build_children<'a>(
                         span,
                         dynamic,
                         condition,
-                    } => {
-                        let value = take(sources, *value);
-                        let value = match condition {
-                            Some(condition) => {
-                                condition_value(ast, *span, value, condition, None, memo, &mut None)
+                    } => match condition {
+                        Some(condition) => {
+                            let value = take(sources, *value);
+                            let value = condition_value(
+                                ast, *span, value, condition, None, memo, &mut None,
+                            );
+                            if *dynamic {
+                                memo_child(ast, Vec::new(), value, memo)
+                            } else {
+                                value
                             }
-                            None => value,
-                        };
-                        if *dynamic {
-                            memo_child(ast, value, memo)
-                        } else {
-                            value
                         }
-                    }
+                        None if *dynamic => {
+                            let (setup, value) = sources.take_returned(*value);
+                            memo_child(ast, setup, value, memo)
+                        }
+                        None => take(sources, *value),
+                    },
                     ComponentChild::Spread { value, dynamic } => {
-                        let value = take(sources, *value);
                         if *dynamic {
-                            memo_child(ast, value, memo)
+                            let (setup, value) = sources.take_returned(*value);
+                            memo_child(ast, setup, value, memo)
                         } else {
-                            value
+                            take(sources, *value)
                         }
                     }
                     ComponentChild::Node(_) => {
@@ -251,7 +271,7 @@ fn split_node<'a>(
     ast: &AstBuilder<'a>,
     node: &NodeLayout<'_>,
     memo: Option<&str>,
-    sources: &mut Sources<'a>,
+    sources: &mut Sources<'a, '_>,
 ) -> Built<'a> {
     match node {
         NodeLayout::Fragment(layout) => build_fragment(ast, layout, memo, sources),
@@ -262,11 +282,12 @@ fn split_node<'a>(
 /// A dynamic child of several: `memo(() => value)`, spanned like the value.
 fn memo_child<'a>(
     ast: &AstBuilder<'a>,
+    setup: Vec<Statement<'a>>,
     value: Expression<'a>,
     memo: Option<&str>,
 ) -> Expression<'a> {
     let span = value.span();
-    memo_wrap(ast, span, thunk(ast, span, value), memo)
+    memo_wrap(ast, span, thunk_with(ast, span, setup, value), memo)
 }
 
 /// `memo(value)`, or the value itself when `memoWrapper` is off.
@@ -288,30 +309,31 @@ pub(crate) fn build_fragment<'a>(
     ast: &AstBuilder<'a>,
     layout: &FragmentLayout<'_>,
     memo: Option<&str>,
-    sources: &mut Sources<'a>,
+    sources: &mut Sources<'a, '_>,
 ) -> Built<'a> {
     let plan = layout.plan;
     let mut nodes = layout.children.iter();
-    let mut child = |child: &FragmentChild, sources: &mut Sources<'a>| -> Built<'a> {
+    let mut child = |child: &FragmentChild, sources: &mut Sources<'a, '_>| -> Built<'a> {
         match child {
             FragmentChild::Text { value, span } => Built::value(string(ast, *span, value), *span),
             FragmentChild::Expression { value, span, hole } => {
-                let value = take(sources, *value);
                 let value = match hole {
-                    None => value,
+                    None => take(sources, *value),
                     Some(Hole::Condition(condition)) => {
+                        let value = take(sources, *value);
                         let value =
                             condition_value(ast, *span, value, condition, None, memo, &mut None);
                         memo_wrap(ast, *span, thunk(ast, *span, value), memo)
                     }
                     Some(Hole::Callee) => {
-                        let Expression::CallExpression(call) = value else {
+                        let Expression::CallExpression(call) = take(sources, *value) else {
                             unreachable!("a callee hole is a call");
                         };
                         memo_wrap(ast, *span, call.unbox().callee, memo)
                     }
                     Some(Hole::Thunk | Hole::Raw) => {
-                        memo_wrap(ast, *span, thunk(ast, *span, value), memo)
+                        let (setup, value) = sources.take_returned(*value);
+                        memo_wrap(ast, *span, thunk_with(ast, *span, setup, value), memo)
                     }
                 };
                 Built::value(value, *span)
@@ -321,11 +343,11 @@ pub(crate) fn build_fragment<'a>(
                 span,
                 dynamic,
             } => {
-                let value = take(sources, *value);
                 let value = if *dynamic {
-                    memo_wrap(ast, *span, thunk(ast, *span, value), memo)
+                    let (setup, value) = sources.take_returned(*value);
+                    memo_wrap(ast, *span, thunk_with(ast, *span, setup, value), memo)
                 } else {
-                    value
+                    take(sources, *value)
                 };
                 Built::value(value, *span)
             }
@@ -378,27 +400,6 @@ fn build_callee<'a>(ast: &AstBuilder<'a>, callee: &Callee) -> Expression<'a> {
             }
         }
         Callee::This(span) => Expression::new_this_expression(*span, ast),
-    }
-}
-
-/// The statements a getter inlines from `(() => { ... })()`: the arrow's body, or `return`
-/// of its expression.
-// Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
-#[allow(clippy::wildcard_enum_match_arm)]
-fn inlined_call<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>) -> Vec<Statement<'a>> {
-    let Expression::CallExpression(call) = value else {
-        unreachable!("planned as a call");
-    };
-    let Expression::ArrowFunctionExpression(arrow) = call.unbox().callee else {
-        unreachable!("planned as an arrow call");
-    };
-    match arrow.unbox().body {
-        ArrowFunctionBody::FunctionBody(body) => body.unbox().statements.into_iter().collect(),
-        body => vec![Statement::new_return_statement(
-            span,
-            Some(body.into_expression()),
-            ast,
-        )],
     }
 }
 

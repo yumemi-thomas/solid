@@ -282,6 +282,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         let options = self.emitter.options;
         let span = plan.span;
         let tag = element.tag.as_str();
+        let mut called = false;
         let (value, literal, dynamic) = match &plan.value {
             PlanValue::None => (AttrValue::True, false, false),
             PlanValue::Literal(text) => (AttrValue::Text(text.clone()), true, false),
@@ -377,8 +378,10 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 dynamic,
                 marked,
                 confident,
+                called_function,
                 ..
             }) => {
+                called = *called_function;
                 let solid_plan::PlanExpr::Source(value) = value else {
                     unreachable!("writes come from source");
                 };
@@ -434,6 +437,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 read_shallow,
                 stateful: dom_with_state(tag, plan.key.trim_start_matches("prop:"))
                     == Some(State::Stateful),
+                called_function: called,
             });
             return Ok(());
         }

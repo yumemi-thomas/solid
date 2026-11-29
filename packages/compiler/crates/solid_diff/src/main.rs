@@ -7,7 +7,11 @@
 //! solid-diff --dump <task> <path>                                    # print one outcome
 //! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task
 //! solid-diff --bench [--task <prefix>]                               # time rebuilt vs legacy `transform` where the rebuild compiles
+//! solid-diff --try <file> [--task <prefix>]                          # legacy's output and the rebuild's verdict, per DOM task
 //! ```
+//!
+//! `--inputs-from <file>` keeps only the inputs whose paths the file lists, one per line;
+//! `--list` prints the paths of the inputs `jsx/dom` applies to.
 //!
 //! Exits 1 when anything differs. The in-process comparison runs every task through legacy and
 //! through the rebuild (ported exports rebuilt, the others legacy).
@@ -34,9 +38,80 @@ fn main() -> ExitCode {
     if let Some(filter) = &filter {
         inputs.retain(|input| input.path.to_string_lossy().contains(filter.as_str()));
     }
+    if let Some(list) = value("--inputs-from") {
+        let list = std::fs::read_to_string(list).expect("read the input list");
+        let paths: std::collections::HashSet<&str> = list.lines().collect();
+        inputs.retain(|input| paths.contains(input.path.to_string_lossy().as_ref()));
+    }
     let mut tasks = all_tasks();
     if let Some(prefix) = &task_prefix {
         tasks.retain(|task| task.name.starts_with(prefix.as_str()));
+    }
+
+    if args.iter().any(|arg| arg == "--list") {
+        let task = tasks
+            .iter()
+            .find(|task| task.name == "jsx/dom")
+            .expect("the jsx/dom task");
+        for input in inputs.iter().filter(|input| task.applies_to(input)) {
+            println!("{}", input.path.display());
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if let Some(path) = value("--try") {
+        // One file outside the discovered inputs: legacy's output, then whether the rebuild
+        // compiles it and agrees, for each transform task.
+        let source = std::fs::read_to_string(&path).expect("read the file");
+        let filename = std::path::Path::new(&path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let input = solid_diff::Input {
+            path: path.clone().into(),
+            filename,
+            source,
+            kind: solid_diff::InputKind::Jsx,
+        };
+        let mut failed = false;
+        let mut first = true;
+        for task in tasks.iter().filter(|task| {
+            matches!(task.kind, solid_diff::tasks::TaskKind::Transform(_))
+                && (task_prefix.is_some() || task.name.starts_with("jsx/dom"))
+        }) {
+            let legacy = Legacy.run(task, &input);
+            let rebuilt = Rebuilt.run(task, &input);
+            let coverage = solid_diff::rebuild_coverage(task, &input);
+            let verdict = match coverage {
+                Some(solid_diff::Coverage::Fallback(reason)) => format!("fallback: {reason}"),
+                _ if legacy == rebuilt => "rebuilt, same".to_owned(),
+                _ => {
+                    failed = true;
+                    "rebuilt, DIFFERENT".to_owned()
+                }
+            };
+            println!("== {} ({verdict})", task.name);
+            if std::mem::take(&mut first) || legacy != rebuilt {
+                println!("{}", legacy.code);
+                if let Some(error) = &legacy.error {
+                    println!("--- legacy error\n{error}");
+                }
+                if legacy != rebuilt {
+                    println!("--- rebuilt\n{}", rebuilt.code);
+                    if let Some(error) = &rebuilt.error {
+                        println!("--- rebuilt error\n{error}");
+                    }
+                    if legacy.map != rebuilt.map {
+                        println!("--- maps differ");
+                    }
+                }
+            }
+        }
+        return if failed {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        };
     }
 
     if let Some(i) = args.iter().position(|arg| arg == "--dump") {

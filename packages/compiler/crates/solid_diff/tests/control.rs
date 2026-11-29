@@ -367,12 +367,12 @@ fn rebuilt_transform_compiles_real_inputs() {
                     assert_eq!(templates + components, 0, "{}", task.name);
                 } else {
                     assert!(
-                        components >= 1_000,
+                        components >= 1_250,
                         "{}: only {components} real inputs compiled with components only",
                         task.name
                     );
                     assert!(
-                        templates >= 900,
+                        templates >= 1_600,
                         "{}: only {templates} real inputs compiled with templates",
                         task.name
                     );
@@ -415,7 +415,7 @@ fn rebuilt_transform_falls_back_per_module() {
     assert_eq!(coverage("dom-static-invalid.tsx"), Coverage::NoTemplates);
     assert_eq!(
         coverage("dom-static-mixed.tsx"),
-        Coverage::Fallback("nested root")
+        Coverage::Fallback("spread attribute")
     );
     // A reassigned name never folds: it is inserted as a hole.
     assert_eq!(coverage("dom-holes-reassigned.tsx"), Coverage::Templates);
@@ -430,6 +430,14 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-components-children.tsx",
         "dom-components-in-elements.tsx",
         "dom-fragments.tsx",
+        "dom-nested-phases.tsx",
+        "dom-nested-getters.tsx",
+        "dom-nested-holes.tsx",
+        "dom-nested-attrs.tsx",
+        "dom-nested-functions.tsx",
+        "dom-nested-bindings.tsx",
+        "dom-nested-ref.tsx",
+        "dom-nested-class-fields.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
@@ -455,9 +463,18 @@ fn rebuilt_transform_falls_back_per_module() {
         coverage("dom-components-show.tsx"),
         Coverage::Fallback("Show lowering")
     );
+    for (probe, reason) in [
+        ("dom-nested-dropped.tsx", "JSX dropped from the output"),
+        ("dom-nested-copied.tsx", "JSX in a copied expression"),
+        ("dom-nested-ref-assignable.tsx", "JSX in a ref"),
+        ("dom-nested-class.tsx", "JSX in a class inside a root"),
+    ] {
+        assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
+    }
     for probe in [
         "dom-static-fallback-split.tsx",
         "dom-static-fallback-namespace.tsx",
+        "dom-nested-late-binding.tsx",
     ] {
         assert_eq!(
             coverage(probe),
@@ -506,5 +523,56 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         );
     }
     eprintln!("precheck refused {refused}");
-    assert!(refused > 1_500, "only {refused} refused");
+    assert!(refused > 600, "only {refused} refused");
+}
+
+/// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their
+/// expressions (the `rebuilt_transform_compiles_real_inputs` control checks they agree).
+#[test]
+fn rebuilt_transform_compiles_real_nested_roots() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    use solid_semantic::{Needs, Options};
+    let inputs = solid_diff::inputs::discover();
+    let task = all_tasks()
+        .into_iter()
+        .find(|t| t.name == "jsx/dom")
+        .unwrap();
+    let built_ins = solid_compile::default_built_ins();
+    let options = solid_plan::PlanOptions {
+        wrap_conditionals: true,
+        built_ins: &built_ins,
+        lower_show: Some("@solidjs/web"),
+    };
+    let mut nested = 0;
+    for input in inputs.iter().filter(|input| task.applies_to(input)) {
+        let probe = input.path.components().any(|c| c.as_os_str() == "probes");
+        if probe
+            || !matches!(
+                rebuild_coverage(&task, input),
+                Some(Coverage::Templates | Coverage::Components)
+            )
+        {
+            continue;
+        }
+        let allocator = oxc_allocator::Allocator::default();
+        let document = solid_kernel::Document::new(&input.source, &input.filename);
+        let module = solid_syntax::parse(&allocator, &document).expect("it compiled");
+        let facts = solid_semantic::analyze(
+            &module,
+            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING,
+            &Options {
+                built_ins: &solid_compile::DEFAULT_BUILT_INS,
+                ..Options::default()
+            },
+        );
+        let plans = solid_plan::build(&module, &facts, &options).expect("it compiled");
+        if plans.roots.values().any(|root| root.parent.is_some()) {
+            nested += 1;
+        }
+    }
+    eprintln!("compiled with nested roots: {nested}");
+    assert!(
+        nested >= 700,
+        "only {nested} real inputs compiled with nested roots"
+    );
 }

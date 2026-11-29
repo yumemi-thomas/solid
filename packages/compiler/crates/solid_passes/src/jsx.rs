@@ -1,10 +1,11 @@
 //! The JSX pass: lowers every JSX root to the output mode's code.
 //!
 //! Every decision was made before this pass runs: the plans (`solid_plan::build`) on the
-//! untouched tree, and the emitter's layout, computed here in [`EmitOrder`] top-down with one
-//! shared `Names` and `Imports` before anything changes. Only then are the roots built and
-//! spliced into the tree, each at its site, and the helper imports and template declarations
-//! prepended.
+//! untouched tree, and the emitter's layout, computed here in the order legacy lowers roots
+//! ([`solid_plan::traverse`]) with one shared `Names` and `Imports` before anything changes.
+//! Only then are the roots built and spliced into the tree, each at its site (a nested root
+//! when the expression holding it is moved into its parent's output), and the helper imports
+//! and template declarations prepended.
 //!
 //! If the emitter refuses a module, nothing changes: the pass records why in
 //! [`PassCx::unsupported`] (or reports the compile error) and returns.
@@ -15,11 +16,11 @@ use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_span::Span;
 use solid_emit_dom::{
-    DomEmitter, DomOptions, Layout, Refusal, build_delegate_events, build_node, build_prelude,
-    iife, return_body, take_sources,
+    DomEmitter, DomOptions, Layout, Nested, Refusal, Sources, build_delegate_events, build_node,
+    build_prelude, iife, return_body,
 };
 use solid_kernel::{Imports, Names};
-use solid_plan::{Plans, RootKey, RootSite, emit_order};
+use solid_plan::{Plans, RootKey, RootSite};
 use solid_semantic::Needs;
 use solid_syntax::Module;
 
@@ -45,12 +46,12 @@ impl Pass for Jsx<'_> {
     fn run<'a>(&self, module: &mut Module<'a>, cx: &mut PassCx<'a, '_>) {
         let plans = cx.plans.expect("the jsx pass reads the plans");
         let emitter = DomEmitter::new(&self.dom);
-        let order = emit_order(plans, &emitter);
         let taken = cx.facts.taken_names();
         let is_taken = |name: &str| taken.contains(name);
         let mut names = Names::new(&is_taken);
         let mut imports = Imports::default();
-        let layout = match emitter.layout(plans, &order, &mut names, &mut imports, module.source())
+        let source = module.source();
+        let layout = match emitter.layout(&module.program, plans, &mut names, &mut imports, source)
         {
             Ok(layout) => layout,
             Err(Refusal::Unsupported(unsupported)) => {
@@ -90,7 +91,7 @@ impl Pass for Jsx<'_> {
 }
 
 /// A root's nodes, built at its site.
-struct Built<'a> {
+struct Spliced<'a> {
     site: RootSite,
     span: Span,
     value: Expression<'a>,
@@ -106,21 +107,29 @@ struct Splicer<'a, 'f> {
 }
 
 impl<'a> Splicer<'a, '_> {
-    /// Builds the root `expression` is, moving its hole expressions out of it.
-    fn take(&mut self, expression: &mut Expression<'a>) -> Option<Built<'a>> {
+    /// Builds the root `expression` is, moving its hole expressions out of it (and building
+    /// the roots nested in them).
+    fn take(&mut self, expression: &mut Expression<'a>) -> Option<Spliced<'a>> {
         let node = match expression {
             Expression::JSXElement(element) => element.node_id(),
             Expression::JSXFragment(fragment) => fragment.node_id(),
             _ => return None,
         };
         let key = RootKey::Jsx(node);
-        let layout = self.layout.roots.get(&key)?;
+        let (ast, memo, layout) = (self.ast, self.memo, self.layout);
+        let node = layout.roots.get(&key)?;
         let root = self.plans.root(key);
-        let mut sources = take_sources(expression, self.ast);
-        let built = build_node(self.ast, layout, self.memo, &mut sources);
+        let site = root.site;
+        let nested = root
+            .nested
+            .iter()
+            .map(|nested| self.plans.root(*nested).span)
+            .collect();
+        let mut sources = Sources::new(expression, ast, self, nested);
+        let built = build_node(ast, node, memo, &mut sources);
         self.spliced += 1;
-        Some(Built {
-            site: root.site,
+        Some(Spliced {
+            site,
             span: built.span,
             value: built.value,
             setup: built.setup,
@@ -129,7 +138,7 @@ impl<'a> Splicer<'a, '_> {
 
     /// The value of a root lowered in place: its setup in an arrow called at once, spanned
     /// `span`.
-    fn in_place(&self, built: Built<'a>, span: Span) -> Expression<'a> {
+    fn in_place(&self, built: Spliced<'a>, span: Span) -> Expression<'a> {
         if built.setup.is_empty() {
             built.value
         } else {
@@ -181,6 +190,25 @@ impl<'a> Splicer<'a, '_> {
             index += 1;
         }
         before
+    }
+}
+
+impl<'a> Nested<'a> for Splicer<'a, '_> {
+    fn splice(&mut self, expression: &mut Expression<'a>) {
+        self.visit_expression(expression);
+    }
+
+    fn splice_statements(&mut self, statements: &mut ArenaVec<'a, Statement<'a>>) {
+        self.visit_statements(statements);
+    }
+
+    fn build(&mut self, mut root: Expression<'a>) -> solid_emit_dom::Built<'a> {
+        let built = self.take(&mut root).expect("a planned root");
+        solid_emit_dom::Built {
+            value: built.value,
+            setup: built.setup,
+            span: built.span,
+        }
     }
 }
 

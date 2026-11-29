@@ -1,51 +1,910 @@
-//! The order roots are emitted in.
+//! The order roots are lowered in.
 //!
 //! Every generated name, the helper import order and the delegated-event order follow the order
-//! legacy lowers roots in: top-down, outer root first, its nested roots after, in each mode's
-//! output order. Emitting in that order with one shared `Names` and `Imports` reproduces the
-//! numbering; the results are spliced into the tree afterwards, inner roots into their
-//! placeholders.
+//! legacy lowers roots in. That order comes from two walks over the module as it is being
+//! rewritten (`shared/transform.rs`, `shared/statements.rs`):
+//!
+//! - The *transform walk* (`T`) processes each statement list: a `var` initializer or `return`
+//!   that is JSX lowers with its setup hoisted before the statement; any other statement is
+//!   walked, and each root met is lowered in place. A root's replacement is not walked.
+//! - After each statement, and again over the whole list at its end, the *deferred walk* (`D`)
+//!   goes through the output in document order: it lowers the raw JSX it meets and walks the
+//!   replacement at once, and processes every function the transform walk has not processed
+//!   yet with the transform walk (functions it has are skipped).
+//!
+//! So a root nested in another root's expressions is lowered where its parent's output puts it,
+//! and when: with the parent's statement, or at the end of the list when the parent's setup is
+//! hoisted before its statement. [`traverse`] replays both walks on the untouched tree, read-only:
+//! when it reaches a root, it asks the emitter to lower (lay out) the root and to describe its
+//! output as a [`Shape`]: where the root's source expressions end up, inside which generated
+//! functions and statements. The emitter lays out roots in exactly legacy's order, with one shared
+//! `Names` and `Imports`; nothing is spliced until every root is laid out.
+//!
+//! Only roots decide the order, so neither walk enters code that holds no root still to lower
+//! (legacy walks it again at every list's end, to no effect).
 
-use crate::{Plans, Root, RootKey};
+use std::rc::Rc;
 
-/// When a nested root is lowered relative to the statement holding its parent.
+use oxc_ast::ast::*;
+use oxc_ast_visit::{Visit, walk};
+use oxc_span::{GetSpan, Span};
+use oxc_syntax::node::NodeId;
+use oxc_syntax::scope::ScopeFlags;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::{ExprRef, Plans, RootKey, Unsupported};
+
+/// A step from an expression to one of its parts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Phase {
-    /// While the statement is processed (raw JSX the parent's replacement keeps).
-    Statement,
-    /// After every statement of the enclosing list (JSX in setup statements inserted before
-    /// the parent's statement).
-    ContainerEnd,
+pub enum Step {
+    /// `test` of `test ? a : b`.
+    Test,
+    Consequent,
+    Alternate,
+    /// The operands of a logical expression.
+    Left,
+    Right,
+    /// The callee of a call.
+    Callee,
+    /// An element of an array literal.
+    Element(u32),
 }
 
-/// The nested roots of a root in the order a mode's output holds them.
-pub trait NestedOrder {
-    fn nested_order(&self, root: &Root, plans: &Plans) -> Vec<(RootKey, Phase)>;
+/// Where a root's source expressions sit in its output, in document order. Generated code that
+/// holds no source expression is left out, except where a statement or function exists.
+#[derive(Debug)]
+pub enum Out {
+    /// A source expression (a root's container expression, or a part of one) placed as written.
+    Source(ExprRef, Vec<Step>),
+    /// A copy of a source expression (the left side of `a && b`, read twice).
+    Clone(ExprRef, Vec<Step>),
+    /// A generated function.
+    Function(Body),
+    /// Generated nodes holding these, in order.
+    Seq(Vec<Out>),
 }
 
-/// Roots in emission order: each top-level root in source order, followed by its nested roots
-/// as the emitter orders them, depth first.
+impl Out {
+    pub fn source(expression: ExprRef) -> Self {
+        Out::Source(expression, Vec::new())
+    }
+
+    pub fn part(expression: ExprRef, steps: Vec<Step>) -> Self {
+        Out::Source(expression, steps)
+    }
+
+    /// Generated code with no source expression in it.
+    pub fn none() -> Self {
+        Out::Seq(Vec::new())
+    }
+
+    /// `function () { return value; }`.
+    pub fn returning(value: Out) -> Self {
+        Out::Function(Body::Statements(vec![Stmt::Return(value)]))
+    }
+
+    /// `() => value`.
+    pub fn concise(value: Out) -> Self {
+        Out::Function(Body::Expression(Box::new(value)))
+    }
+}
+
+/// A generated function's body.
+#[derive(Debug)]
+pub enum Body {
+    /// `() => value`.
+    Expression(Box<Out>),
+    Statements(Vec<Stmt>),
+    /// The body of a source zero-argument arrow called in place (`ExprRef` is the call), moved
+    /// into a getter: its statements, or `return` of its expression.
+    Inlined(ExprRef),
+}
+
+/// A generated statement.
+#[derive(Debug)]
+pub enum Stmt {
+    Return(Out),
+    /// `var name = value`.
+    Var(Out),
+    Expression(Out),
+}
+
+/// What a root lowers to: the statements that must run first, and its value.
+#[derive(Debug)]
+pub struct Shape {
+    pub setup: Vec<Stmt>,
+    pub value: Out,
+}
+
+impl Shape {
+    /// In an expression the setup moves into an arrow called in place.
+    fn in_place(self) -> Out {
+        if self.setup.is_empty() {
+            return self.value;
+        }
+        let mut statements = self.setup;
+        statements.push(Stmt::Return(self.value));
+        Out::Function(Body::Statements(statements))
+    }
+}
+
+/// Lays out roots as the traversal reaches them.
+pub trait Lower {
+    type Error: From<Unsupported>;
+
+    /// Lowers `key` (allocating its names now) and describes its output; when `shape` is
+    /// false (the root holds no other root) only whether it has setup matters.
+    fn lower(&mut self, key: RootKey, shape: bool) -> Result<Shape, Self::Error>;
+}
+
+/// The roots in the order they were lowered.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct EmitOrder(pub Vec<RootKey>);
 
-pub fn emit_order(plans: &Plans, emitter: &impl NestedOrder) -> EmitOrder {
-    let mut order = Vec::with_capacity(plans.roots.len());
-    for &key in &plans.top_level {
-        push_subtree(plans, emitter, key, &mut order);
+/// Replays legacy's walks over `program`, lowering every root of `plans` with `lower` in the
+/// order legacy lowers them.
+pub fn traverse<L: Lower>(
+    program: &Program<'_>,
+    plans: &Plans,
+    lower: &mut L,
+) -> Result<EmitOrder, L::Error> {
+    // With no root inside another, the transform walk lowers every root, in document order,
+    // and the deferred walks find nothing (the plan refuses JSX where the transform walk does
+    // not reach it).
+    if plans.roots.len() == plans.top_level.len() {
+        for &key in &plans.top_level {
+            lower.lower(key, false)?;
+        }
+        return Ok(EmitOrder(plans.top_level.clone()));
     }
-    EmitOrder(order)
+    let mut spans: Vec<(u32, u32)> = plans
+        .roots
+        .values()
+        .map(|root| (root.span.start, root.span.end))
+        .collect();
+    spans.sort_unstable();
+    let mut state = State {
+        plans,
+        pending: spans.iter().copied().collect(),
+        spans,
+        lower,
+        lowered: FxHashMap::default(),
+        arrow_bodies: FxHashMap::default(),
+        marked: FxHashSet::default(),
+        order: Vec::with_capacity(plans.roots.len()),
+        error: None,
+    };
+    Walker {
+        state: &mut state,
+        deferred: false,
+    }
+    .visit_program(program);
+    if let Some(error) = state.error {
+        return Err(error);
+    }
+    if state.order.len() != plans.roots.len() {
+        // A root whose source the output drops (an extra element of a `[handler, data]` array):
+        // legacy never lowers it.
+        let span = plans
+            .roots
+            .iter()
+            .filter(|(key, _)| !state.lowered.contains_key(key))
+            .map(|(_, root)| root.span)
+            .min_by_key(|span| span.start)
+            .unwrap_or_default();
+        return Err(Unsupported::new(span, "JSX dropped from the output").into());
+    }
+    Ok(EmitOrder(state.order))
 }
 
-fn push_subtree(plans: &Plans, emitter: &impl NestedOrder, key: RootKey, order: &mut Vec<RootKey>) {
-    order.push(key);
-    let root = plans.root(key);
-    let nested = emitter.nested_order(root, plans);
-    // Container-end roots wait for the statement-phase ones of the same parent.
-    for phase in [crate::Phase::Statement, crate::Phase::ContainerEnd] {
-        for &(child, child_phase) in &nested {
-            if child_phase == phase {
-                push_subtree(plans, emitter, child, order);
+/// A lowered root's output: the setup hoisted before its statement (empty in place), and the
+/// value at its position.
+#[derive(Debug)]
+struct Lowered {
+    setup: Vec<Stmt>,
+    value: Out,
+}
+
+#[derive(Clone, Copy)]
+enum Placement {
+    InPlace,
+    Hoisted,
+    ArrowBody,
+}
+
+/// A function the transform walk processed, so the deferred walk skips it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum FunctionKey {
+    Source(NodeId),
+    /// A generated one, by the address of its body in a stored shape.
+    Generated(usize),
+}
+
+/// A root's JSX node.
+#[derive(Clone, Copy)]
+enum Jsx<'r, 'a> {
+    Element(&'r JSXElement<'a>),
+    Fragment(&'r JSXFragment<'a>),
+}
+
+impl<'r, 'a> Jsx<'r, 'a> {
+    fn of(expression: &'r Expression<'a>) -> Option<Self> {
+        match expression {
+            Expression::JSXElement(element) => Some(Jsx::Element(element)),
+            Expression::JSXFragment(fragment) => Some(Jsx::Fragment(fragment)),
+            _ => None,
+        }
+    }
+
+    fn key(self) -> RootKey {
+        RootKey::Jsx(match self {
+            Jsx::Element(element) => element.node_id(),
+            Jsx::Fragment(fragment) => fragment.node_id(),
+        })
+    }
+
+    fn span(self) -> Span {
+        match self {
+            Jsx::Element(element) => element.span,
+            Jsx::Fragment(fragment) => fragment.span,
+        }
+    }
+
+    /// The root's container expressions, which its shape refers to.
+    fn containers(self) -> Containers<'r, 'a> {
+        let mut found = Vec::new();
+        match self {
+            Jsx::Element(element) => element_containers(element, &mut found),
+            Jsx::Fragment(fragment) => children_containers(&fragment.children, &mut found),
+        }
+        Containers(found)
+    }
+}
+
+/// The container expressions of a root, by node.
+struct Containers<'r, 'a>(Vec<(NodeId, &'r Expression<'a>)>);
+
+impl<'r, 'a> Containers<'r, 'a> {
+    fn resolve(&self, expression: ExprRef, steps: &[Step]) -> Option<&'r Expression<'a>> {
+        let mut found = self
+            .0
+            .iter()
+            .find(|(node, _)| *node == expression.0)
+            .map(|(_, expression)| *expression)?;
+        for step in steps {
+            found = match (step, found) {
+                (Step::Test, Expression::ConditionalExpression(c)) => &c.test,
+                (Step::Consequent, Expression::ConditionalExpression(c)) => &c.consequent,
+                (Step::Alternate, Expression::ConditionalExpression(c)) => &c.alternate,
+                (Step::Left, Expression::LogicalExpression(l)) => &l.left,
+                (Step::Right, Expression::LogicalExpression(l)) => &l.right,
+                (Step::Callee, Expression::CallExpression(call)) => &call.callee,
+                (Step::Element(index), Expression::ArrayExpression(array)) => {
+                    array.elements.get(*index as usize)?.as_expression()?
+                }
+                _ => return None,
+            };
+        }
+        Some(found)
+    }
+}
+
+fn element_containers<'r, 'a>(
+    element: &'r JSXElement<'a>,
+    found: &mut Vec<(NodeId, &'r Expression<'a>)>,
+) {
+    for attribute in &element.opening_element.attributes {
+        match attribute {
+            JSXAttributeItem::Attribute(attribute) => match &attribute.value {
+                Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                    if let Some(expression) = container.expression.as_expression() {
+                        found.push((expression.node_id(), expression));
+                    }
+                }
+                Some(JSXAttributeValue::Element(element)) => element_containers(element, found),
+                Some(JSXAttributeValue::Fragment(fragment)) => {
+                    children_containers(&fragment.children, found);
+                }
+                Some(JSXAttributeValue::StringLiteral(_)) | None => {}
+            },
+            JSXAttributeItem::SpreadAttribute(spread) => {
+                found.push((spread.argument.node_id(), &spread.argument));
             }
+        }
+    }
+    children_containers(&element.children, found);
+}
+
+fn children_containers<'r, 'a>(
+    children: &'r [JSXChild<'a>],
+    found: &mut Vec<(NodeId, &'r Expression<'a>)>,
+) {
+    for child in children {
+        match child {
+            JSXChild::Element(element) => element_containers(element, found),
+            JSXChild::Fragment(fragment) => children_containers(&fragment.children, found),
+            JSXChild::ExpressionContainer(container) => {
+                if let Some(expression) = container.expression.as_expression() {
+                    found.push((expression.node_id(), expression));
+                }
+            }
+            JSXChild::Spread(spread) => {
+                found.push((spread.expression.node_id(), &spread.expression))
+            }
+            JSXChild::Text(_) => {}
+        }
+    }
+}
+
+struct State<'p, 'l, L: Lower> {
+    plans: &'p Plans,
+    /// The spans of every root, sorted.
+    spans: Vec<(u32, u32)>,
+    /// The spans of the roots not lowered yet.
+    pending: std::collections::BTreeSet<(u32, u32)>,
+    lower: &'l mut L,
+    lowered: FxHashMap<RootKey, Rc<Lowered>>,
+    /// Class property arrows whose JSX body was lowered with its setup into the arrow's body.
+    arrow_bodies: FxHashMap<NodeId, RootKey>,
+    marked: FxHashSet<FunctionKey>,
+    order: Vec<RootKey>,
+    error: Option<L::Error>,
+}
+
+/// One entry of a statement list as the deferred walk sees it at the list's end.
+enum Item<'r, 'a> {
+    /// A source statement (of a `var` declaration lowered with roots, the declarators from
+    /// `first` on).
+    Statement(&'r Statement<'a>, usize),
+    /// Declarators `range` of a declaration, split off before a root's setup.
+    Declarators(&'r VariableDeclaration<'a>, std::ops::Range<usize>),
+    /// A generated statement of a root's shape, resolved against that root's containers.
+    Generated(&'r Stmt),
+    /// A generated `return` of a source expression (an inlined arrow's expression body).
+    ReturnSource(&'r Expression<'a>),
+    /// The hoisted setup of the root.
+    Setup(Jsx<'r, 'a>),
+}
+
+impl<'p, 'l, L: Lower> State<'p, 'l, L> {
+    /// Whether a root still to lower lies within `span`.
+    fn holds_pending(&self, span: Span) -> bool {
+        let first = self.spans.partition_point(|&(start, _)| start < span.start);
+        // Most code holds no root at all.
+        if self
+            .spans
+            .get(first)
+            .is_none_or(|&(start, _)| start >= span.end)
+        {
+            return false;
+        }
+        self.pending
+            .range((span.start, 0)..)
+            .next()
+            .is_some_and(|&(start, end)| start < span.end && end <= span.end)
+    }
+
+    fn fail(&mut self, error: L::Error) {
+        if self.error.is_none() {
+            self.error = Some(error);
+        }
+    }
+
+    fn unsupported(&mut self, span: Span, reason: &'static str) {
+        self.fail(Unsupported::new(span, reason).into());
+    }
+
+    /// Lowers a root, its setup in place (inside an arrow called at once), hoisted, or as the
+    /// body of a class property arrow.
+    fn lower_root(&mut self, jsx: Jsx<'_, '_>, placement: Placement) -> Option<Rc<Lowered>> {
+        if self.error.is_some() {
+            return None;
+        }
+        let key = jsx.key();
+        if let Some(lowered) = self.lowered.get(&key) {
+            return Some(lowered.clone());
+        }
+        if !self.plans.roots.contains_key(&key) {
+            self.unsupported(jsx.span(), "unplanned root");
+            return None;
+        }
+        let shape = match self
+            .lower
+            .lower(key, !self.plans.root(key).nested.is_empty())
+        {
+            Ok(shape) => shape,
+            Err(error) => {
+                self.fail(error);
+                return None;
+            }
+        };
+        self.order.push(key);
+        let span = jsx.span();
+        self.pending.remove(&(span.start, span.end));
+        let lowered = Rc::new(match placement {
+            Placement::Hoisted => Lowered {
+                setup: shape.setup,
+                value: shape.value,
+            },
+            Placement::InPlace => Lowered {
+                setup: Vec::new(),
+                value: shape.in_place(),
+            },
+            Placement::ArrowBody => {
+                let mut body = shape.setup;
+                body.push(Stmt::Return(shape.value));
+                Lowered {
+                    setup: body,
+                    value: Out::none(),
+                }
+            }
+        });
+        self.lowered.insert(key, lowered.clone());
+        Some(lowered)
+    }
+
+    /// A root met by a walk outside a statement position: lowered in place if it is not yet,
+    /// and its replacement walked by the deferred walk.
+    fn at_root(&mut self, jsx: Jsx<'_, '_>, deferred: bool) {
+        let Some(lowered) = self.lower_root(jsx, Placement::InPlace) else {
+            return;
+        };
+        if deferred && self.holds_pending(jsx.span()) {
+            let containers = jsx.containers();
+            self.walk_out(&lowered.value, &containers, true);
+        }
+    }
+
+    fn walk_expression(&mut self, expression: &Expression<'_>, deferred: bool) {
+        Walker {
+            state: self,
+            deferred,
+        }
+        .visit_expression(expression);
+    }
+
+    fn walk_statement(&mut self, statement: &Statement<'_>, deferred: bool) {
+        Walker {
+            state: self,
+            deferred,
+        }
+        .visit_statement(statement);
+    }
+
+    /// Walks a generated node of a root's output.
+    fn walk_out(&mut self, out: &Out, containers: &Containers<'_, '_>, deferred: bool) {
+        if self.error.is_some() {
+            return;
+        }
+        match out {
+            Out::Source(expression, steps) => match containers.resolve(*expression, steps) {
+                Some(expression) => self.walk_expression(expression, deferred),
+                None => self.unsupported(Span::default(), "output shape mismatch"),
+            },
+            Out::Clone(expression, steps) => {
+                // Legacy lowers a copy of raw JSX as a root of its own.
+                if let Some(expression) = containers.resolve(*expression, steps)
+                    && contains_jsx(expression)
+                {
+                    self.unsupported(expression.span(), "JSX in a copied expression");
+                }
+            }
+            Out::Function(body) => {
+                let key = FunctionKey::Generated(std::ptr::from_ref(body) as usize);
+                if !self.marked.contains(&key) {
+                    self.function_body(body, containers);
+                    self.marked.insert(key);
+                }
+            }
+            Out::Seq(items) => {
+                for item in items {
+                    self.walk_out(item, containers, deferred);
+                }
+            }
+        }
+    }
+
+    fn walk_stmt(&mut self, statement: &Stmt, containers: &Containers<'_, '_>, deferred: bool) {
+        match statement {
+            Stmt::Return(out) | Stmt::Var(out) | Stmt::Expression(out) => {
+                self.walk_out(out, containers, deferred);
+            }
+        }
+    }
+
+    /// The transform walk of a generated function.
+    fn function_body(&mut self, body: &Body, containers: &Containers<'_, '_>) {
+        match body {
+            Body::Statements(statements) => {
+                let items = statements.iter().map(Item::Generated).collect();
+                self.process(items, containers);
+            }
+            Body::Expression(value) => {
+                self.walk_out(value, containers, false);
+                self.walk_out(value, containers, true);
+            }
+            Body::Inlined(call) => {
+                let arrow = match containers.resolve(*call, &[Step::Callee]) {
+                    Some(Expression::ArrowFunctionExpression(arrow)) => arrow,
+                    _ => return self.unsupported(Span::default(), "output shape mismatch"),
+                };
+                match (arrow.get_expression(), arrow.get_function_body()) {
+                    (Some(expression), _) => {
+                        self.process(vec![Item::ReturnSource(expression)], containers);
+                    }
+                    (None, Some(body)) => self.process_source(&body.statements),
+                    (None, None) => {}
+                }
+            }
+        }
+    }
+
+    /// `process_statements` over a source statement list.
+    fn process_source<'r, 'a>(&mut self, statements: &'r [Statement<'a>]) {
+        let items = statements.iter().map(|s| Item::Statement(s, 0)).collect();
+        self.process(items, &Containers(Vec::new()));
+    }
+
+    /// `process_statements`: each statement lowered by the transform walk and followed by the
+    /// deferred walk, then the deferred walk over the whole list with the hoisted setup.
+    fn process<'r, 'a>(&mut self, statements: Vec<Item<'r, 'a>>, containers: &Containers<'r, 'a>) {
+        let mut list: Vec<Item<'r, 'a>> = Vec::with_capacity(statements.len());
+        for item in statements {
+            if self.error.is_some() {
+                return;
+            }
+            match item {
+                Item::Statement(statement, _) => self.source_statement(statement, &mut list),
+                Item::Generated(statement) => {
+                    self.generated_statement(statement, containers, &mut list);
+                }
+                Item::ReturnSource(expression) => {
+                    self.returned(expression, &mut list, || Item::ReturnSource(expression));
+                }
+                Item::Declarators(..) | Item::Setup(_) => unreachable!("not a list entry"),
+            }
+        }
+        for item in &list {
+            if self.error.is_some() {
+                return;
+            }
+            match item {
+                Item::Statement(statement, first) => {
+                    self.deferred_statement(statement, *first);
+                }
+                Item::Declarators(declaration, range) => {
+                    for declarator in &declaration.declarations[range.clone()] {
+                        self.deferred_declarator(declarator);
+                    }
+                }
+                Item::Generated(statement) => self.deferred_generated(statement, containers),
+                Item::ReturnSource(expression) => self.deferred_returned(expression),
+                Item::Setup(jsx) => {
+                    if !self.holds_pending(jsx.span()) {
+                        continue;
+                    }
+                    let lowered = self.lowered[&jsx.key()].clone();
+                    let root_containers = jsx.containers();
+                    for statement in &lowered.setup {
+                        self.walk_stmt(statement, &root_containers, true);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A source statement: a `var` initializer or `return` that is a root lowers with its setup
+    /// hoisted; anything else is walked.
+    fn source_statement<'r, 'a>(
+        &mut self,
+        statement: &'r Statement<'a>,
+        list: &mut Vec<Item<'r, 'a>>,
+    ) {
+        if let Some(declaration) = jsx_declaration(statement) {
+            let mut first = 0;
+            for (index, declarator) in declaration.declarations.iter().enumerate() {
+                let Some(init) = &declarator.init else {
+                    continue;
+                };
+                match Jsx::of(init) {
+                    Some(jsx) => {
+                        let Some(lowered) = self.lower_root(jsx, Placement::Hoisted) else {
+                            return;
+                        };
+                        if !lowered.setup.is_empty() {
+                            // Setup may read the declarators before it, which split off first.
+                            if index > first {
+                                list.push(Item::Declarators(declaration, first..index));
+                                first = index;
+                            }
+                            list.push(Item::Setup(jsx));
+                        }
+                    }
+                    None => self.walk_expression(init, false),
+                }
+            }
+            self.deferred_statement(statement, first);
+            list.push(Item::Statement(statement, first));
+            return;
+        }
+        if let Statement::ReturnStatement(ret) = statement
+            && let Some(argument) = &ret.argument
+            && Jsx::of(argument).is_some()
+        {
+            self.returned(argument, list, || Item::Statement(statement, 0));
+            return;
+        }
+        self.walk_statement(statement, false);
+        self.deferred_statement(statement, 0);
+        list.push(Item::Statement(statement, 0));
+    }
+
+    /// `return value`: a root lowers with its setup hoisted, anything else is walked.
+    fn returned<'r, 'a>(
+        &mut self,
+        value: &'r Expression<'a>,
+        list: &mut Vec<Item<'r, 'a>>,
+        item: impl FnOnce() -> Item<'r, 'a>,
+    ) {
+        match Jsx::of(value) {
+            Some(jsx) => {
+                let Some(lowered) = self.lower_root(jsx, Placement::Hoisted) else {
+                    return;
+                };
+                if !lowered.setup.is_empty() {
+                    list.push(Item::Setup(jsx));
+                }
+            }
+            None => self.walk_expression(value, false),
+        }
+        self.deferred_returned(value);
+        list.push(item());
+    }
+
+    fn deferred_returned(&mut self, value: &Expression<'_>) {
+        match Jsx::of(value) {
+            Some(jsx) => self.deferred_root_value(jsx),
+            None => self.walk_expression(value, true),
+        }
+    }
+
+    /// The deferred walk over a root lowered with its setup hoisted: its value.
+    fn deferred_root_value(&mut self, jsx: Jsx<'_, '_>) {
+        if !self.holds_pending(jsx.span()) {
+            return;
+        }
+        let lowered = self.lowered[&jsx.key()].clone();
+        let containers = jsx.containers();
+        self.walk_out(&lowered.value, &containers, true);
+    }
+
+    /// The deferred walk over a source statement (of a declaration lowered with roots, the
+    /// declarators from `first` on).
+    fn deferred_statement(&mut self, statement: &Statement<'_>, first: usize) {
+        if let Some(declaration) = jsx_declaration(statement) {
+            for declarator in &declaration.declarations[first..] {
+                self.deferred_declarator(declarator);
+            }
+            return;
+        }
+        if let Statement::ReturnStatement(ret) = statement
+            && let Some(argument) = &ret.argument
+            && let Some(jsx) = Jsx::of(argument)
+        {
+            return self.deferred_root_value(jsx);
+        }
+        self.walk_statement(statement, true);
+    }
+
+    fn deferred_declarator(&mut self, declarator: &VariableDeclarator<'_>) {
+        Walker {
+            state: self,
+            deferred: true,
+        }
+        .visit_binding_pattern(&declarator.id);
+        if let Some(init) = &declarator.init {
+            match Jsx::of(init) {
+                Some(jsx) => self.deferred_root_value(jsx),
+                None => self.walk_expression(init, true),
+            }
+        }
+    }
+
+    /// A generated statement of a function body: a `return` of a root lowers with its setup
+    /// hoisted into the body.
+    fn generated_statement<'r, 'a>(
+        &mut self,
+        statement: &'r Stmt,
+        containers: &Containers<'r, 'a>,
+        list: &mut Vec<Item<'r, 'a>>,
+    ) {
+        match statement {
+            Stmt::Return(out) => {
+                if let Some(value) = direct_source(out, containers) {
+                    return self.returned(value, list, || Item::Generated(statement));
+                }
+            }
+            Stmt::Var(out) => {
+                if let Some(value) = direct_source(out, containers)
+                    && Jsx::of(value.get_inner_expression()).is_some()
+                {
+                    return self.unsupported(value.span(), "JSX in a generated declaration");
+                }
+            }
+            Stmt::Expression(_) => {}
+        }
+        self.walk_stmt(statement, containers, false);
+        self.deferred_generated(statement, containers);
+        list.push(Item::Generated(statement));
+    }
+
+    fn deferred_generated(&mut self, statement: &Stmt, containers: &Containers<'_, '_>) {
+        if let Stmt::Return(out) = statement
+            && let Some(value) = direct_source(out, containers)
+        {
+            return self.deferred_returned(value);
+        }
+        self.walk_stmt(statement, containers, true);
+    }
+
+    /// A class property's value (`lower_class_field_value`): a root lowers in place, an arrow's
+    /// root body with its setup in the arrow's body; anything else is walked.
+    fn class_field(&mut self, value: &Expression<'_>) {
+        if let Some(jsx) = Jsx::of(value) {
+            self.lower_root(jsx, Placement::InPlace);
+            return;
+        }
+        if let Expression::ArrowFunctionExpression(arrow) = value
+            && let Some(Expression::JSXElement(element)) = arrow.get_expression()
+        {
+            let jsx = Jsx::Element(element);
+            if self.lower_root(jsx, Placement::ArrowBody).is_some() {
+                self.arrow_bodies.insert(arrow.node_id(), jsx.key());
+            }
+            return;
+        }
+        self.walk_expression(value, false);
+    }
+
+    /// The transform walk of a class property arrow whose body is a root and its setup.
+    fn arrow_body(&mut self, key: RootKey, arrow: &ArrowFunctionExpression<'_>) {
+        let lowered = self.lowered[&key].clone();
+        let Some(Expression::JSXElement(element)) = arrow.get_expression() else {
+            unreachable!("recorded for a JSX body");
+        };
+        let containers = Jsx::Element(element).containers();
+        let items = lowered.setup.iter().map(Item::Generated).collect();
+        self.process(items, &containers);
+    }
+}
+
+/// The declaration of a statement whose initializers include JSX (through TypeScript wrappers):
+/// the transform lowers its JSX declarators with their setup hoisted.
+fn jsx_declaration<'r, 'a>(statement: &'r Statement<'a>) -> Option<&'r VariableDeclaration<'a>> {
+    let declaration = match statement {
+        Statement::VariableDeclaration(declaration) => declaration,
+        Statement::ExportDeclaration(export) => match &export.declaration {
+            Declaration::VariableDeclaration(declaration) => declaration,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    declaration
+        .declarations
+        .iter()
+        .any(|declarator| {
+            declarator.init.as_ref().is_some_and(|init| {
+                matches!(
+                    init.get_inner_expression(),
+                    Expression::JSXElement(_) | Expression::JSXFragment(_)
+                )
+            })
+        })
+        .then_some(&**declaration)
+}
+
+/// The source expression a generated node is, when it is one as written.
+fn direct_source<'r, 'a>(out: &Out, containers: &Containers<'r, 'a>) -> Option<&'r Expression<'a>> {
+    match out {
+        Out::Source(expression, steps) => containers.resolve(*expression, steps),
+        Out::Clone(..) | Out::Function(_) | Out::Seq(_) => None,
+    }
+}
+
+fn contains_jsx(expression: &Expression<'_>) -> bool {
+    struct Find(bool);
+    impl<'a> Visit<'a> for Find {
+        fn visit_jsx_element(&mut self, _: &JSXElement<'a>) {
+            self.0 = true;
+        }
+        fn visit_jsx_fragment(&mut self, _: &JSXFragment<'a>) {
+            self.0 = true;
+        }
+    }
+    let mut find = Find(false);
+    find.visit_expression(expression);
+    find.0
+}
+
+/// One of the two walks over source code.
+struct Walker<'s, 'p, 'l, L: Lower> {
+    state: &'s mut State<'p, 'l, L>,
+    /// The deferred walk (else the transform walk).
+    deferred: bool,
+}
+
+impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, '_, L> {
+    fn visit_statement(&mut self, statement: &Statement<'a>) {
+        if self.state.holds_pending(statement.span()) {
+            walk::walk_statement(self, statement);
+        }
+    }
+
+    fn visit_statements(&mut self, statements: &oxc_allocator::Vec<'a, Statement<'a>>) {
+        if self.deferred {
+            walk::walk_statements(self, statements);
+        } else {
+            self.state.process_source(statements);
+        }
+    }
+
+    fn visit_expression(&mut self, expression: &Expression<'a>) {
+        if self.state.error.is_some() || !self.state.holds_pending(expression.span()) {
+            return;
+        }
+        if let Some(jsx) = Jsx::of(expression) {
+            return self.state.at_root(jsx, self.deferred);
+        }
+        if self.deferred {
+            let key = match expression {
+                Expression::FunctionExpression(function) => function.node_id(),
+                Expression::ArrowFunctionExpression(arrow) => arrow.node_id(),
+                _ => return walk::walk_expression(self, expression),
+            };
+            // A function the transform walk has processed holds nothing raw.
+            if !self.state.marked.contains(&FunctionKey::Source(key)) {
+                self.state.walk_expression(expression, false);
+            }
+            return;
+        }
+        walk::walk_expression(self, expression);
+    }
+
+    fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
+        walk::walk_function(self, function, flags);
+        if !self.deferred {
+            self.state
+                .marked
+                .insert(FunctionKey::Source(function.node_id()));
+        }
+    }
+
+    fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
+        if self.deferred {
+            return walk::walk_arrow_function_expression(self, arrow);
+        }
+        if let Some(&key) = self.state.arrow_bodies.get(&arrow.node_id()) {
+            self.visit_formal_parameters(&arrow.params);
+            self.state.arrow_body(key, arrow);
+        } else {
+            walk::walk_arrow_function_expression(self, arrow);
+            if let Some(body) = arrow.get_expression() {
+                self.state.walk_expression(body, true);
+            }
+        }
+        self.state
+            .marked
+            .insert(FunctionKey::Source(arrow.node_id()));
+    }
+
+    fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {
+        if self.deferred {
+            return walk::walk_property_definition(self, property);
+        }
+        // The transform lowers the value on its own; the key and decorators wait for the
+        // deferred walk.
+        if let Some(value) = &property.value {
+            self.state.class_field(value);
         }
     }
 }

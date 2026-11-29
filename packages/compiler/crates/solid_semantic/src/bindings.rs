@@ -105,9 +105,15 @@ impl Visible {
 }
 
 /// The binding visible at every identifier the JSX transform may evaluate: the identifiers of
-/// each top-level JSX root's attribute values and children, reached through the operators
-/// static evaluation looks through. Identifiers inside functions and inside JSX nested in an
-/// expression are not included (the transform reaches those later).
+/// each JSX root's attribute values and children, reached through the operators static
+/// evaluation looks through (never into functions or nested JSX, which are roots of their own).
+///
+/// A root nested in another root's expressions is lowered later than its place in the source:
+/// with its parent's statement, or at the end of the statement list that holds a parent whose
+/// setup is hoisted before its statement (a `var` initializer or a `return`), once the list's
+/// later statements were learned. Its identifiers are answered as the source order sees them,
+/// which is what the transform sees unless a binding of that name is learned later in one of
+/// those lists: then the answer is [`Visible::Unknown`].
 #[derive(Debug, Default)]
 pub struct StaticValues {
     visible: FxHashMap<NodeId, Visible>,
@@ -144,11 +150,16 @@ pub(crate) fn analyze(
         tick: 0,
         declarations: FxHashMap::default(),
         escaping: FxHashSet::default(),
-        jsx_depth: 0,
+        jsx: Vec::new(),
+        containers: 0,
+        statement_roots: FxHashMap::default(),
+        roots: Vec::new(),
+        nested: Vec::new(),
         namespace_list: false,
         visible: FxHashMap::default(),
     };
     collector.visit_program(program);
+    collector.resolve_nested();
     StaticValues {
         visible: collector.visible,
     }
@@ -244,7 +255,7 @@ struct Held {
     hazard: bool,
 }
 
-struct Collector<'s> {
+struct Collector<'s, 'a> {
     scoping: &'s Scoping,
     collect_at: CollectAt,
     reassigned: &'s FxHashSet<String>,
@@ -256,13 +267,33 @@ struct Collector<'s> {
     declarations: FxHashMap<SymbolId, Vec<Learned>>,
     /// Names of `var`s that escape a namespace body.
     escaping: FxHashSet<String>,
-    jsx_depth: u32,
+    /// The expression-container depth at each JSX element or fragment being walked: a JSX node
+    /// entered at a deeper one sits in an expression, and is a root of its own.
+    jsx: Vec<u32>,
+    containers: u32,
+    /// Roots whose setup the transform hoists before their statement (a `var` initializer or a
+    /// `return` directly in a statement list), with that list.
+    statement_roots: FxHashMap<NodeId, FrameId>,
+    /// The roots being walked: the list each one's setup is hoisted into, if any.
+    roots: Vec<Option<FrameId>>,
+    /// Identifiers of nested roots, answered once every declaration is known.
+    nested: Vec<NestedQuery<'a>>,
     /// The next statement list is a namespace body.
     namespace_list: bool,
     visible: FxHashMap<NodeId, Visible>,
 }
 
-impl Collector<'_> {
+/// An identifier of a nested root: when the source order reaches it, and the statement lists
+/// that may defer its root to their end.
+struct NestedQuery<'a> {
+    node: NodeId,
+    name: Ident<'a>,
+    reference: Option<oxc_syntax::reference::ReferenceId>,
+    at: Tick,
+    lists: Vec<FrameId>,
+}
+
+impl<'a> Collector<'_, 'a> {
     fn next_tick(&mut self) -> Tick {
         self.tick += 1;
         self.tick
@@ -432,16 +463,25 @@ impl Collector<'_> {
 
     /// The binding visible at `identifier` at moment `at`.
     fn visible_at(&self, identifier: &IdentifierReference<'_>, at: Tick) -> Visible {
-        if self.escaping.contains(identifier.name.as_str()) {
+        self.visible_name_at(identifier.name, identifier.reference_id.get(), at)
+    }
+
+    fn visible_name_at(
+        &self,
+        name: Ident<'_>,
+        reference: Option<oxc_syntax::reference::ReferenceId>,
+        at: Tick,
+    ) -> Visible {
+        if self.escaping.contains(name.as_str()) {
             return Visible::Unknown;
         }
-        let Some(reference) = identifier.reference_id.get() else {
+        let Some(reference) = reference else {
             return Visible::Unknown;
         };
         let scope = self.scoping.get_reference(reference).scope_id();
         let mut best: Option<Held> = None;
         for scope in self.scoping.scope_ancestors(scope) {
-            let Some(symbol) = self.scoping.get_binding(scope, identifier.name) else {
+            let Some(symbol) = self.scoping.get_binding(scope, name) else {
                 continue;
             };
             if let Some(held) = self.replay(symbol, at)
@@ -453,7 +493,87 @@ impl Collector<'_> {
         match best {
             Some(held) if held.hazard => Visible::Unknown,
             Some(held) => Visible::Binding(held.facts),
-            None => Visible::Unbound(self.constants.get(identifier.name.as_str()).cloned()),
+            None => Visible::Unbound(self.constants.get(name.as_str()).cloned()),
+        }
+    }
+
+    /// Whether a declaration of `name` visible from `reference` is learned after `at` in one of
+    /// `lists`, or in a list whose `var`s move into one of them.
+    fn learned_later(
+        &self,
+        name: Ident<'_>,
+        reference: oxc_syntax::reference::ReferenceId,
+        at: Tick,
+        lists: &[FrameId],
+    ) -> bool {
+        let scope = self.scoping.get_reference(reference).scope_id();
+        self.scoping.scope_ancestors(scope).any(|scope| {
+            let Some(symbol) = self.scoping.get_binding(scope, name) else {
+                return false;
+            };
+            self.declarations.get(&symbol).is_some_and(|learned| {
+                learned.iter().filter(|d| d.tick > at).any(|declaration| {
+                    let mut frame = Some(declaration.frame);
+                    while let Some(id) = frame {
+                        if lists.contains(&id) {
+                            return true;
+                        }
+                        let current = &self.frames[id.0 as usize];
+                        if !declaration.hoisted || current.function {
+                            return false;
+                        }
+                        frame = current.parent;
+                    }
+                    false
+                })
+            })
+        })
+    }
+
+    /// Answers the identifiers of nested roots (see [`StaticValues`]).
+    fn resolve_nested(&mut self) {
+        for query in std::mem::take(&mut self.nested) {
+            let mut visible = self.visible_name_at(query.name, query.reference, query.at);
+            if let Some(reference) = query.reference
+                && !query.lists.is_empty()
+                && self.learned_later(query.name, reference, query.at, &query.lists)
+            {
+                visible = Visible::Unknown;
+            }
+            self.visible.insert(query.node, visible);
+        }
+    }
+
+    /// The JSX nodes of `statement` the transform lowers with their setup hoisted before it.
+    fn note_statement_roots(&mut self, statement: &Statement<'_>) {
+        let declaration = match statement {
+            Statement::VariableDeclaration(declaration) => declaration,
+            Statement::ExportDeclaration(export) => match &export.declaration {
+                Declaration::VariableDeclaration(declaration) => declaration,
+                _ => return,
+            },
+            Statement::ReturnStatement(statement) => {
+                if let Some(node) = statement.argument.as_ref().and_then(jsx_node) {
+                    self.statement_roots.insert(node, self.frame);
+                }
+                return;
+            }
+            _ => return,
+        };
+        let any_jsx = declaration.declarations.iter().any(|declarator| {
+            declarator.init.as_ref().is_some_and(|init| {
+                matches!(
+                    init.get_inner_expression(),
+                    Expression::JSXElement(_) | Expression::JSXFragment(_)
+                )
+            })
+        });
+        if any_jsx {
+            for declarator in &declaration.declarations {
+                if let Some(node) = declarator.init.as_ref().and_then(jsx_node) {
+                    self.statement_roots.insert(node, self.frame);
+                }
+            }
         }
     }
 
@@ -540,8 +660,16 @@ impl Collector<'_> {
         }
     }
 
-    /// Records what every evaluable identifier of a top-level JSX root sees.
-    fn query_root(&mut self, root: JsxRoot<'_, '_>) {
+    /// Records what every evaluable identifier of a JSX root sees: a top-level root's now, a
+    /// nested root's once every declaration is known.
+    fn query_root(&mut self, root: JsxRoot<'_, 'a>, node: NodeId) {
+        let nested = self
+            .jsx
+            .last()
+            .is_some_and(|&depth| self.containers > depth);
+        if !nested && !self.jsx.is_empty() {
+            return;
+        }
         let at = self.next_tick();
         let mut identifiers = Vec::new();
         match root {
@@ -550,21 +678,47 @@ impl Collector<'_> {
                 children_identifiers(&fragment.children, &mut identifiers)
             }
         }
-        for identifier in identifiers {
-            let visible = self.visible_at(identifier, at);
-            self.visible.insert(identifier.node_id(), visible);
+        if nested {
+            let lists: Vec<FrameId> = self.roots.iter().flatten().copied().collect();
+            for identifier in identifiers {
+                self.nested.push(NestedQuery {
+                    node: identifier.node_id(),
+                    name: identifier.name,
+                    reference: identifier.reference_id.get(),
+                    at,
+                    lists: lists.clone(),
+                });
+            }
+        } else {
+            for identifier in identifiers {
+                let visible = self.visible_at(identifier, at);
+                self.visible.insert(identifier.node_id(), visible);
+            }
         }
+        self.roots.push(self.statement_roots.get(&node).copied());
+    }
+
+    /// Leaves a JSX node entered with [`Self::query_root`].
+    fn leave_jsx(&mut self, root: bool) {
+        self.jsx.pop();
+        if root {
+            self.roots.pop();
+        }
+    }
+
+    fn is_root(&self) -> bool {
+        self.jsx.last().is_none_or(|&depth| self.containers > depth)
     }
 }
 
 /// Resolves identifiers of an initializer at the moment it is evaluated.
-struct AtTick<'c, 's> {
-    collector: &'c Collector<'s>,
+struct AtTick<'c, 's, 'a> {
+    collector: &'c Collector<'s, 'a>,
     at: Tick,
     unknown: std::cell::Cell<bool>,
 }
 
-impl AtTick<'_, '_> {
+impl AtTick<'_, '_, '_> {
     fn visible(&self, identifier: &IdentifierReference<'_>) -> Visible {
         let visible = self.collector.visible_at(identifier, self.at);
         if visible == Visible::Unknown {
@@ -574,7 +728,7 @@ impl AtTick<'_, '_> {
     }
 }
 
-impl Resolve for AtTick<'_, '_> {
+impl Resolve for AtTick<'_, '_, '_> {
     fn value(&self, identifier: &IdentifierReference<'_>) -> Option<StaticValue> {
         self.visible(identifier).value().cloned()
     }
@@ -720,7 +874,16 @@ fn binding_identifiers<'n, 'a>(
     }
 }
 
-impl<'a> Visit<'a> for Collector<'_> {
+/// The JSX node a statement-position expression is, if any.
+fn jsx_node(expression: &Expression<'_>) -> Option<NodeId> {
+    match expression {
+        Expression::JSXElement(element) => Some(element.node_id()),
+        Expression::JSXFragment(fragment) => Some(fragment.node_id()),
+        _ => None,
+    }
+}
+
+impl<'a> Visit<'a> for Collector<'_, 'a> {
     fn visit_program(&mut self, program: &Program<'a>) {
         self.open(true);
         walk::walk_program(self, program);
@@ -731,6 +894,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_statements(&mut self, statements: &oxc_allocator::Vec<'a, Statement<'a>>) {
         self.open(false);
         for statement in statements {
+            self.note_statement_roots(statement);
             if self.collect_at == CollectAt::StatementStart {
                 self.collect(statement);
             }
@@ -769,20 +933,40 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
-        if self.jsx_depth == 0 {
-            self.query_root(JsxRoot::Element(element));
+        let root = self.is_root();
+        if root {
+            self.query_root(JsxRoot::Element(element), element.node_id());
         }
-        self.jsx_depth += 1;
+        self.jsx.push(self.containers);
         walk::walk_jsx_element(self, element);
-        self.jsx_depth -= 1;
+        self.leave_jsx(root);
     }
 
     fn visit_jsx_fragment(&mut self, fragment: &JSXFragment<'a>) {
-        if self.jsx_depth == 0 {
-            self.query_root(JsxRoot::Fragment(fragment));
+        let root = self.is_root();
+        if root {
+            self.query_root(JsxRoot::Fragment(fragment), fragment.node_id());
         }
-        self.jsx_depth += 1;
+        self.jsx.push(self.containers);
         walk::walk_jsx_fragment(self, fragment);
-        self.jsx_depth -= 1;
+        self.leave_jsx(root);
+    }
+
+    fn visit_jsx_expression_container(&mut self, container: &JSXExpressionContainer<'a>) {
+        self.containers += 1;
+        walk::walk_jsx_expression_container(self, container);
+        self.containers -= 1;
+    }
+
+    fn visit_jsx_spread_child(&mut self, spread: &JSXSpreadChild<'a>) {
+        self.containers += 1;
+        walk::walk_jsx_spread_child(self, spread);
+        self.containers -= 1;
+    }
+
+    fn visit_jsx_spread_attribute(&mut self, spread: &JSXSpreadAttribute<'a>) {
+        self.containers += 1;
+        walk::walk_jsx_spread_attribute(self, spread);
+        self.containers -= 1;
     }
 }

@@ -29,10 +29,7 @@
 use oxc_span::{SPAN, Span};
 use rustc_hash::FxHashMap;
 use solid_kernel::{Diagnostic, Imports, Names};
-use solid_plan::{
-    Component, Condition, EmitOrder, ExprRef, Fragment, NestedOrder, Phase, Plans, Root, RootKey,
-    Unsupported,
-};
+use solid_plan::{Component, Condition, ExprRef, Fragment, Lower, Plans, RootKey, Unsupported};
 
 mod attrs;
 pub mod build;
@@ -40,10 +37,11 @@ mod build_component;
 mod component;
 mod html;
 mod lower;
+mod shape;
 mod validate;
 
 pub use build::{
-    Built, build_delegate_events, build_node, build_prelude, iife, return_body, take_sources,
+    Built, Nested, Sources, build_delegate_events, build_node, build_prelude, iife, return_body,
 };
 use lower::Lowering;
 
@@ -291,6 +289,9 @@ pub struct EffectSlot {
     pub read_shallow: bool,
     /// A stateful DOM property (guarded by `heldRead` in a shared effect).
     pub stateful: bool,
+    /// The value is a zero-argument call of a function expression: a single slot's effect runs
+    /// that function.
+    pub called_function: bool,
 }
 
 #[derive(Debug)]
@@ -415,26 +416,17 @@ pub struct DomEmitter<'o> {
     pub options: &'o DomOptions<'o>,
 }
 
-impl NestedOrder for DomEmitter<'_> {
-    fn nested_order(&self, root: &Root, _plans: &Plans) -> Vec<(RootKey, Phase)> {
-        // No implemented root holds JSX in an expression, so none has nested roots yet.
-        root.nested
-            .iter()
-            .map(|&key| (key, Phase::Statement))
-            .collect()
-    }
-}
-
 impl<'o> DomEmitter<'o> {
     pub fn new(options: &'o DomOptions<'o>) -> Self {
         Self { options }
     }
 
-    /// Lays out every root in `order`, then validates the templates in registration order.
+    /// Lays out every root of `program` in the order legacy lowers them
+    /// ([`solid_plan::traverse`]), then validates the templates in registration order.
     pub fn layout<'p>(
         &self,
+        program: &oxc_ast::ast::Program<'_>,
         plans: &'p Plans,
-        order: &EmitOrder,
         names: &mut Names<'_>,
         imports: &mut Imports,
         source: &str,
@@ -442,20 +434,16 @@ impl<'o> DomEmitter<'o> {
         if self.options.hydratable {
             return Err(Unsupported::new(SPAN, "hydratable output").into());
         }
-        let mut layout = Layout::default();
-        for &key in &order.0 {
-            let root = plans.root(key);
-            let laid_out = Lowering::new(
-                self,
-                names,
-                imports,
-                &mut layout.delegated_events,
-                &mut layout.templates,
-                source,
-            )
-            .node(&root.node)?;
-            layout.roots.insert(key, laid_out);
-        }
+        let mut lowering = RootLowering {
+            emitter: self,
+            plans,
+            names,
+            imports,
+            source,
+            layout: Layout::default(),
+        };
+        solid_plan::traverse(program, plans, &mut lowering)?;
+        let layout = lowering.layout;
         if self.options.validate {
             for template in &layout.templates {
                 if let Some(invalid) = validate::is_invalid_markup(&template.closed) {
@@ -475,6 +463,40 @@ impl<'o> DomEmitter<'o> {
             }
         }
         Ok(layout)
+    }
+}
+
+/// Lays out each root when the traversal reaches it, and describes its output.
+struct RootLowering<'e, 'o, 'n, 't, 'p> {
+    emitter: &'e DomEmitter<'o>,
+    plans: &'p Plans,
+    names: &'n mut Names<'t>,
+    imports: &'n mut Imports,
+    source: &'e str,
+    layout: Layout<'p>,
+}
+
+impl Lower for RootLowering<'_, '_, '_, '_, '_> {
+    type Error = Refusal;
+
+    fn lower(&mut self, key: RootKey, shape: bool) -> Result<solid_plan::Shape, Refusal> {
+        let root = self.plans.root(key);
+        let laid_out = Lowering::new(
+            self.emitter,
+            self.names,
+            self.imports,
+            &mut self.layout.delegated_events,
+            &mut self.layout.templates,
+            self.source,
+        )
+        .node(&root.node)?;
+        let shape = if shape {
+            shape::node(&laid_out)
+        } else {
+            shape::setup_only(&laid_out)
+        };
+        self.layout.roots.insert(key, laid_out);
+        Ok(shape)
     }
 }
 

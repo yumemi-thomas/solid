@@ -22,7 +22,7 @@ mod precheck;
 pub mod text;
 
 pub use build::build;
-pub use order::{EmitOrder, NestedOrder, Phase, emit_order};
+pub use order::{Body, EmitOrder, Lower, Out, Shape, Step, Stmt, traverse};
 pub use precheck::precheck;
 
 /// Options that change what a root means (not how a mode prints it).
@@ -87,6 +87,8 @@ pub struct Root {
     pub this_capture: Option<ThisCapture>,
     /// Roots inside this root's expressions, in source order.
     pub nested: Vec<RootKey>,
+    /// The root whose expressions hold this one.
+    pub parent: Option<RootKey>,
 }
 
 /// Where a root sits, which decides where its setup code goes.
@@ -211,6 +213,9 @@ pub enum AttrSlot {
         fresh: bool,
         /// The value is `null`.
         null: bool,
+        /// The value is a zero-argument call of a function expression (`(() => v)()`): what
+        /// reads it can run the function itself.
+        called_function: bool,
     },
     Event {
         name: String,

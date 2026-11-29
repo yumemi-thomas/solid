@@ -2,6 +2,7 @@
 //! `fragment.rs` decide from the untouched tree.
 
 use oxc_ast::ast::*;
+use oxc_ast_visit::Visit;
 use oxc_span::{GetSpan, Span};
 use solid_semantic::Shadowing;
 use solid_syntax::Module;
@@ -214,7 +215,19 @@ impl Builder<'_, '_> {
                 };
                 self.check_expression(expression, container.span)?;
                 if is_ref {
-                    return self.component_ref(expression, span);
+                    let entry = self.component_ref(expression, span)?;
+                    // An assignable target is read twice (its value, then the assignment).
+                    if matches!(
+                        entry,
+                        Some(PropEntry::Ref {
+                            kind: ComponentRef::Assignable,
+                            ..
+                        })
+                    ) && crate::build::contains_jsx(|find| find.visit_expression(expression))
+                    {
+                        return Err(Unsupported::new(span, "JSX in a ref"));
+                    }
+                    return Ok(entry);
                 }
                 // Babel's `isDynamic(value, { checkMember: true, checkTags: true })`.
                 let dynamic = self.dynamic(expression)?.is_dynamic(true, true);

@@ -21,17 +21,130 @@ use crate::{
     AttrValue, Declaration, DeclarationInit, EffectCall, EventCall, EventForm, InsertCall, Label,
     Layout, Marker, NodeInsert, NodeLayout, Operation, RefCall, RootLayout, Shape, WriteShape,
 };
-use solid_plan::{Confident, RefKind};
+use solid_plan::{Confident, ExprRef, RefKind};
 
-/// A root's hole expressions, moved out of its JSX, by node.
-pub type Sources<'a> = FxHashMap<NodeId, Expression<'a>>;
+/// Lowers the roots nested in the expressions a root moves into its output (the `jsx` pass).
+pub trait Nested<'a> {
+    /// Replaces each root inside `expression` with its output.
+    fn splice(&mut self, expression: &mut Expression<'a>);
+    /// Replaces each root inside the statements, hoisting the setup of a `var` initializer or
+    /// `return` root before its statement.
+    fn splice_statements(&mut self, statements: &mut ArenaVec<'a, Statement<'a>>);
+    /// Builds the root `root` is (a JSX element or fragment), its setup apart.
+    fn build(&mut self, root: Expression<'a>) -> Built<'a>;
+}
+
+/// A root's container expressions, moved out of its JSX, by node; each one's nested roots are
+/// lowered as it is taken.
+pub struct Sources<'a, 'n> {
+    expressions: FxHashMap<NodeId, Expression<'a>>,
+    nested: &'n mut dyn Nested<'a>,
+    /// The spans of the roots nested in the root's expressions.
+    nested_spans: Vec<Span>,
+}
+
+impl<'a, 'n> Sources<'a, 'n> {
+    /// Moves every expression of `root`'s containers, spread children and spread attributes out
+    /// of its JSX (an element or a fragment).
+    pub fn new(
+        root: &mut Expression<'a>,
+        ast: &AstBuilder<'a>,
+        nested: &'n mut dyn Nested<'a>,
+        nested_spans: Vec<Span>,
+    ) -> Self {
+        Self {
+            expressions: take_sources(root, ast),
+            nested,
+            nested_spans,
+        }
+    }
+
+    /// Lowers the roots inside `expression`, if it holds any.
+    fn splice(&mut self, expression: &mut Expression<'a>) {
+        let span = oxc_span::GetSpan::span(&*expression);
+        if self
+            .nested_spans
+            .iter()
+            .any(|nested| span.start <= nested.start && nested.end <= span.end)
+        {
+            self.nested.splice(expression);
+        }
+    }
+
+    fn remove(&mut self, value: ExprRef) -> Expression<'a> {
+        self.expressions
+            .remove(&value.0)
+            .expect("every runtime value was taken from the root")
+    }
+
+    /// The expression, its nested roots lowered in place.
+    pub(crate) fn take(&mut self, value: ExprRef) -> Expression<'a> {
+        let mut expression = self.remove(value);
+        self.splice(&mut expression);
+        expression
+    }
+
+    /// An expression with its nested roots lowered, a root itself with its setup apart.
+    fn returned(&mut self, expression: Expression<'a>) -> (Vec<Statement<'a>>, Expression<'a>) {
+        if matches!(
+            expression,
+            Expression::JSXElement(_) | Expression::JSXFragment(_)
+        ) {
+            let built = self.nested.build(expression);
+            return (built.setup, built.value);
+        }
+        let mut expression = expression;
+        self.splice(&mut expression);
+        (Vec::new(), expression)
+    }
+
+    /// The expression a generated function returns: a root returned this way is lowered with
+    /// its setup in the function's body (`shape.rs` reports the same).
+    pub(crate) fn take_returned(&mut self, value: ExprRef) -> (Vec<Statement<'a>>, Expression<'a>) {
+        let expression = self.remove(value);
+        self.returned(expression)
+    }
+
+    /// The statements of a zero-argument arrow called in place (`call`), for a getter's body:
+    /// its block, or `return` of its expression.
+    // Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
+    #[allow(clippy::wildcard_enum_match_arm)]
+    pub(crate) fn take_inlined(
+        &mut self,
+        ast: &AstBuilder<'a>,
+        span: Span,
+        call: ExprRef,
+    ) -> Vec<Statement<'a>> {
+        let Expression::CallExpression(called) = self.remove(call) else {
+            unreachable!("planned as a call");
+        };
+        let Expression::ArrowFunctionExpression(arrow) = called.unbox().callee else {
+            unreachable!("planned as an arrow call");
+        };
+        match arrow.unbox().body {
+            ArrowFunctionBody::FunctionBody(body) => {
+                let mut statements = body.unbox().statements;
+                self.nested.splice_statements(&mut statements);
+                statements.into_iter().collect()
+            }
+            body => {
+                let (mut setup, value) = self.returned(body.into_expression());
+                setup.push(Statement::new_return_statement(span, Some(value), ast));
+                setup
+            }
+        }
+    }
+}
 
 /// Moves every expression of a root's containers, spread children and spread attributes out of
 /// its JSX (an element or a fragment).
-pub fn take_sources<'a>(root: &mut Expression<'a>, ast: &AstBuilder<'a>) -> Sources<'a> {
+fn take_sources<'a>(
+    root: &mut Expression<'a>,
+    ast: &AstBuilder<'a>,
+) -> FxHashMap<NodeId, Expression<'a>> {
     struct Take<'a, 'b> {
         ast: &'b AstBuilder<'a>,
-        sources: Sources<'a>,
+        sources: FxHashMap<NodeId, Expression<'a>>,
     }
     impl<'a> VisitMut<'a> for Take<'a, '_> {
         fn visit_jsx_expression_container(&mut self, container: &mut JSXExpressionContainer<'a>) {
@@ -143,7 +256,7 @@ pub fn build_node<'a>(
     ast: &AstBuilder<'a>,
     node: &NodeLayout<'_>,
     memo: Option<&str>,
-    sources: &mut Sources<'a>,
+    sources: &mut Sources<'a, '_>,
 ) -> Built<'a> {
     match node {
         NodeLayout::Template(layout) => build_template(ast, layout, memo, sources),
@@ -161,7 +274,7 @@ fn build_template<'a>(
     ast: &AstBuilder<'a>,
     layout: &RootLayout<'_>,
     memo: Option<&str>,
-    sources: &mut Sources<'a>,
+    sources: &mut Sources<'a, '_>,
 ) -> Built<'a> {
     let span = layout.span;
     let template = call(
@@ -271,7 +384,7 @@ fn node_insert_statement<'a>(
     ast: &AstBuilder<'a>,
     insert: &NodeInsert<'_>,
     memo: Option<&str>,
-    sources: &mut Sources<'a>,
+    sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
     let span = insert.span;
     let value = build_node(ast, &insert.node, memo, sources).in_place(ast);
@@ -293,13 +406,18 @@ fn insert_statement<'a>(
     ast: &AstBuilder<'a>,
     insert: &InsertCall,
     memo: Option<&str>,
-    sources: &mut Sources<'a>,
+    sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
     let span = insert.span;
-    let value = sources
-        .remove(&insert.value.0)
-        .expect("every hole's expression was taken from the root");
-    let value = hole_value(ast, insert, value, memo);
+    let value = match insert.shape {
+        Shape::Thunk => {
+            let (setup, value) = sources.take_returned(insert.value);
+            thunk_with(ast, insert.value_span, setup, value)
+        }
+        Shape::Raw | Shape::Callee | Shape::Condition { .. } => {
+            hole_value(ast, insert, sources.take(insert.value), memo)
+        }
+    };
     let mut arguments = ArenaVec::with_capacity_in(5, ast);
     arguments.push(Argument::from(identifier(ast, span, &insert.parent)));
     arguments.push(Argument::from(value));
@@ -347,7 +465,7 @@ fn hole_value<'a>(
     let span = insert.value_span;
     match &insert.shape {
         Shape::Raw => value,
-        Shape::Thunk => thunk(ast, span, value),
+        Shape::Thunk => unreachable!("taken as returned"),
         Shape::Callee => {
             let Expression::CallExpression(call) = value else {
                 unreachable!("a callee hole is a call");
@@ -544,6 +662,16 @@ pub(crate) fn thunk<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>)
     arrow(ast, span, return_body(ast, span, Vec::new(), value))
 }
 
+/// `() => { ...setup; return value; }`, the generated nodes spanned `span`.
+pub(crate) fn thunk_with<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    setup: Vec<Statement<'a>>,
+    value: Expression<'a>,
+) -> Expression<'a> {
+    arrow(ast, span, return_body(ast, span, setup, value))
+}
+
 /// `{ ...statements; return value; }` as a function body spanned `span`.
 pub fn return_body<'a>(
     ast: &AstBuilder<'a>,
@@ -658,10 +786,8 @@ pub(crate) fn string<'a>(ast: &AstBuilder<'a>, span: Span, value: &str) -> Expre
     Expression::new_string_literal(span, Str::from_str_in(value, ast), None, ast)
 }
 
-pub(crate) fn take<'a>(sources: &mut Sources<'a>, value: solid_plan::ExprRef) -> Expression<'a> {
-    sources
-        .remove(&value.0)
-        .expect("every runtime value was taken from the root")
+pub(crate) fn take<'a>(sources: &mut Sources<'a, '_>, value: ExprRef) -> Expression<'a> {
+    sources.take(value)
 }
 
 /// The expression an attribute writes.
@@ -669,7 +795,7 @@ fn attr_value<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     value: &AttrValue,
-    sources: &mut Sources<'a>,
+    sources: &mut Sources<'a, '_>,
 ) -> Expression<'a> {
     match value {
         AttrValue::Source(source) => take(sources, *source),
@@ -905,7 +1031,7 @@ fn arrow_with<'a>(
 fn event_statements<'a>(
     ast: &AstBuilder<'a>,
     event: &EventCall,
-    sources: &mut Sources<'a>,
+    sources: &mut Sources<'a, '_>,
 ) -> Vec<Statement<'a>> {
     let span = event.span;
     let handler = take(sources, event.value);
@@ -1020,7 +1146,7 @@ pub(crate) fn call_with<'a>(
 fn ref_statements<'a>(
     ast: &AstBuilder<'a>,
     reference: &RefCall,
-    sources: &mut Sources<'a>,
+    sources: &mut Sources<'a, '_>,
 ) -> Vec<Statement<'a>> {
     let span = reference.span;
     let mut value = take(sources, reference.value);
@@ -1154,7 +1280,7 @@ pub(crate) fn assignment_fallback<'a>(
 fn effect_statement<'a>(
     ast: &AstBuilder<'a>,
     effect: &EffectCall,
-    sources: &mut Sources<'a>,
+    sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
     let claims = || {
         effect.claims.iter().map(|element| {
@@ -1180,7 +1306,8 @@ fn effect_statement<'a>(
         let span = slot.span;
         let use_prev = slot.key == "class" || slot.key == "style";
         let value = read(slot, take(sources, slot.value));
-        let getter = wrap_for_effect(ast, span, value);
+        let called = slot.called_function && !slot.read_shallow;
+        let getter = wrap_for_effect(ast, span, value, called);
         let prev = use_prev.then(|| identifier(ast, span, "_$p"));
         let write = set_attr(
             ast,
@@ -1367,22 +1494,20 @@ fn property<'a>(
     )
 }
 
-/// Babel's `wrapForEffect`: a zero-argument call of a function expression is its callee;
-/// anything else is `() => value`.
-fn wrap_for_effect<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>) -> Expression<'a> {
-    if let Expression::CallExpression(call) = &value
-        && call.arguments.is_empty()
-        && matches!(
-            call.callee,
-            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
-        )
-    {
-        let Expression::CallExpression(call) = value else {
-            unreachable!("matched above");
-        };
-        return call.unbox().callee;
+/// Babel's `wrapForEffect`: a zero-argument call of a function expression (`called`) is its
+/// callee; anything else is `() => value`.
+// Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
+#[allow(clippy::wildcard_enum_match_arm)]
+fn wrap_for_effect<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    value: Expression<'a>,
+    called: bool,
+) -> Expression<'a> {
+    match value {
+        Expression::CallExpression(call) if called => call.unbox().callee,
+        value => concise_thunk(ast, span, value),
     }
-    concise_thunk(ast, span, value)
 }
 
 /// `_$delegateEvents([...])`, appended to the module when an event is delegated.

@@ -132,11 +132,42 @@ fn unmodeled_shapes_are_unknown() {
 }
 
 #[test]
-fn nested_roots_and_functions_are_not_recorded() {
+fn only_what_static_evaluation_reaches_is_recorded() {
+    // A nested root's own values are recorded; a function's body and a call's arguments are
+    // not evaluated.
     let source = r#"const a = "x"; const r = <A render={() => <p>{a}</p>} b={a} c={f(a)} />;"#;
     let names: Vec<_> = visible(source, CollectAt::StatementEnd)
         .into_iter()
         .map(|(name, _)| name)
         .collect();
-    assert_eq!(names, ["a"]);
+    assert_eq!(names, ["a", "a"]);
+}
+
+#[test]
+fn nested_roots_see_the_bindings_of_their_source_position() {
+    let source =
+        r#"const a = "x"; function f(p) { return <A render={(n) => <p>{a}{n}{p}</p>} />; }"#;
+    let found = visible(source, CollectAt::StatementEnd);
+    assert_eq!(found[0].1.value(), text("x").as_ref());
+    assert!(matches!(found[1].1, Visible::Binding(_)));
+    assert!(matches!(found[2].1, Visible::Binding(_)));
+}
+
+#[test]
+fn a_binding_learned_later_in_a_deferring_list_is_unknown() {
+    // `<i>` is in the setup of a root hoisted before its statement: it is lowered at the end of
+    // the list, once `b` is learned.
+    let b = |source: &str| {
+        visible(source, CollectAt::StatementEnd)
+            .into_iter()
+            .find(|(name, _)| name == "b")
+            .map(|(_, visible)| visible)
+            .unwrap()
+    };
+    let source = r#"function f() { const r = <p>{x && <i>{b}</i>}</p>; const b = "y"; return r; }"#;
+    assert_eq!(b(source), Visible::Unknown);
+    // A later binding of another list does not matter: unbound, `b` reads the module constant.
+    let source = r#"function f() { return <p>{x && <i>{b}</i>}</p>; } const b = "y";"#;
+    assert!(matches!(b(source), Visible::Unbound(Some(_))));
+    assert_eq!(b(source).value(), text("y").as_ref());
 }

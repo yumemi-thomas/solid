@@ -1,8 +1,9 @@
 //! A syntactic pass that finds, before any analysis, the constructs [`build`](crate::build)
-//! rejects whatever the facts say: spread and object attributes on native elements, JSX nested
-//! in an expression or an attribute value, the root's `this` (in an expression or a nested tag),
-//! the tags `lowerShow` may rewrite, coverage pragmas, and the positions legacy reaches out of
-//! source order. A module that holds one costs a parse and this walk, not an analysis.
+//! rejects whatever the facts say: spread and object attributes on native elements, JSX
+//! attribute values, the root's `this` (in an expression or a nested tag), the tags
+//! `lowerShow` may rewrite, coverage pragmas, and the positions legacy reaches out of source
+//! order, in every root, nested ones included. A module that holds one costs a parse and this
+//! walk, not an analysis.
 //!
 //! It only ever rejects what the builder rejects too (the builder checks everything again), so
 //! it changes no outcome, only how fast the refusal comes.
@@ -134,14 +135,15 @@ impl Precheck<'_> {
         }
     }
 
-    /// `Builder::check_expression`: no nested root, no `this` of the root's function.
-    fn expression(&mut self, expression: &Expression<'_>, span: oxc_span::Span) {
+    /// `Builder::check_expression`: no `this` of the root's function; the roots nested in the
+    /// expression are checked like any other.
+    fn expression<'a>(&mut self, expression: &Expression<'a>, span: oxc_span::Span) {
         let mut find = Find::default();
         find.visit_expression(expression);
-        if find.jsx {
-            self.fail(span, "nested root");
-        } else if find.this {
+        if find.this {
             self.fail(span, "this in a root");
+        } else if find.jsx {
+            self.visit_expression(expression);
         }
     }
 }

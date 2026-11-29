@@ -255,19 +255,25 @@ paths, no hydration markers, no names. Those belong to the emitters.
 template only after its statement was processed, the DOM and SSR transforms process statements
 in different orders, and a name with no visible binding falls back to the module's constant of
 that name. The fact therefore answers "the static value visible at this reference, in this
-mode", computed on the untouched tree.
+mode", computed on the untouched tree. A nested root is lowered later than its source position,
+possibly at the end of a list whose later statements were learned by then; its identifiers get
+the source-order answer unless a binding of that name is learned later in such a list, which
+answers `Unknown`.
 
 ## Emitters
 
 ```rust
-pub trait Emitter<'a> {
-    /// The nested roots of `root` in the order they appear in this mode's output, each with
-    /// the phase it is lowered in (inside the statement, or at the end of the container).
-    fn nested_order(&self, root: &Root, plans: &Plans) -> Vec<(RootKey, Phase)>;
-
-    /// Emits one root. Nested roots become placeholders, filled when they are spliced.
-    fn emit_root(&mut self, root: &Root, jsx: Expression<'a>, cx: &mut EmitCx<'a, '_>) -> Expression<'a>;
+/// `solid_plan::order`: what an emitter tells the traversal about each root it lays out.
+pub trait Lower {
+    type Error: From<Unsupported>;
+    /// Lays out `key` now (allocating its names) and describes its output as a `Shape`: where
+    /// the root's source expressions end up, inside which generated functions and statements.
+    fn lower(&mut self, key: RootKey) -> Result<Shape, Self::Error>;
 }
+pub struct Shape { pub setup: Vec<Stmt>, pub value: Out }
+pub enum Out { Source(ExprRef, Vec<Step>), Clone(ExprRef, Vec<Step>), Function(Body), Seq(Vec<Out>) }
+
+pub fn traverse<L: Lower>(program: &Program, plans: &Plans, lower: &mut L) -> Result<EmitOrder, L::Error>;
 ```
 
 - `DomEmitter`: template HTML, walks, effects, delegated events.
@@ -281,11 +287,21 @@ Each emitter matches on the plan enums with no wildcard arm
 three handle it.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
-import order and the delegated-event order follow the order roots are emitted in: outer root
-first, nested roots after, in each mode's output order. So the `jsx` pass first computes an
-`EmitOrder` from the plans and the emitter's `nested_order` (a read-only walk), emits roots in
-that order top-down with one shared `Names` and `Imports`, and only then splices the results
-into the tree, inner roots into their placeholders. Errors are reported in emit order too.
+import order and the delegated-event order follow the order legacy lowers roots in. Legacy gets
+that order from two walks over the tree it is rewriting: the transform walk processes each
+statement list (a `var` initializer or `return` root hoists its setup before the statement;
+other roots lower in place, their replacement not walked), and after each statement, then over
+the whole list at its end, a deferred walk lowers the raw JSX it meets, walks each replacement
+at once and processes every function the transform walk has not. So a nested root lowers where
+its parent's output puts it and when: with the statement, or at the end of the list when the
+parent's setup is hoisted; a root a generated getter or thunk returns hoists its setup into that
+function. `solid_plan::traverse` replays both walks read-only on the untouched tree: at each
+root it asks the emitter to lay the root out and to describe its output (`Shape`), and walks
+that shape as legacy walks the replacement. The emitter lays out every root in that order with
+one shared `Names` and `Imports`; only then does the `jsx` pass splice, a nested root built when
+the expression holding it is moved into its parent's output. Errors are reported in that order
+too. The shape is written next to the builder that writes the code (`emit_dom/shape.rs` and
+`build.rs`), and the two must agree; `solid-diff` and its nested-root probes check that they do.
 
 ## Passes
 
