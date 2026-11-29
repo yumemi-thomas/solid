@@ -48,10 +48,7 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
     // A component ref's method reads `Array.isArray`, which `hoistProps` takes for the global: a
     // binding of that name anywhere in the module could be what legacy reads there.
     if options.hoist_props
-        && imports
-            .sorted()
-            .iter()
-            .any(|import| import.imported == "applyRef")
+        && imports.contains("applyRef")
         && cx.facts.scoping.symbol_names().any(|name| name == "Array")
     {
         cx.unsupported = Some(solid_plan::Unsupported::new(

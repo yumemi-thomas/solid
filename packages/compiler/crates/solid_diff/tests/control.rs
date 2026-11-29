@@ -711,9 +711,9 @@ fn rebuilt_ssr_transform_compiles_real_inputs() {
     let inputs = solid_diff::inputs::discover();
     let tasks: Vec<_> = all_tasks()
         .into_iter()
-        .filter(|t| t.name == "jsx/ssr" || t.name.starts_with("jsx/ssr/"))
+        .filter(|t| t.name.starts_with("jsx/ssr"))
         .collect();
-    assert_eq!(tasks.len(), 8);
+    assert_eq!(tasks.len(), 10);
     std::thread::scope(|scope| {
         for task in &tasks {
             let inputs = &inputs;
@@ -804,6 +804,26 @@ fn rebuilt_ssr_transform_probes() {
         assert_eq!(coverage(probe), Coverage::NoTemplates, "{probe}");
     }
     assert_eq!(coverage("ssr-static-link-claim.tsx"), Coverage::Templates);
+    // Hydratable output compiles too.
+    let hydratable = all_tasks()
+        .into_iter()
+        .find(|t| t.name == "jsx/ssr-hydratable")
+        .unwrap();
+    for probe in [
+        "ssr-hydratable.tsx",
+        "ssr-hoist-props.tsx",
+        "ssr-static-link-claim.tsx",
+    ] {
+        let input = inputs
+            .iter()
+            .find(|input| input.path.ends_with(format!("probes/{probe}")))
+            .unwrap();
+        assert_eq!(
+            rebuild_coverage(&hydratable, input).unwrap(),
+            Coverage::Templates,
+            "{probe}"
+        );
+    }
     for probe in [
         "ssr-holes-stolen-setup.tsx",
         "ssr-holes-stolen-setup-value.tsx",

@@ -764,7 +764,7 @@ files:
 - 65 have native spreads and 81 have `a[href]`.
 
 These are **estimates**. Every slice is byte-identical, and anything outside it is `Unsupported`.
-Until slice 6, `hydratable` is refused, as DOM does today.
+Until slice 6, `hydratable` was refused, as DOM did then.
 
 1. **Static roots and prelude.**
    - Native roots with no holes, static attributes and folded children, at every site.
@@ -854,6 +854,11 @@ Until slice 6, `hydratable` is refused, as DOM does today.
      `function` and `server_only`.
    - `ssr-hydratable` and `vite/ssr` go from 0 to about the `ssr` count. `vite/ssr` also needs the
      source-map spans (§10.5) and the lazy pass, which is already rebuilt.
+   - Built (after link claims): the key, the markers and `_$scope` from the plan's
+     `several_children`, `renders_nodes` and `function`, no plan change; `ssr-hydratable` 4390 of
+     4683 inputs (the `ssr` count), `ssr-hydratable/source-map` (`vite/ssr`'s transform on its
+     own) the same, `vite/ssr` compared with its transform rebuilt. `textContent || " "` and the
+     `ssrElement` forms wait for child properties and spreads.
 
 `ssr/source-names` follows each slice once 3a has `createComponent` labels and locations.
 `ssr/source-map` follows each slice only if spans are matched from slice 1 on, so build span

@@ -260,6 +260,12 @@ pub fn all_tasks() -> Vec<Task> {
             o.generate = Some("ssr".into());
             o.source_map = Some(true);
         }),
+        // `vite/ssr`'s transform on its own: hydratable, with source maps.
+        jsx("ssr-hydratable/source-map", |o| {
+            o.generate = Some("ssr".into());
+            o.hydratable = Some(true);
+            o.source_map = Some(true);
+        }),
         // Dev output: names, `<Show>` kept, the hoisted getters' receiver guard.
         jsx("ssr/dev", |o| {
             o.generate = Some("ssr".into());

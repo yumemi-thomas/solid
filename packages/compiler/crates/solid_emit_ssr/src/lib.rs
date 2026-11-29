@@ -201,13 +201,16 @@ pub struct Temp<'p> {
 #[derive(Debug)]
 pub enum Init<'p> {
     /// A child expression: escaped unless the element's text is raw, behind a thunk when it
-    /// reads something reactive.
+    /// reads something reactive, in `_$scope(...)` when hydratable output reserves its ids.
     Child {
         value: ChildValue<'p>,
         span: Span,
         form: ChildForm<'p>,
         escape: bool,
+        scope: bool,
     },
+    /// `_$ssrHydrationKey()`: a hydratable template's key, after its tag.
+    HydrationKey,
     /// An attribute that reads something reactive, behind a thunk: `() => { return v; }`, or
     /// for a quoted value Babel's `inlineCallExpression` (a zero-argument call's plain callee).
     Attribute(Attribute<'p>),

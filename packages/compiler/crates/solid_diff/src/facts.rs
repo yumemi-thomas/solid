@@ -93,7 +93,7 @@ pub struct FactReport {
     /// Read at an identifier legacy generated, which no source node is.
     pub values_generated: usize,
     /// The props objects SSR's `hoistProps` considered (inside a function, a component's), in
-    /// the modules the rebuild compiles: legacy's count, how many it hoisted, the moved temps.
+    /// the modules the rebuild compiles, hydratable or not: legacy's count, how many it hoisted, the moved temps.
     pub props: usize,
     pub props_hoisted: usize,
     pub props_temps: usize,
@@ -252,7 +252,7 @@ fn compare_input(
                 })
             })
         });
-        if *mode == "ssr" {
+        if matches!(*mode, "ssr" | "ssr-hydratable") {
             compare_props(input, &options, props, report);
         }
         let collect_at = match *mode {

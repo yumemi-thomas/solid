@@ -79,6 +79,7 @@ fn init(init: &Init<'_>) -> Out {
         Init::Child { value, form, .. } => child(*value, form),
         Init::Attribute(attribute) => Out::returning(attribute_value(attribute)),
         Init::Ref(value) => Out::source(*value),
+        Init::HydrationKey => Out::none(),
         Init::Group(members) => {
             Out::concise(Out::Seq(members.iter().map(attribute_value).collect()))
         }

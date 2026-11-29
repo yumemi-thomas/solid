@@ -399,6 +399,7 @@ fn build_template<'a>(
                     span,
                     form,
                     escape,
+                    scope,
                 } => {
                     let value = match value {
                         ChildValue::Source(value) => cx.sources.take(*value),
@@ -408,8 +409,12 @@ fn build_template<'a>(
                     if *escape {
                         cx.escaper.escape(&mut value, false, Literals::Top);
                     }
+                    if *scope {
+                        value = call_with(ast, *span, "_$scope", [value]);
+                    }
                     value
                 }
+                Init::HydrationKey => call(ast, span, "_$ssrHydrationKey", ArenaVec::new_in(ast)),
                 Init::Attribute(attribute) => {
                     let value = attribute_value(cx, attribute);
                     attribute_thunk(ast, attribute, value)

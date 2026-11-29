@@ -77,6 +77,13 @@ impl Imports {
         self.entries.is_empty()
     }
 
+    /// Whether a helper of this imported name was requested.
+    pub fn contains(&self, imported: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|(_, import)| import.imported == imported)
+    }
+
     /// The imports in print order.
     pub fn sorted(&self) -> Vec<&Import> {
         let mut entries: Vec<_> = self.entries.iter().collect();

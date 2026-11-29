@@ -344,6 +344,17 @@ holes with `<!$><!/>` pairs and `getNextMarker`, scopes holes (`_$scope`), finds
 children with `getNextMatch`, checks dev walks' tags, replays delegated events and writes
 properties through `setProperty` (inventory §3.7).
 
+Hydratable SSR (as built) reads the same plan and nothing more: every template lowered as a root
+of its own (a root, a component's or a fragment's element) takes `_v$ = _$ssrHydrationKey()` as
+its first temp, read right after its tag (so a statement root always has setup); each hole of an
+element with several significant children (`ElementFlags::several_children`, Babel's count) is
+boxed in `<!--$-->`/`<!--/-->`, a component child's too, never a nested element; and a child
+hole whose value can render nodes (`Insert::renders_nodes`) and is dynamic or a function as
+Babel's `isFunctionShaped` reads it (`Insert::function`, wrappers looked through) is
+`_$scope(...)` around its escaped value. `$ServerOnly` is dropped as without hydration. The
+hydratable-only forms of the constructs still refused (`textContent || " "`, `ssrElement`'s flag
+and children thunk) come with them.
+
 ## Emitters
 
 ```rust
@@ -517,7 +528,7 @@ Also refused: a nested template of one part with temps (a ref) where escaping ma
 which legacy writes as its name and drops the temps; one dynamic component child wrapped without
 a memo helper, whose getter takes the body of any call with a function first argument; child
 properties and the `children` attribute, textarea values, bound selects and options outside
-them, spreads, and `hydratable`; under `hoistProps`, a component ref (whose
+them, and spreads; under `hoistProps`, a component ref (whose
 ref method reads `Array.isArray`) in a module with a binding named `Array`. A spread on a native element is
 refused before analysis: the plan's syntactic precheck reports the first one it walks past
 (`Prechecked::native_spread`, a fact about the syntax, not a mode decision), and the SSR pipeline

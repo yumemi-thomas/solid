@@ -143,7 +143,7 @@ fn import_option(option: &DirectiveImportOption) -> solid_compile::ImportOption<
 
 /// The JSX transform on the rebuild, for the modules it implements: `None` when the module (or
 /// an option) is outside what is ported, and the caller must compile it with legacy.
-/// `generate: "dom"` and `"ssr"` are ported, SSR without `hydratable`.
+/// `generate: "dom"` and `"ssr"` are ported.
 pub fn try_transform(
     code: &str,
     options: Option<&TransformOptions>,
@@ -164,9 +164,6 @@ pub fn transform_or_reason(
         Some("ssr") => true,
         Some(_) => return Err("generate mode"),
     };
-    if ssr && options.hydratable.unwrap_or(false) {
-        return Err("SSR hydratable");
-    }
     let filename = options.filename.as_deref();
     let tsrx = match options.syntax.as_deref() {
         Some("tsrx") => true,
@@ -212,7 +209,7 @@ pub fn transform_or_reason(
     let generate = if ssr {
         solid_compile::Generate::Ssr(solid_compile::SsrOptions {
             module_name,
-            hydratable: false,
+            hydratable: options.hydratable.unwrap_or(false),
             validate,
             wrap_conditionals,
             memo_wrapper,

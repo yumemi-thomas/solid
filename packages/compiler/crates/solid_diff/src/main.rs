@@ -170,7 +170,7 @@ fn main() -> ExitCode {
             report.values_generated
         );
         println!(
-            "hoisted props (ssr): {} objects considered: {} agreed ({} hoisted, {} temps moved), {} kept where no getter is written (not walked), {} disagreed, {} unanswered; {} modules the rebuild refuses",
+            "hoisted props (ssr, ssr-hydratable): {} objects considered: {} agreed ({} hoisted, {} temps moved), {} kept where no getter is written (not walked), {} disagreed, {} unanswered; {} modules the rebuild refuses",
             report.props,
             report.props_agreed,
             report.props_hoisted,

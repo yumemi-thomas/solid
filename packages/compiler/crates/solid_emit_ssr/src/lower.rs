@@ -185,6 +185,11 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         inline_function: &mut bool,
     ) -> Result<TemplateLayout<'p>, Refusal> {
         let mut parts = Parts::open(&element.tag);
+        // A hydratable template's key is its first temp, read right after its tag.
+        if self.emitter.options.hydratable {
+            self.request("ssrHydrationKey");
+            self.hoist(&mut parts, element.span, Init::HydrationKey, false, false);
+        }
         self.element(element, &mut parts, Select::None)?;
         self.group();
         *inline_function = self.inline_function;
@@ -359,7 +364,9 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         }
         // HTML's `<script>` and `<style>` are raw text: their children are not escaped.
         let raw = matches!(tag, "script" | "style") && !element.flags.foreign_raw_text;
-        self.children(element, parts, raw, select)?;
+        // Hydratable output boxes each hole of an element with several children in markers.
+        let markers = self.emitter.options.hydratable && element.flags.several_children;
+        self.children(element, parts, raw, markers, select)?;
         parts.push_str("</");
         parts.push_str(tag);
         parts.push_str(">");
@@ -371,8 +378,19 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         element: &'p Element,
         parts: &mut Parts,
         raw: bool,
+        markers: bool,
         select: Select,
     ) -> Result<(), Refusal> {
+        let open = |parts: &mut Parts| {
+            if markers {
+                parts.push_str("<!--$-->");
+            }
+        };
+        let close = |parts: &mut Parts| {
+            if markers {
+                parts.push_str("<!--/-->");
+            }
+        };
         if element.children_source != solid_plan::ChildrenSource::Jsx {
             return Err(Unsupported::new(element.span, "SSR children attribute").into());
         }
@@ -393,7 +411,11 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                             parts.push_str(&solid_html::escape_text_value(&text));
                         }
                     }
-                    _ => self.hole(insert, parts, raw)?,
+                    _ => {
+                        open(parts);
+                        self.hole(insert, parts, raw)?;
+                        close(parts);
+                    }
                 },
                 PlanNode::Fragment(fragment) => {
                     return Err(Refusal::Error(Diagnostic::error(
@@ -408,6 +430,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 PlanNode::Component(component) => {
                     // Lowered whole before the hole takes its name.
                     let layout = self.component(component)?;
+                    open(parts);
                     self.hoist(
                         parts,
                         component.span,
@@ -418,6 +441,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                         false,
                         false,
                     );
+                    close(parts);
                 }
                 PlanNode::Foreign(_) => {
                     return Err(Unsupported::new(element.span, "SSR foreign element").into());
@@ -435,6 +459,13 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             PlanExpr::Show(ternary) => ChildValue::Show(ternary),
             PlanExpr::Folded(_) | PlanExpr::Synth(_) => unreachable!("holes come from source"),
         };
+        let dynamic = insert.kind == InsertKind::Dynamic;
+        // Babel's `canChildSlotAllocateIds`: a hole that renders nodes later reserves its ids.
+        let scope =
+            self.emitter.options.hydratable && insert.renders_nodes && (dynamic || insert.function);
+        if scope {
+            self.request("scope");
+        }
         let form = match (&insert.hole, insert.kind) {
             (_, InsertKind::Static | InsertKind::Once) => ChildForm::Raw,
             (Hole::Raw | Hole::Thunk | Hole::Callee, InsertKind::Dynamic) => ChildForm::Thunk,
@@ -454,6 +485,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 span: insert.span,
                 form,
                 escape: !raw,
+                scope,
             },
             false,
             false,
