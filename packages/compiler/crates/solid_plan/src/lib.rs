@@ -1,0 +1,317 @@
+//! The render plan: what each JSX root *means*, independent of the output mode.
+//!
+//! A plan is built for every JSX root on the untouched tree, after analysis and before any pass
+//! changes anything. It owns its data and refers to the tree by `NodeId` only: no oxc
+//! references, and no output-mode decisions (no template strings, walks, markers or names;
+//! those belong to the emitters).
+//!
+//! The builder implements a subset of the constructs `docs/legacy-dom-inventory.md` lists, and
+//! answers [`Unsupported`] for the whole module as soon as it meets anything outside it. The
+//! types cover the rest, so a later slice fills in a variant instead of reshaping the plan.
+
+use oxc_span::Span;
+use oxc_syntax::node::NodeId;
+use rustc_hash::FxHashMap;
+pub use solid_semantic::StaticValue;
+
+mod build;
+pub mod confident;
+mod order;
+pub mod text;
+
+pub use build::build;
+pub use order::{EmitOrder, NestedOrder, Phase, emit_order};
+
+/// Options that change what a root means (not how a mode prints it).
+#[derive(Clone, Debug, Default)]
+pub struct PlanOptions {}
+
+/// Why a module is outside what the rebuild handles: the first construct met that it does not
+/// implement yet. The caller compiles the module some other way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsupported {
+    pub span: Span,
+    pub reason: &'static str,
+}
+
+impl Unsupported {
+    pub fn new(span: Span, reason: &'static str) -> Self {
+        Self { span, reason }
+    }
+}
+
+/// Every JSX root of a module.
+#[derive(Debug, Default)]
+pub struct Plans {
+    pub roots: FxHashMap<RootKey, Root>,
+    /// The roots not nested in another root's expressions, in source order.
+    pub top_level: Vec<RootKey>,
+}
+
+impl Plans {
+    pub fn root(&self, key: RootKey) -> &Root {
+        &self.roots[&key]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.roots.is_empty()
+    }
+}
+
+/// Source roots, and the roots legacy synthesized before classifying (`<Show>` lowering).
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum RootKey {
+    Jsx(NodeId),
+    ShowBody { show: NodeId },
+    ShowCallbackBody { show: NodeId },
+}
+
+#[derive(Debug)]
+pub struct Root {
+    pub key: RootKey,
+    /// The root element's or fragment's span.
+    pub span: Span,
+    pub node: PlanNode,
+    pub site: RootSite,
+    pub this_capture: Option<ThisCapture>,
+    /// Roots inside this root's expressions, in source order.
+    pub nested: Vec<RootKey>,
+}
+
+/// Where a root sits, which decides where its setup code goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootSite {
+    /// Anywhere an expression is lowered in place.
+    Expression,
+    /// The initializer of declarator `declarator` of a variable declaration (`statement`, the
+    /// `VariableDeclaration` node, exported or not) that sits directly in a statement list: the
+    /// setup goes before the statement, and the declarators ahead of this one split off first.
+    VarInit {
+        statement: NodeId,
+        declarator: usize,
+    },
+    /// The argument of a `return` that sits directly in a statement list: setup goes before it.
+    Return { statement: NodeId },
+    /// A class property's value (`property`, the `PropertyDefinition`).
+    ClassField { property: NodeId },
+    /// The expression body of an arrow that is a class property's value: the body becomes a
+    /// block.
+    ArrowClassField { property: NodeId },
+}
+
+/// Where a root's `this` is captured into `_self$`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThisCapture {
+    /// `const _self$ = this;` before the statement (inside a class method).
+    BeforeStatement,
+    /// At the top of the enclosing function's body.
+    FunctionTop,
+    /// No enclosing function: the root's value is wrapped in a capturing arrow call.
+    Wrap,
+}
+
+#[derive(Debug)]
+pub enum PlanNode {
+    Element(Element),
+    Component(Component),
+    /// JSX text, whitespace-trimmed as JSX trims it, entities as written.
+    Text(String),
+    Insert(Insert),
+    Fragment(Vec<PlanNode>),
+    /// Another renderer's element, left for it to lower.
+    Foreign(NodeId),
+}
+
+#[derive(Debug)]
+pub struct Element {
+    pub node: NodeId,
+    pub span: Span,
+    pub tag: String,
+    /// In source order, empty containers and `_hk` dropped, values decoded or folded. The
+    /// per-mode normalization (dedupe, special-case properties, style merging) is the
+    /// emitter's.
+    pub attrs: Vec<AttrSlot>,
+    pub spread: Option<Spread>,
+    pub children: Vec<PlanNode>,
+    pub children_source: ChildrenSource,
+    pub flags: ElementFlags,
+    /// The first `xmlns` attribute's string value, which decides the namespace a root is
+    /// parsed in.
+    pub xmlns: Option<String>,
+}
+
+/// What an element's source says about it beyond its tag.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ElementFlags {
+    /// A custom element or customized built-in: a `-` in the tag, or an `is` attribute.
+    pub custom_element: bool,
+    /// `<img>` or `<iframe>` with a `loading` attribute.
+    pub lazy_media: bool,
+    /// `a[href]` or `form[action]`: claimed at creation by the element-claim contract.
+    pub claim_target: bool,
+    /// An attribute written as an expression container whose expression is not a string or
+    /// number literal (empty containers included), whatever it folds to.
+    pub expression_attrs: bool,
+    /// The element has JSX children at all, whitespace-only text and empty containers included.
+    pub has_jsx_children: bool,
+}
+
+/// Where an element's children come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildrenSource {
+    Jsx,
+    /// A `children` attribute on an element without JSX children.
+    ChildrenAttribute,
+    /// A `<textarea>`'s literal `value`.
+    TextareaValue,
+}
+
+#[derive(Debug)]
+pub enum AttrSlot {
+    /// Known at compile time: the template carries it.
+    Inline {
+        name: String,
+        value: InlineValue,
+        span: Span,
+    },
+    /// Written at runtime, once or in an effect.
+    Write {
+        name: String,
+        value: PlanExpr,
+        kind: WriteKind,
+        dynamic: bool,
+        span: Span,
+    },
+    Event {
+        name: String,
+        handler: Handler,
+        delegated: bool,
+        span: Span,
+    },
+    Ref(RefShape),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum InlineValue {
+    /// Written without a value.
+    Bare,
+    /// A string attribute, entities decoded.
+    Text(String),
+    /// An expression folded at compile time.
+    Folded(Confident),
+}
+
+/// A value an attribute expression folds to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Confident {
+    Str(String),
+    Num(f64),
+    Bool(bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteKind {
+    Attribute,
+    NamespacedAttribute,
+    Property,
+    StyleProperty,
+    Style,
+    ClassName,
+    ClassToggle,
+    TextContent,
+}
+
+#[derive(Debug)]
+pub struct Handler {
+    pub value: PlanExpr,
+    /// The bound data of `onClick={[handler, data]}`.
+    pub data: Option<PlanExpr>,
+}
+
+#[derive(Debug)]
+pub struct RefShape {
+    pub value: PlanExpr,
+    pub kind: RefKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefKind {
+    /// A constant identifier, function or array: applied directly.
+    Callable,
+    /// An assignable expression: called when a function, assigned otherwise.
+    Assignable,
+    /// Anything else: called when a function.
+    Other,
+}
+
+#[derive(Debug)]
+pub struct Spread {
+    pub entries: Vec<PropEntry>,
+}
+
+#[derive(Debug)]
+pub struct Component {
+    pub node: NodeId,
+    pub span: Span,
+    pub callee: Callee,
+    pub props: Vec<PropEntry>,
+    pub children: ComponentChildren,
+}
+
+#[derive(Debug)]
+pub enum Callee {
+    /// An unshadowed built-in, imported from the runtime.
+    BuiltIn(String),
+    /// The tag as written.
+    Source(ExprRef),
+}
+
+#[derive(Debug)]
+pub enum PropEntry {
+    Static { name: String, value: PlanExpr },
+    Getter { name: String, value: PlanExpr },
+    Spread { value: PlanExpr, dynamic: bool },
+}
+
+#[derive(Debug)]
+pub enum ComponentChildren {
+    None,
+    One(Box<PlanNode>),
+    Many(Vec<PlanNode>),
+}
+
+#[derive(Debug)]
+pub struct Insert {
+    pub value: PlanExpr,
+    pub kind: InsertKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InsertKind {
+    /// Known at compile time: part of the markup.
+    Static,
+    /// Read once.
+    Once,
+    /// Re-read reactively; `condition` when the test is memoized.
+    Dynamic { condition: bool },
+}
+
+/// What an output expression comes from. A source expression may be used more than once
+/// (`<Show>`'s `when`), so emitters clone as well as move.
+#[derive(Debug)]
+pub enum PlanExpr {
+    Source(ExprRef),
+    Folded(StaticValue),
+    Synth(Synth),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExprRef(pub NodeId);
+
+/// Expressions no source node holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Synth {
+    Undefined,
+    True,
+}

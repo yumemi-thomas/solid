@@ -4,12 +4,15 @@
 //! Each public function is one of the compiler's entry points, as a choice of passes.
 
 use oxc_allocator::Allocator;
+pub use solid_emit_dom::DomOptions;
 pub use solid_kernel::{Diagnostic, Severity};
 use solid_kernel::{Diagnostics, Document, SourceType};
 pub use solid_passes::Bundler;
-use solid_passes::{Lazy, Pass, PassCx, Refresh, RuntimeImport, ServerFns, SourceNames};
+use solid_passes::{Jsx, Lazy, Pass, PassCx, Refresh, RuntimeImport, ServerFns, SourceNames};
 pub use solid_passes::{ServerFunction, ServerFunctions};
-use solid_semantic::{Needs, Options, ServerOptions};
+use solid_plan::PlanOptions;
+pub use solid_plan::Unsupported;
+use solid_semantic::{CollectAt, Needs, Options, ServerOptions};
 
 pub struct Output {
     pub code: String,
@@ -285,4 +288,83 @@ pub fn transform_directives(
             when_unchanged: WhenUnchanged::ReturnSource,
         },
     )
+}
+
+pub struct TransformOptions<'o> {
+    pub filename: Option<&'o str>,
+    /// Compile only modules whose comments declare `@jsxImportSource <source>`; others are
+    /// returned as written.
+    pub require_import_source: Option<&'o str>,
+    /// Route the file through the TSRX frontend (the `syntax` option, or a `.tsrx` name).
+    pub tsrx: bool,
+    pub source_map: bool,
+    pub dom: DomOptions<'o>,
+}
+
+/// What the rebuilt JSX transform makes of a module.
+pub enum Transformed {
+    Output(Output),
+    /// The module holds something the rebuild does not implement yet.
+    Unsupported(Unsupported),
+}
+
+/// The JSX transform to DOM output (`transform` with `generate: "dom"`), for the modules the
+/// rebuild implements. Parse and configuration failures are [`Transformed::Unsupported`] too:
+/// the legacy compiler owns those messages.
+pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transformed, Diagnostic> {
+    let unsupported = |reason| {
+        Ok(Transformed::Unsupported(Unsupported::new(
+            Default::default(),
+            reason,
+        )))
+    };
+    if options.tsrx {
+        return unsupported("TSRX syntax");
+    }
+    let path = options.filename.unwrap_or("");
+    let Ok(source_type) = solid_syntax::source_type(path) else {
+        return unsupported("file extension");
+    };
+    let allocator = Allocator::default();
+    let document = Document::new(source, path);
+    let Ok(mut module) = solid_syntax::parse_as(&allocator, &document, source_type) else {
+        return unsupported("parse error");
+    };
+    if let Some(required) = options.require_import_source
+        && !module.has_jsx_import_source(required)
+    {
+        return Ok(Transformed::Output(Output::source(source)));
+    }
+    let jsx = Jsx {
+        dom: DomOptions { ..options.dom },
+    };
+    let analysis = Options {
+        collect_at: CollectAt::StatementEnd,
+        ..Options::default()
+    };
+    let facts = solid_semantic::analyze(&module, jsx.needs(), &analysis);
+    let plans = match solid_plan::build(&module, &facts, &PlanOptions::default()) {
+        Ok(plans) => plans,
+        Err(unsupported) => return Ok(Transformed::Unsupported(unsupported)),
+    };
+    let mut diagnostics = Diagnostics::default();
+    let mut cx = PassCx::new(&allocator, &facts, &mut diagnostics).with_plans(&plans);
+    jsx.run(&mut module, &mut cx);
+    if let Some(unsupported) = cx.unsupported.take() {
+        return Ok(Transformed::Unsupported(unsupported));
+    }
+    if let Some(error) = diagnostics
+        .iter()
+        .find(|d| d.severity == solid_kernel::Severity::Error)
+    {
+        return Err(error.clone());
+    }
+    let map_path = options.filename.unwrap_or("input.jsx");
+    let printed = solid_kernel::print(&module.program, options.source_map.then_some(map_path));
+    Ok(Transformed::Output(Output {
+        code: printed.code,
+        map: printed.map,
+        diagnostics: diagnostics.into_vec(),
+        server_functions: ServerFunctions::default(),
+    }))
 }

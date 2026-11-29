@@ -1,0 +1,247 @@
+//! The JSX pass: lowers every JSX root to the output mode's code.
+//!
+//! Every decision was made before this pass runs: the plans (`solid_plan::build`) on the
+//! untouched tree, and the emitter's layout, computed here in [`EmitOrder`] top-down with one
+//! shared `Names` and `Imports` before anything changes. Only then are the roots built and
+//! spliced into the tree, each at its site, and the helper imports and template declarations
+//! prepended.
+//!
+//! If the emitter refuses a module, nothing changes: the pass records why in
+//! [`PassCx::unsupported`] (or reports the compile error) and returns.
+
+use oxc_allocator::Vec as ArenaVec;
+use oxc_ast::ast::*;
+use oxc_ast::builder::AstBuilder;
+use oxc_ast_visit::{VisitMut, walk_mut};
+use oxc_span::Span;
+use oxc_syntax::node::NodeId;
+use rustc_hash::FxHashMap;
+use solid_emit_dom::{
+    DomEmitter, DomOptions, Refusal, build_prelude, build_root, iife, return_body,
+};
+use solid_kernel::{Imports, Names};
+use solid_plan::{RootKey, RootSite, emit_order};
+use solid_semantic::Needs;
+use solid_syntax::Module;
+
+use crate::{Pass, PassCx};
+
+pub struct Jsx<'o> {
+    pub dom: DomOptions<'o>,
+}
+
+impl Pass for Jsx<'_> {
+    fn name(&self) -> &'static str {
+        "jsx"
+    }
+
+    fn needs(&self) -> Needs {
+        Needs::STATIC_VALUES | Needs::TAKEN_NAMES | Needs::PLANS
+    }
+
+    fn run<'a>(&self, module: &mut Module<'a>, cx: &mut PassCx<'a, '_>) {
+        let plans = cx.plans.expect("the jsx pass reads the plans");
+        let emitter = DomEmitter::new(&self.dom);
+        let order = emit_order(plans, &emitter);
+        let taken = cx.facts.taken_names();
+        let is_taken = |name: &str| taken.contains(name);
+        let mut names = Names::new(&is_taken);
+        let mut imports = Imports::default();
+        let layout = match emitter.layout(plans, &order, &mut names, &mut imports, module.source())
+        {
+            Ok(layout) => layout,
+            Err(Refusal::Unsupported(unsupported)) => {
+                cx.unsupported = Some(unsupported);
+                return;
+            }
+            Err(Refusal::Error(error)) => {
+                cx.diagnostics.push(error);
+                return;
+            }
+        };
+
+        let mut built = FxHashMap::default();
+        for key in &order.0 {
+            let root = plans.root(*key);
+            let RootKey::Jsx(node) = root.key else {
+                unreachable!("only source roots are planned");
+            };
+            let (value, setup) = build_root(&cx.ast, root, &layout.roots[key]);
+            built.insert(
+                node,
+                Built {
+                    site: root.site,
+                    span: root.span,
+                    value,
+                    setup,
+                },
+            );
+        }
+        let mut splicer = Splicer {
+            ast: &cx.ast,
+            built,
+        };
+        splicer.visit_program(&mut module.program);
+        debug_assert!(splicer.built.is_empty(), "every root is spliced");
+
+        let prelude = build_prelude(&cx.ast, &imports, &layout);
+        if !prelude.is_empty() {
+            let body = &mut module.program.body;
+            let mut statements = ArenaVec::with_capacity_in(prelude.len() + body.len(), &cx.ast);
+            statements.extend(prelude);
+            statements.extend(body.drain(..));
+            *body = statements;
+        }
+        cx.mark_changed();
+    }
+}
+
+/// A root's nodes, waiting for their site.
+struct Built<'a> {
+    site: RootSite,
+    span: Span,
+    value: Expression<'a>,
+    setup: Vec<Statement<'a>>,
+}
+
+struct Splicer<'a, 'f> {
+    ast: &'f AstBuilder<'a>,
+    built: FxHashMap<NodeId, Built<'a>>,
+}
+
+impl<'a> Splicer<'a, '_> {
+    fn take(&mut self, expression: &Expression<'a>) -> Option<Built<'a>> {
+        let Expression::JSXElement(element) = expression else {
+            return None;
+        };
+        self.built.remove(&element.node_id())
+    }
+
+    /// The value of a root lowered in place: its setup in an arrow called at once, spanned
+    /// `span`.
+    fn in_place(&self, built: Built<'a>, span: Span) -> Expression<'a> {
+        if built.setup.is_empty() {
+            built.value
+        } else {
+            iife(self.ast, span, built.setup, built.value)
+        }
+    }
+
+    /// Lowers the roots initializing `declaration`'s declarators; returns the statements to
+    /// insert before it. A root with setup splits the declarators before it into their own
+    /// statement first, since the setup may read them.
+    fn var_inits(
+        &mut self,
+        declaration: &mut VariableDeclaration<'a>,
+        exported: bool,
+    ) -> Vec<Statement<'a>> {
+        let mut before = Vec::new();
+        let mut index = 0;
+        while index < declaration.declarations.len() {
+            let built = match &declaration.declarations[index].init {
+                Some(init) => self.take(init),
+                None => None,
+            };
+            if let Some(built) = built {
+                debug_assert!(matches!(built.site, RootSite::VarInit { .. }));
+                if index > 0 && !built.setup.is_empty() {
+                    let mut split = ArenaVec::with_capacity_in(index, self.ast);
+                    split.extend(declaration.declarations.drain(..index));
+                    let split = VariableDeclaration::boxed(
+                        declaration.span,
+                        declaration.kind,
+                        split,
+                        false,
+                        self.ast,
+                    );
+                    before.push(if exported {
+                        Statement::ExportDeclaration(ExportDeclaration::boxed(
+                            declaration.span,
+                            Declaration::VariableDeclaration(split),
+                            self.ast,
+                        ))
+                    } else {
+                        Statement::VariableDeclaration(split)
+                    });
+                    index = 0;
+                }
+                before.extend(built.setup);
+                declaration.declarations[index].init = Some(built.value);
+            }
+            index += 1;
+        }
+        before
+    }
+}
+
+impl<'a> VisitMut<'a> for Splicer<'a, '_> {
+    fn visit_statements(&mut self, statements: &mut ArenaVec<'a, Statement<'a>>) {
+        let mut body = ArenaVec::with_capacity_in(statements.len(), self.ast);
+        for mut statement in statements.drain(..) {
+            match &mut statement {
+                Statement::VariableDeclaration(declaration) => {
+                    body.extend(self.var_inits(declaration, false));
+                }
+                Statement::ExportDeclaration(export) => {
+                    if let Declaration::VariableDeclaration(declaration) = &mut export.declaration {
+                        body.extend(self.var_inits(declaration, true));
+                    }
+                }
+                Statement::ReturnStatement(statement) => {
+                    if let Some(argument) = &statement.argument
+                        && let Some(built) = self.take(argument)
+                    {
+                        debug_assert!(matches!(built.site, RootSite::Return { .. }));
+                        body.extend(built.setup);
+                        statement.argument = Some(built.value);
+                    }
+                }
+                _ => {}
+            }
+            self.visit_statement(&mut statement);
+            body.push(statement);
+        }
+        *statements = body;
+    }
+
+    fn visit_expression(&mut self, expression: &mut Expression<'a>) {
+        if let Some(built) = self.take(expression) {
+            debug_assert_eq!(built.site, RootSite::Expression);
+            let span = built.span;
+            *expression = self.in_place(built, span);
+            return;
+        }
+        walk_mut::walk_expression(self, expression);
+    }
+
+    fn visit_property_definition(&mut self, property: &mut PropertyDefinition<'a>) {
+        let span = property.span;
+        match &mut property.value {
+            Some(value @ Expression::JSXElement(_)) => {
+                if let Some(built) = self.take(value) {
+                    debug_assert!(matches!(built.site, RootSite::ClassField { .. }));
+                    *value = self.in_place(built, span);
+                }
+            }
+            Some(Expression::ArrowFunctionExpression(arrow)) => {
+                let body = arrow.get_expression().and_then(|body| {
+                    let Expression::JSXElement(element) = body else {
+                        return None;
+                    };
+                    self.built.remove(&element.node_id())
+                });
+                if let Some(built) = body {
+                    debug_assert!(matches!(built.site, RootSite::ArrowClassField { .. }));
+                    arrow.body = ArrowFunctionBody::FunctionBody(return_body(
+                        self.ast,
+                        span,
+                        built.setup,
+                        built.value,
+                    ));
+                }
+            }
+            _ => {}
+        }
+        walk_mut::walk_property_definition(self, property);
+    }
+}

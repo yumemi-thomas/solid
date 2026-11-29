@@ -1,0 +1,21 @@
+[package]
+name = "solid_emit_dom"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "The DOM output mode: template HTML, element setup and helper imports from the render plan."
+
+[dependencies]
+html5ever = "0.39.0"
+markup5ever_rcdom = "0.39.0"
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_span.workspace = true
+oxc_str.workspace = true
+oxc_syntax.workspace = true
+rustc-hash.workspace = true
+solid_kernel.workspace = true
+solid_plan.workspace = true
+solid_semantic.workspace = true
+solid_syntax.workspace = true

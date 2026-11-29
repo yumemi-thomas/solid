@@ -8,13 +8,16 @@ use oxc_ast::builder::AstBuilder;
 use oxc_semantic::{Scoping, SymbolFlags};
 use rustc_hash::FxHashSet;
 use solid_kernel::Diagnostics;
+use solid_plan::{Plans, Unsupported};
 use solid_semantic::{Facts, Needs};
 use solid_syntax::Module;
 
 pub(crate) mod dce;
+pub mod jsx;
 pub mod lazy;
 pub mod refresh;
 
+pub use jsx::Jsx;
 pub use lazy::Lazy;
 pub mod server_fns;
 pub mod source_names;
@@ -32,9 +35,13 @@ pub trait Pass {
 pub struct PassCx<'a, 'f> {
     pub ast: AstBuilder<'a>,
     pub facts: &'f Facts,
+    /// The render plans, when a pass declared `Needs::PLANS`.
+    pub plans: Option<&'f Plans>,
     pub diagnostics: &'f mut Diagnostics,
     /// What the server-function pass extracted, for the host's manifest.
     pub server_functions: ServerFunctions,
+    /// Set by a pass that met a construct it does not implement yet; it left the tree as it was.
+    pub unsupported: Option<Unsupported>,
     changed: bool,
 }
 
@@ -47,10 +54,17 @@ impl<'a, 'f> PassCx<'a, 'f> {
         Self {
             ast: AstBuilder::new(allocator),
             facts,
+            plans: None,
             diagnostics,
             server_functions: ServerFunctions::default(),
+            unsupported: None,
             changed: false,
         }
+    }
+
+    pub fn with_plans(mut self, plans: &'f Plans) -> Self {
+        self.plans = Some(plans);
+        self
     }
 
     /// Records that the tree changed, so the pipeline prints it.

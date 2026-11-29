@@ -3,8 +3,8 @@
 use napi::{Error, Result};
 use solid_legacy::{
     DirectiveImportOption, ServerFunctionMeta, TransformDirectivesOptions,
-    TransformDirectivesResult, TransformLazyOptions, TransformRefreshOptions, TransformResult,
-    TransformSourceNamesOptions,
+    TransformDirectivesResult, TransformLazyOptions, TransformOptions, TransformRefreshOptions,
+    TransformResult, TransformSourceNamesOptions,
 };
 
 fn to_napi(output: solid_compile::Output) -> TransformResult {
@@ -138,5 +138,56 @@ fn import_option(option: &DirectiveImportOption) -> solid_compile::ImportOption<
         default: option.kind.as_deref() == Some("default"),
         name: option.name.as_deref(),
         source: &option.source,
+    }
+}
+
+/// The JSX transform on the rebuild, for the modules it implements: `None` when the module (or
+/// an option) is outside what is ported, and the caller must compile it with legacy. Only
+/// `generate: "dom"` is ported.
+pub fn try_transform(
+    code: &str,
+    options: Option<&TransformOptions>,
+) -> Option<Result<TransformResult>> {
+    transform_or_reason(code, options).ok()
+}
+
+/// [`try_transform`], with the reason the rebuild refused the module (the first unported
+/// construct or option) in place of `None`.
+pub fn transform_or_reason(
+    code: &str,
+    options: Option<&TransformOptions>,
+) -> std::result::Result<Result<TransformResult>, &'static str> {
+    let default = TransformOptions::default();
+    let options = options.unwrap_or(&default);
+    if !matches!(options.generate.as_deref(), None | Some("dom")) {
+        return Err("generate mode");
+    }
+    let filename = options.filename.as_deref();
+    let tsrx = match options.syntax.as_deref() {
+        Some("tsrx") => true,
+        Some("jsx") => false,
+        _ => filename.is_some_and(|name| name.ends_with(".tsrx")),
+    };
+    let transform_options = solid_compile::TransformOptions {
+        filename,
+        require_import_source: options.require_import_source.as_deref(),
+        tsrx,
+        source_map: options.source_map.unwrap_or(false),
+        dom: solid_compile::DomOptions {
+            module_name: options.module_name.as_deref().unwrap_or("@solidjs/web"),
+            hydratable: options.hydratable.unwrap_or(false),
+            context_to_custom_elements: options.context_to_custom_elements.unwrap_or(true),
+            omit_quotes: options.omit_quotes.unwrap_or(true),
+            omit_attribute_spacing: options.omit_attribute_spacing.unwrap_or(true),
+            inline_styles: options.inline_styles.unwrap_or(true),
+            omit_nested_closing_tags: options.omit_nested_closing_tags.unwrap_or(false),
+            omit_last_closing_tag: options.omit_last_closing_tag.unwrap_or(true),
+            validate: options.validate.unwrap_or(true),
+        },
+    };
+    match solid_compile::transform(code, &transform_options) {
+        Ok(solid_compile::Transformed::Output(output)) => Ok(Ok(to_napi(output))),
+        Ok(solid_compile::Transformed::Unsupported(unsupported)) => Err(unsupported.reason),
+        Err(diagnostic) => Ok(Err(error(diagnostic))),
     }
 }
