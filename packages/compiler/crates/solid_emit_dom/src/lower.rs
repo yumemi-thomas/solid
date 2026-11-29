@@ -518,9 +518,7 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
         {
             return Err(Unsupported::new(element.span, "runtime attribute").into());
         }
-        if element.flags.claim_target || self.emitter.captures_owner(element) {
-            return Err(Unsupported::new(element.span, "nested element reference").into());
-        }
+        self.element_operations(element, &element_id)?;
         template.push_both(">");
         if tag != "noscript" {
             self.children(element, &element_id, context, &mut template)?;
