@@ -1,0 +1,70 @@
+{
+  "$comment": "Real-world Solid code compiled by the corpus gate. Permissive licenses only; each source is pinned to a commit and fetched into corpus/.cache (never committed). `include` lists directory prefixes inside the repository.",
+  "sources": [
+    {
+      "name": "solid-start",
+      "repo": "solidjs/solid-start",
+      "rev": "c425ae7bc2d28c5880538537d7670df88904af42",
+      "license": "MIT",
+      "include": [""]
+    },
+    {
+      "name": "solid-router",
+      "repo": "solidjs/solid-router",
+      "rev": "7347290a64408d8abe1c4c12d35c74ce0625dd7a",
+      "license": "MIT",
+      "include": [""]
+    },
+    {
+      "name": "solid-primitives",
+      "repo": "solidjs-community/solid-primitives",
+      "rev": "94c849d5292a619ea51134df71387ee5d6eff1e6",
+      "license": "MIT",
+      "include": [""]
+    },
+    {
+      "name": "kobalte",
+      "repo": "kobaltedev/kobalte",
+      "rev": "e3b569723e10a9958e5bfc064695382144063214",
+      "license": "MIT",
+      "include": [""]
+    },
+    {
+      "name": "corvu",
+      "repo": "corvudev/corvu",
+      "rev": "4bd466c980588e9d02eabaa145755eb45a383f1d",
+      "license": "MIT",
+      "include": [""]
+    },
+    {
+      "name": "solid-devtools",
+      "repo": "thetarnav/solid-devtools",
+      "rev": "e322faab1d4b802028ad0aca3078b977af0e9c48",
+      "license": "MIT",
+      "include": [""]
+    },
+    {
+      "name": "ark-solid",
+      "repo": "chakra-ui/ark",
+      "rev": "d34bb07b764f1af2c86a8cd1963c664058838012",
+      "license": "MIT",
+      "include": ["packages/solid/src", "templates/solid-start"]
+    },
+    {
+      "name": "tanstack-solid",
+      "repo": "TanStack/router",
+      "rev": "982e6263335f362d53d21d86116553e9b22c0589",
+      "license": "MIT",
+      "include": [
+        "packages/solid-router/src",
+        "packages/solid-router-devtools/src",
+        "packages/solid-router-ssr-query/src",
+        "packages/solid-start/src",
+        "packages/solid-start-client/src",
+        "packages/solid-start-server/src",
+        "examples/solid",
+        "e2e/solid-start"
+      ]
+    }
+  ]
+}
