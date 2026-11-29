@@ -911,17 +911,9 @@ impl solid_html::NamedAttribute for PlannedAttribute<'_> {
 
 /// The markup of a textarea's literal default value, which Babel makes its one child (a string
 /// as JSX text: escaped, then trimmed as JSX text; a number or string folded as a static
-/// expression), dropping the children it has. Refused: children that are not text (their holes
-/// and roots would be dropped), a `children` attribute it would promote, and a bare or boolean
-/// value (a `{true}` child is a hole).
+/// expression), dropping its children (a promoted `children` attribute too: the roots in them
+/// are never lowered). Refused: a bare or boolean value (a `{true}` child is a hole).
 fn textarea_content(element: &Element, value: &PlannedAttribute<'_>) -> Result<String, Refusal> {
-    let text_only = element
-        .children
-        .iter()
-        .all(|child| matches!(child, solid_plan::PlanNode::Text { .. }));
-    if !text_only || element.children_source != solid_plan::ChildrenSource::Jsx {
-        return Err(Unsupported::new(element.span, "textarea value and children").into());
-    }
     Ok(match &value.value {
         PlanValue::Literal(text) => {
             escape_text(&solid_plan::text::trim_jsx_text(&escape_text_value(text)))

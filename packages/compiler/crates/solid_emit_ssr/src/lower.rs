@@ -452,17 +452,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         // Hydratable output boxes each hole of an element with several children in markers.
         let markers = self.emitter.options.hydratable && element.flags.several_children;
         if let Some(value) = textarea {
-            // A textarea's default value replaces its children: text is dropped, anything else
-            // would drop its holes and roots with it.
-            if !element
-                .children
-                .iter()
-                .all(|child| matches!(child, PlanNode::Text { .. }))
-            {
-                return Err(
-                    Unsupported::new(element.span, "SSR textarea value and children").into(),
-                );
-            }
+            // A textarea's default value replaces its children, dropped with the roots in them.
             self.textarea_value(&value, parts, raw, select.state())?;
         } else {
             if element.children_source == solid_plan::ChildrenSource::Jsx {
