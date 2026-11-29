@@ -7,21 +7,31 @@ use oxc_semantic::{Scoping, SemanticBuilder};
 use solid_syntax::Module;
 
 pub mod dce;
+pub mod bindings;
 pub mod jsx;
 pub mod lazy;
+pub mod names;
 pub mod refresh;
 pub mod server;
+pub mod shadowing;
+pub mod show;
+pub mod static_value;
 
+pub use bindings::{BindingFacts, CollectAt, ModuleConstant, StaticValues, Visible};
 pub use jsx::{Dynamic, JsxFacts};
 pub use lazy::{LazySite, LazySites};
+pub use names::TakenNames;
 pub use refresh::{Component, RefreshFacts, RefreshMode, RefreshOptions, Registration, Signature};
 pub use server::{ServerFacts, ServerOptions};
 pub mod source_names;
 pub use source_names::{OptionsSlot, SourceName, SourceNames};
+pub use shadowing::{BuiltinShadowing, Shadowing};
+pub use show::{Fallback, ShowChildren, ShowFacts, ShowForm, ShowLowering};
+pub use static_value::StaticValue;
 
 /// Which facts a caller needs. Analysis computes only these (and what they depend on).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Needs(u8);
+pub struct Needs(u32);
 
 impl Needs {
     pub const SCOPING: Self = Self(1);
@@ -31,6 +41,16 @@ impl Needs {
     pub const SERVER: Self = Self(16);
     pub const SOURCE_NAMES: Self = Self(32);
     pub const DCE: Self = Self(64);
+    /// The binding visible at each evaluable identifier of a JSX root, in the analyzed mode.
+    pub const STATIC_VALUES: Self = Self(256);
+    /// Every name a binding or reference spells, for generated names to avoid.
+    pub const TAKEN_NAMES: Self = Self(512);
+    /// Whether each JSX tag spelled like a built-in names a binding.
+    pub const BUILTIN_SHADOWING: Self = Self(1024);
+    /// The render plans of the JSX roots (built by `solid_plan`, after analysis).
+    pub const PLANS: Self = Self(2048);
+    /// The `<Show>` elements `lowerShow` rewrites (empty unless `Options::lower_show`).
+    pub const SHOW: Self = Self(4096);
 
     pub fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
@@ -54,6 +74,12 @@ pub struct Options<'o> {
     pub static_marker: &'o str,
     pub refresh: RefreshOptions,
     pub server: ServerOptions<'o>,
+    /// The built-in component names (`For`, `Show`, ...), for built-in shadowing.
+    pub built_ins: &'o [&'o str],
+    /// When the transform learns a statement's declarations, for static values.
+    pub collect_at: CollectAt,
+    /// `lowerShow` rewrites `<Show>` imported from the runtime or this module.
+    pub lower_show: Option<&'o str>,
 }
 
 impl Default for Options<'_> {
@@ -62,6 +88,9 @@ impl Default for Options<'_> {
             static_marker: "@static",
             refresh: RefreshOptions::default(),
             server: ServerOptions::default(),
+            built_ins: &[],
+            collect_at: CollectAt::default(),
+            lower_show: None,
         }
     }
 }
@@ -74,9 +103,19 @@ pub struct Facts {
     source_names: Option<SourceNames>,
     server: Option<ServerFacts>,
     dce: Option<dce::DceFacts>,
+    static_values: Option<StaticValues>,
+    taken_names: Option<TakenNames>,
+    builtin_shadowing: Option<BuiltinShadowing>,
+    show: Option<ShowFacts>,
 }
 
 impl Facts {
+    pub fn show(&self) -> &ShowFacts {
+        self.show
+            .as_ref()
+            .expect("analysis was not asked for Needs::SHOW")
+    }
+
     pub fn jsx(&self) -> &JsxFacts {
         self.jsx
             .as_ref()
@@ -111,6 +150,24 @@ impl Facts {
     pub fn dce(&self) -> Option<&dce::DceFacts> {
         self.dce.as_ref()
     }
+
+    pub fn static_values(&self) -> &StaticValues {
+        self.static_values
+            .as_ref()
+            .expect("analysis was not asked for Needs::STATIC_VALUES")
+    }
+
+    pub fn taken_names(&self) -> &TakenNames {
+        self.taken_names
+            .as_ref()
+            .expect("analysis was not asked for Needs::TAKEN_NAMES")
+    }
+
+    pub fn builtin_shadowing(&self) -> &BuiltinShadowing {
+        self.builtin_shadowing
+            .as_ref()
+            .expect("analysis was not asked for Needs::BUILTIN_SHADOWING")
+    }
 }
 
 /// Computes the facts `needs` asks for. Scopes are built unless the server fact is the only one
@@ -127,9 +184,21 @@ pub fn analyze(module: &Module<'_>, needs: Needs, options: &Options<'_>) -> Fact
             .semantic
             .into_scoping()
     };
+    let show = needs
+        .contains(Needs::SHOW)
+        .then(|| match options.lower_show {
+            Some(module_name) => show::analyze(
+                &module.program,
+                module.source(),
+                &scoping,
+                module_name,
+                options.built_ins,
+            ),
+            None => ShowFacts::default(),
+        });
     let jsx = needs
         .contains(Needs::JSX)
-        .then(|| jsx::analyze(module, &scoping, options));
+        .then(|| jsx::analyze(module, &scoping, options, show.as_ref()));
     let lazy = needs
         .contains(Needs::LAZY)
         .then(|| lazy::analyze(&module.program, &scoping));
@@ -146,6 +215,29 @@ pub fn analyze(module: &Module<'_>, needs: Needs, options: &Options<'_>) -> Fact
         .as_ref()
         .filter(|server| needs.contains(Needs::DCE) && server.replaces_on_client(&options.server))
         .map(|server| dce::analyze(&module.program, &scoping, server));
+    // Static values need the reassigned names of the same scan that finds the taken names.
+    let (taken_names, static_values) =
+        if needs.contains(Needs::TAKEN_NAMES) || needs.contains(Needs::STATIC_VALUES) {
+            let (taken, reassigned) = names::scan(&module.program);
+            let static_values = needs.contains(Needs::STATIC_VALUES).then(|| {
+                bindings::analyze(
+                    &module.program,
+                    &scoping,
+                    &reassigned,
+                    options.collect_at,
+                    show.as_ref(),
+                )
+            });
+            (
+                needs.contains(Needs::TAKEN_NAMES).then_some(taken),
+                static_values,
+            )
+        } else {
+            (None, None)
+        };
+    let builtin_shadowing = needs
+        .contains(Needs::BUILTIN_SHADOWING)
+        .then(|| shadowing::analyze(&module.program, &scoping, options.built_ins));
     Facts {
         scoping,
         jsx,
@@ -154,5 +246,9 @@ pub fn analyze(module: &Module<'_>, needs: Needs, options: &Options<'_>) -> Fact
         source_names,
         server,
         dce,
+        static_values,
+        taken_names,
+        builtin_shadowing,
+        show,
     }
 }

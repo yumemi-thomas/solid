@@ -110,8 +110,8 @@ pub struct Diagnostic {
 
 /// One allocator for generated names. Today names are invented in four places
 /// (dom/ids.rs, universal/helpers.rs, ssr/props.rs, refresh/transform.rs).
-pub struct Names { taken: FxHashSet<CompactStr>, counters: FxHashMap<&'static str, u32> }
-impl Names { pub fn fresh(&mut self, prefix: &'static str) -> CompactStr; }
+pub struct Names<'t> { taken: &'t dyn Fn(&str) -> bool, counters: FxHashMap<String, u32>, .. }
+impl Names<'_> { pub fn fresh(&mut self, base: &str) -> String; }   // base, base2, base3...
 
 /// Helper imports requested by any pass; printed once, deduplicated, in a stable order.
 pub struct Imports { by_module: IndexMap<CompactStr, IndexMap<CompactStr, CompactStr>> }
@@ -122,8 +122,9 @@ pub struct Output {
 }
 ```
 
-`Names` is seeded from `Scoping` (every binding and unresolved reference in the file), so a
-generated name can never shadow user code. `Imports` replaces each transform's
+`Names` asks a pass-chosen predicate whether the module spells a candidate, so a generated name
+can never shadow user code: the refresh pass uses `Scoping` (bindings, unresolved references,
+labels), the JSX pass the `TAKEN_NAMES` fact (legacy's set: every binding and reference name). `Imports` replaces each transform's
 `prepend_helpers`.
 
 ## Syntax
@@ -146,10 +147,15 @@ pub struct Module<'a> {
 ## Facts
 
 ```rust
-bitflags! { pub struct Needs: u16 {
-    const SCOPING = 1; const IMPORTS = 2; const JSX = 4; const COMPONENTS = 8;
-    const SERVER = 16; const LAZY = 32; const PLANS = 64;
-}}
+pub struct Needs(u32);                       // one bit per fact, OR-ed across the passes
+impl Needs {
+    const SCOPING = 1; const JSX = 2; const LAZY = 4; const REFRESH = 8;
+    const SERVER = 16; const SOURCE_NAMES = 32; const DCE = 64;
+    const STATIC_VALUES = 256;               // the binding visible at a JSX reference, per mode
+    const TAKEN_NAMES = 512;                 // every name the module spells (generated names avoid them)
+    const BUILTIN_SHADOWING = 1024;          // whether a built-in tag names a binding
+    const PLANS = 2048;                      // the render plans, built after analysis
+}
 
 pub struct Facts {
     pub scoping: Scoping,                    // oxc_semantic, built once
@@ -189,6 +195,27 @@ decide those:
 The classification rules move here from `shared/classify.rs`; the hand-written scope stack in
 `shared/bindings.rs` and the per-transform `push_var_scope` calls are replaced by `Scoping`.
 
+**`<Show>` lowering** (as built) is a fact plus plan decisions, not a tree rewrite.
+`solid_semantic::show` decides which `<Show>` elements legacy rewrites into
+`when ? <>children</> : fallback` and in which form (a native element's or fragment's child
+`{ternary}`, a component's sole child or an expression `<>{ternary}</>`), from the tags'
+imports and the syntax around them. The plan writes the ternary as `PlanExpr::Show` (or
+`FragmentChild::Show`), its consequent as the nested root `RootKey::ShowBody` planned from the
+element's children, and classifies the ternary from its parts' contributions
+(`solid_plan::show::dynamics`, a nested fragment opaque); `solid-diff --facts` checks those
+answers against what legacy asks about the nodes it built (6,765 questions, 0 disagreements).
+The emitter builds the ternary from the moved `when` and `fallback` and the consequent root,
+built from the same moved expressions. A callback child (`{u => <b>{u().name}</b>}`) lowers,
+as legacy's `callback_lowerable` decides (a plain-read `when`: `const` signal and memo getters,
+store members, literals and operators), to its body with each `u()` read as a copy of `when`:
+the JSX facts classify each `u()` as its `when`, so everything above it answers as legacy's
+rewritten body does; the body is the root `RootKey::ShowCallbackBody`; the builder moves the
+callback out and builds the body from a `Sources` of its own that replaces each planned `u()`
+by a copy of the moved `when` (keeping the call's node id) before its nested roots are spliced.
+Refused: a `when` that folds or reads a binding static evaluation reaches, a marked `when`, a
+bare read of the parameter, and a `u()` whose shape the plan reads unless `when` is a getter
+call too.
+
 ## The render plan
 
 The plan describes what a JSX root _means_, independent of output mode. It is built for every JSX
@@ -204,12 +231,12 @@ pub enum RootKey { Jsx(NodeId), ShowBody { show: NodeId }, ShowCallbackBody { sh
 pub struct Root {
     pub node: PlanNode,
     pub site: RootSite,                  // Expression | VarInit | Return | ClassField | …
-    pub this_capture: Option<ThisCapture>,
+    pub this_owner: RootKey,             // the root whose pre-pass replaces its `this`
     pub nested: Vec<RootKey>,            // roots inside this root's expressions, source order
 }
 
 pub enum PlanNode { Element(Element), Component(Component), Text(CompactStr), Insert(Insert),
-                    Fragment(Vec<PlanNode>), Foreign(NodeId) }
+                    Fragment(Fragment), Foreign(NodeId) }
 
 pub struct Element {
     pub node: NodeId,
@@ -228,8 +255,11 @@ pub enum AttrSlot {
     Ref(RefShape),
 }
 
-pub struct Component { pub node: NodeId, pub callee: Callee, pub props: Vec<PropEntry>,
-                       pub children: ComponentChildren }
+pub struct Component { pub node: NodeId, pub callee: Callee, pub label: String,
+                       pub props: Vec<PropEntry>,          // source order: bare, text, value
+                       pub children: Vec<ComponentChild> } // (static, getter, inline condition,
+                                                           // inlined call), spread, ref
+pub struct Fragment { pub children: Vec<FragmentChild>, pub array_span: Span }
 
 pub struct Insert { pub value: PlanExpr, pub kind: InsertKind }  // Static | Dynamic{condition} | …
 
@@ -246,19 +276,74 @@ paths, no hydration markers, no names. Those belong to the emitters.
 template only after its statement was processed, the DOM and SSR transforms process statements
 in different orders, and a name with no visible binding falls back to the module's constant of
 that name. The fact therefore answers "the static value visible at this reference, in this
-mode", computed on the untouched tree.
+mode", computed on the untouched tree. A nested root is lowered later than its source position,
+possibly at the end of a list whose later statements were learned by then; its identifiers get
+the source-order answer unless a binding of that name is learned later in such a list, which
+answers `Unknown`.
+
+**Object attribute values** (as built) are planned property by property (`ObjectValue`: each
+key as the splitters read it, the value's compile-time evaluation, the literal Babel folds it
+to, whether it reads something reactive or carries a static marker), and a `class` array of
+strings ending in an object as `ClassArray`. The DOM emitter's attribute planning then runs
+Babel's passes on that description, never on the tree: `inlineStyles: false` wrapping, static
+style merging, `style:name` and `class:name` splitting, class arrays, class combination. The
+builder moves the parts out of the object (`Sources::take_part`) and rebuilds what is left,
+folded values replaced by literals. JSX inside an object value is refused, so the output
+shape of a split object holds no root.
+
+**`this` capture** (as built) follows Babel's `transformThis`. A root with no parent, or
+with a non-arrow function between it and its parent, replaces every `this` its function owns
+(in expressions and nested tags, its own tag aside): `Plans::this_sites` maps each such
+`this` to that root, and the roots that replace any are `Plans::this_capturers`. Where
+`_self$` is named and placed is the traversal's (`solid_plan::traverse` replays the function
+parents, class methods included, and the pending capture): the emitter allocates the name when
+a capturing root is lowered, before the root's own names, and `EmitOrder::captures` says where
+each `const _self$ = this;` goes (a function's top, before a class method's statement, around a
+root's value, or in a class field arrow). The builder writes each captured `this` as its name
+as expressions are moved, and the `jsx` pass places the statements. Refused: a bare `this` as a
+ref or handler value (legacy reads the `_self$` it wrote there as a binding).
+
+**Children from attributes** (as built): without a spread, the last `children` attribute of
+an element with no JSX children (a later `textContent` resets it; void elements keep none) is
+planned as its one child (`ChildrenSource::ChildrenAttribute`) and never written. A textarea's
+literal default value, which legacy moves into its content the same way, is still refused.
+
+**Removed 1.x attributes** (as built: `classList`, `on:`, `oncapture:`, `attr:`, `bool:`,
+`use:` on native elements) are not refusals: an element records the first of its own
+(`Element::removed`, left out of its attributes) and the DOM emitter reports the compile error
+(`solid/removed-attribute`, Babel's message and the attribute's `line:column`) when it lowers the
+template root holding it, over the root's native subtree in document order, so errors come in
+emit order as legacy's do.
+
+**Spreads on native elements** (as built) make every attribute but `ref` a prop of one value
+(`Spread`: sources in a `SpreadForm`, props with their values as written); the DOM emitter
+writes it as `spread(el, props, skipChildren)`, renames stateful `prop:` keys and wraps a
+`style` prop when styles are not inlined, and applies the refs after it.
+
+**Hydratable output** (as built) is the DOM emitter's alone; the plan only records three
+facts SSR shares: an element's `$ServerOnly` attribute (`ElementFlags::server_only`), whether a
+hole's value can render nodes when read (`Insert::renders_nodes`, Babel's
+`canChildSlotAllocateIds`) and whether what it hands on is a function as written
+(`Insert::bare_function`). From them and the options the emitter adopts roots
+(`_$getNextElement(_tmpl$)`, no template for document shells and server-only roots), marks
+holes with `<!$><!/>` pairs and `getNextMarker`, scopes holes (`_$scope`), finds `<html>`'s
+children with `getNextMatch`, checks dev walks' tags, replays delegated events and writes
+properties through `setProperty` (inventory §3.7).
 
 ## Emitters
 
 ```rust
-pub trait Emitter<'a> {
-    /// The nested roots of `root` in the order they appear in this mode's output, each with
-    /// the phase it is lowered in (inside the statement, or at the end of the container).
-    fn nested_order(&self, root: &Root, plans: &Plans) -> Vec<(RootKey, Phase)>;
-
-    /// Emits one root. Nested roots become placeholders, filled when they are spliced.
-    fn emit_root(&mut self, root: &Root, jsx: Expression<'a>, cx: &mut EmitCx<'a, '_>) -> Expression<'a>;
+/// `solid_plan::order`: what an emitter tells the traversal about each root it lays out.
+pub trait Lower {
+    type Error: From<Unsupported>;
+    /// Lays out `key` now (allocating its names) and describes its output as a `Shape`: where
+    /// the root's source expressions end up, inside which generated functions and statements.
+    fn lower(&mut self, key: RootKey) -> Result<Shape, Self::Error>;
 }
+pub struct Shape { pub setup: Vec<Stmt>, pub value: Out }
+pub enum Out { Source(ExprRef, Vec<Step>), Clone(ExprRef, Vec<Step>), Function(Body), Seq(Vec<Out>) }
+
+pub fn traverse<L: Lower>(program: &Program, plans: &Plans, lower: &mut L) -> Result<EmitOrder, L::Error>;
 ```
 
 - `DomEmitter`: template HTML, walks, effects, delegated events.
@@ -272,11 +357,21 @@ Each emitter matches on the plan enums with no wildcard arm
 three handle it.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
-import order and the delegated-event order follow the order roots are emitted in: outer root
-first, nested roots after, in each mode's output order. So the `jsx` pass first computes an
-`EmitOrder` from the plans and the emitter's `nested_order` (a read-only walk), emits roots in
-that order top-down with one shared `Names` and `Imports`, and only then splices the results
-into the tree, inner roots into their placeholders. Errors are reported in emit order too.
+import order and the delegated-event order follow the order legacy lowers roots in. Legacy gets
+that order from two walks over the tree it is rewriting: the transform walk processes each
+statement list (a `var` initializer or `return` root hoists its setup before the statement;
+other roots lower in place, their replacement not walked), and after each statement, then over
+the whole list at its end, a deferred walk lowers the raw JSX it meets, walks each replacement
+at once and processes every function the transform walk has not. So a nested root lowers where
+its parent's output puts it and when: with the statement, or at the end of the list when the
+parent's setup is hoisted; a root a generated getter or thunk returns hoists its setup into that
+function. `solid_plan::traverse` replays both walks read-only on the untouched tree: at each
+root it asks the emitter to lay the root out and to describe its output (`Shape`), and walks
+that shape as legacy walks the replacement. The emitter lays out every root in that order with
+one shared `Names` and `Imports`; only then does the `jsx` pass splice, a nested root built when
+the expression holding it is moved into its parent's output. Errors are reported in that order
+too. The shape is written next to the builder that writes the code (`emit_dom/shape.rs` and
+`build.rs`), and the two must agree; `solid-diff` and its nested-root probes check that they do.
 
 ## Passes
 
@@ -356,10 +451,31 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
    exports switch to it one at a time.
 4. **JSX DOM**: `solid_plan` and `DomEmitter`. `transform` with `generate: "dom"` switches.
 5. **SSR, universal, dynamic.**
-6. **TSRX** lowered directly; then `crates/solid_legacy` is deleted.
+6. **TSRX** lowered directly; then `crates/solid_legacy` is deleted. Until then the rebuilt
+   `transform` refuses TSRX sources before parsing, and they compile on legacy. Legacy does not
+   project TSRX to TSX text for compiling (that projection serves type checking only): it parses
+   the tape, re-parses each embedded leaf, builds the Solid JSX tree from its typed IR straight
+   into an oxc `Program`, extracts the scoped styles (`css`, `cssHash`), and clears every span
+   (without source maps) or every generated one before the JSX transform runs. Taking that tree
+   now would mean calling legacy's private frontend from `solid_syntax` or copying it, and
+   reproducing a span-cleared tree in facts that read spans (static markers, locations, error
+   positions): a compatibility layer around code this step replaces, so the rebuild waits for
+   it instead.
+7. **Simplification.** Byte-identical replacement carries legacy's quirks over on purpose; each
+   one lives in a named place so it can be removed afterwards. One quirk per change: choose the
+   simpler behavior, accept its output change in its own ledger commit, delete the code that
+   reproduced it. Candidates:
+   - static values that depend on statement position and mode (`solid_semantic` bindings);
+   - numbering in legacy's deferred-lowering order (`solid_plan::traverse`), and with it the
+     emitter's `shape.rs`, which must mirror `build.rs` function by function;
+   - the Babel-compatible printer used only for refresh signatures;
+   - template order, the `xmlns` spread prop, unused SSR `var`s.
+8. **Proof.** Implement one real feature on the new architecture and record everything it had to
+   touch, against what the same feature touches in legacy. This is the check that the rebuild
+   made features cheaper, not just better structured.
 
-Output changes we want (template order, the `xmlns` spread prop, unused SSR `var`s) are separate
-ledger commits after the step that makes them easy, never inside a step.
+Until step 7, output changes are separate ledger commits after the step that makes them easy,
+never inside a step.
 
 ## Open questions
 

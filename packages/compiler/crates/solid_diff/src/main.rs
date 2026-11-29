@@ -5,7 +5,13 @@
 //! solid-diff --record <file>                                         # snapshot this build's outputs
 //! solid-diff --against <file>                                        # compare this build with a snapshot
 //! solid-diff --dump <task> <path>                                    # print one outcome
+//! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task
+//! solid-diff --bench [--task <prefix>]                               # time rebuilt vs legacy `transform` where the rebuild compiles
+//! solid-diff --try <file> [--task <prefix>]                          # legacy's output and the rebuild's verdict, per DOM task
 //! ```
+//!
+//! `--inputs-from <file>` keeps only the inputs whose paths the file lists, one per line;
+//! `--list` prints the paths of the inputs `jsx/dom` applies to.
 //!
 //! Exits 1 when anything differs. The in-process comparison runs every task through legacy and
 //! through the rebuild (ported exports rebuilt, the others legacy).
@@ -13,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-use solid_diff::{Compiler, Legacy, Rebuilt, all_tasks, compare, inputs, snapshot};
+use solid_diff::{Compiler, Legacy, Rebuilt, all_tasks, compare, coverage, inputs, snapshot};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,9 +38,80 @@ fn main() -> ExitCode {
     if let Some(filter) = &filter {
         inputs.retain(|input| input.path.to_string_lossy().contains(filter.as_str()));
     }
+    if let Some(list) = value("--inputs-from") {
+        let list = std::fs::read_to_string(list).expect("read the input list");
+        let paths: std::collections::HashSet<&str> = list.lines().collect();
+        inputs.retain(|input| paths.contains(input.path.to_string_lossy().as_ref()));
+    }
     let mut tasks = all_tasks();
     if let Some(prefix) = &task_prefix {
         tasks.retain(|task| task.name.starts_with(prefix.as_str()));
+    }
+
+    if args.iter().any(|arg| arg == "--list") {
+        let task = tasks
+            .iter()
+            .find(|task| task.name == "jsx/dom")
+            .expect("the jsx/dom task");
+        for input in inputs.iter().filter(|input| task.applies_to(input)) {
+            println!("{}", input.path.display());
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if let Some(path) = value("--try") {
+        // One file outside the discovered inputs: legacy's output, then whether the rebuild
+        // compiles it and agrees, for each transform task.
+        let source = std::fs::read_to_string(&path).expect("read the file");
+        let filename = std::path::Path::new(&path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let input = solid_diff::Input {
+            path: path.clone().into(),
+            filename,
+            source,
+            kind: solid_diff::InputKind::Jsx,
+        };
+        let mut failed = false;
+        let mut first = true;
+        for task in tasks.iter().filter(|task| {
+            matches!(task.kind, solid_diff::tasks::TaskKind::Transform(_))
+                && (task_prefix.is_some() || task.name.starts_with("jsx/dom"))
+        }) {
+            let legacy = Legacy.run(task, &input);
+            let rebuilt = Rebuilt.run(task, &input);
+            let coverage = solid_diff::rebuild_coverage(task, &input);
+            let verdict = match coverage {
+                Some(solid_diff::Coverage::Fallback(reason)) => format!("fallback: {reason}"),
+                _ if legacy == rebuilt => "rebuilt, same".to_owned(),
+                _ => {
+                    failed = true;
+                    "rebuilt, DIFFERENT".to_owned()
+                }
+            };
+            println!("== {} ({verdict})", task.name);
+            if std::mem::take(&mut first) || legacy != rebuilt {
+                println!("{}", legacy.code);
+                if let Some(error) = &legacy.error {
+                    println!("--- legacy error\n{error}");
+                }
+                if legacy != rebuilt {
+                    println!("--- rebuilt\n{}", rebuilt.code);
+                    if let Some(error) = &rebuilt.error {
+                        println!("--- rebuilt error\n{error}");
+                    }
+                    if legacy.map != rebuilt.map {
+                        println!("--- maps differ");
+                    }
+                }
+            }
+        }
+        return if failed {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        };
     }
 
     if let Some(i) = args.iter().position(|arg| arg == "--dump") {
@@ -70,19 +147,22 @@ fn main() -> ExitCode {
         let started = std::time::Instant::now();
         let report = solid_diff::facts::compare_facts(&inputs, threads);
         println!(
-            "facts: {} inputs, {} questions: {} agreed, {} agreed without the marker, {} disagreed, {} unanswered, {} about rewritten nodes ({:.1}s)",
+            "facts: {} inputs, {} questions: {} agreed, {} agreed without the marker, {} disagreed, {} unanswered; about rewritten nodes: {} answered by the plan, {} disagreed, {} other ({:.1}s)",
             report.inputs,
             report.questions,
             report.agreed,
             report.agreed_without_marker,
             report.disagreed.len(),
             report.unanswered.len(),
+            report.planned,
+            report.planned_disagreed.len(),
             report.rewritten.len(),
             started.elapsed().as_secs_f64()
         );
         for (label, list) in [
             ("disagreed", &report.disagreed),
             ("unanswered", &report.unanswered),
+            ("plan disagreed", &report.planned_disagreed),
             ("rewritten", &report.rewritten),
         ] {
             for m in list.iter().take(show) {
@@ -113,11 +193,106 @@ fn main() -> ExitCode {
                 example.chars().take(70).collect::<String>()
             );
         }
-        return if report.disagreed.is_empty() && report.unanswered.is_empty() {
+        return if report.disagreed.is_empty()
+            && report.unanswered.is_empty()
+            && report.planned_disagreed.is_empty()
+        {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
         };
+    }
+
+    if args.iter().any(|arg| arg == "--bench") {
+        let task = tasks
+            .iter()
+            .find(|t| {
+                t.name
+                    .starts_with(task_prefix.as_deref().unwrap_or("jsx/dom"))
+            })
+            .expect("a transform task");
+        let applicable: Vec<_> = inputs
+            .iter()
+            .filter(|input| task.applies_to(input))
+            .collect();
+        let (handled, fallback): (Vec<_>, Vec<_>) = applicable.into_iter().partition(|input| {
+            matches!(
+                solid_diff::rebuild_coverage(task, input),
+                Some(solid_diff::Coverage::Templates | solid_diff::Coverage::Components)
+            )
+        });
+        let time = |compiler: &dyn Compiler, inputs: &[&solid_diff::Input]| {
+            let mut best = f64::INFINITY;
+            for _ in 0..15 {
+                let started = std::time::Instant::now();
+                for input in inputs {
+                    std::hint::black_box(compiler.run(task, input));
+                }
+                best = best.min(started.elapsed().as_secs_f64());
+            }
+            best
+        };
+        println!("{}: best of 15 single-threaded runs", task.name);
+        for (label, set) in [
+            (
+                "compiled by the rebuild, with templates or components",
+                &handled,
+            ),
+            ("falling back to legacy", &fallback),
+        ] {
+            let bytes: usize = set.iter().map(|input| input.source.len()).sum();
+            let legacy = time(&Legacy, set);
+            let rebuilt = time(&Rebuilt, set);
+            println!("  {} inputs {label} ({} KiB)", set.len(), bytes / 1024);
+            println!("    legacy  {:>9.2} ms", legacy * 1e3);
+            println!(
+                "    rebuilt {:>9.2} ms  ({:+.1}%)",
+                rebuilt * 1e3,
+                (rebuilt / legacy - 1.0) * 100.0
+            );
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if args.iter().any(|arg| arg == "--coverage") {
+        println!(
+            "rebuilt `transform`: inputs compiled by the rebuild (the rest fall back to legacy)"
+        );
+        println!(
+            "{:<36} {:>7} {:>9} {:>10} {:>11} {:>7}",
+            "task", "inputs", "templates", "components", "neither", "share"
+        );
+        for (task, total, templates, components, plain) in coverage(&inputs, &tasks, threads) {
+            println!(
+                "{task:<36} {total:>7} {templates:>9} {components:>10} {plain:>11} {:>6.1}%",
+                100.0 * (templates + components + plain) as f64 / total.max(1) as f64
+            );
+        }
+        // Why `jsx/dom` falls back: the first unported construct of each module.
+        if let Some(task) = tasks.iter().find(|task| task.name == "jsx/dom") {
+            let mut reasons: BTreeMap<&str, Vec<&std::path::Path>> = BTreeMap::new();
+            for input in inputs.iter().filter(|input| task.applies_to(input)) {
+                if let Some(solid_diff::Coverage::Fallback(reason)) =
+                    solid_diff::rebuild_coverage(task, input)
+                {
+                    reasons.entry(reason).or_default().push(&input.path);
+                }
+            }
+            let mut reasons: Vec<_> = reasons.into_iter().collect();
+            reasons.sort_by_key(|(_, paths)| std::cmp::Reverse(paths.len()));
+            println!("\njsx/dom fallbacks by first unported construct:");
+            for (reason, paths) in reasons {
+                println!("  {:>6}  {reason}", paths.len());
+                for path in paths.iter().take(if args.iter().any(|a| a == "--why") {
+                    show
+                } else {
+                    0
+                }) {
+                    println!("          {}", path.display());
+                }
+            }
+        }
+        return ExitCode::SUCCESS;
     }
 
     if let Some(file) = value("--record") {
@@ -171,6 +346,15 @@ fn main() -> ExitCode {
         report.differences.len(),
         started.elapsed().as_secs_f64()
     );
+    let dom = coverage(&inputs, &tasks, threads)
+        .into_iter()
+        .find(|(task, ..)| task == "jsx/dom");
+    if let Some((_, total, templates, components, plain)) = dom {
+        println!(
+            "rebuilt transform (jsx/dom): {} of {total} inputs, {templates} with templates, {components} with components only (--coverage for every task)",
+            templates + components + plain
+        );
+    }
     for difference in report.differences.iter().take(show) {
         let (expected, actual) = first_line_diff(&difference.expected, &difference.actual);
         println!(

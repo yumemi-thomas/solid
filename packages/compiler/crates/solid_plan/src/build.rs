@@ -1,0 +1,1689 @@
+//! Builds the plans of a module's JSX roots.
+//!
+//! Implemented: native elements (static and runtime attributes, object values, spreads, text,
+//! holes, nested elements), components (`component.rs`), fragments and lowered `<Show>`s
+//! (`show.rs`), at every site legacy lowers a root at, and the roots nested in their
+//! expressions (planned where they are; `order.rs` decides when they are lowered). Everything
+//! else (the root's `this`, a `<Show>` callback, coverage pragmas, JSX in refs, in object
+//! values and in classes inside a root, positions the legacy transform reaches out of source
+//! order) is [`Unsupported`].
+
+use std::cell::Cell;
+
+use oxc_ast::ast::*;
+use oxc_ast_visit::Visit;
+use oxc_span::GetSpan;
+use oxc_span::Span;
+use oxc_syntax::node::NodeId;
+use rustc_hash::FxHashMap;
+use solid_semantic::static_value::{Resolve, StaticValue, Unbound, static_jsx_expression};
+use solid_semantic::{BuiltinShadowing, Dynamic, Facts, JsxFacts, StaticValues, Visible};
+use solid_syntax::Module;
+
+use crate::confident::{ConfidentValue, evaluate_confident};
+use crate::text::{decode_jsx_attribute_entities, trim_jsx_text};
+use crate::{
+    AttrSlot, BoundHandler, ChildrenSource, ClassArray, Condition, Confident, Element,
+    ElementFlags, ExprRef, Fold, Handler, Hole, InlineValue, Insert, InsertKind, ObjectKey,
+    ObjectProperty, ObjectValue, PlanExpr, PlanNode, PlanOptions, Plans, RefKind, RefShape,
+    RemovedAttribute, Root, RootKey, RootSite, Spread, SpreadEntry, SpreadForm, SpreadValue,
+    Unsupported, WriteKind,
+};
+
+/// The plans of every JSX root of `module`, or the first construct outside what is implemented.
+/// Reads `Facts::static_values` and `Facts::jsx`.
+pub fn build(
+    module: &Module<'_>,
+    facts: &Facts,
+    options: &PlanOptions<'_>,
+) -> Result<Plans, Unsupported> {
+    let mut builder = Builder {
+        values: facts.static_values(),
+        jsx: facts.jsx(),
+        shadowing: facts.builtin_shadowing(),
+        shows: options.lower_show.map(|_| facts.show()),
+        options,
+        source: module.source(),
+        sites: FxHashMap::default(),
+        plans: Plans::default(),
+        stack: Vec::new(),
+        stack_functions: Vec::new(),
+        functions: 0,
+        class_arrow_fragments: Default::default(),
+        error: None,
+    };
+    builder.visit_program(&module.program);
+    match builder.error {
+        Some(error) => Err(error),
+        None => Ok(builder.plans),
+    }
+}
+
+pub(crate) struct Builder<'f, 'm> {
+    values: &'f StaticValues,
+    pub(crate) jsx: &'f JsxFacts,
+    pub(crate) shadowing: &'f BuiltinShadowing,
+    /// The `<Show>` elements `lowerShow` rewrites, when it is on.
+    pub(crate) shows: Option<&'f solid_semantic::ShowFacts>,
+    pub(crate) options: &'f PlanOptions<'f>,
+    pub(crate) source: &'m str,
+    /// Roots in statement positions, found before their statement is walked.
+    sites: FxHashMap<NodeId, RootSite>,
+    plans: Plans,
+    /// The roots whose expressions are being walked, innermost last, each with how many
+    /// non-arrow functions were open when its walk began.
+    stack: Vec<RootKey>,
+    stack_functions: Vec<u32>,
+    /// How many non-arrow functions the walk is inside.
+    functions: u32,
+    /// The fragment bodies of class property arrows.
+    class_arrow_fragments: rustc_hash::FxHashSet<NodeId>,
+    error: Option<Unsupported>,
+}
+
+impl Builder<'_, '_> {
+    fn fail(&mut self, error: Unsupported) {
+        if self.error.is_none() {
+            self.error = Some(error);
+        }
+    }
+
+    /// Marks the roots of a statement that the transform lowers with their setup hoisted.
+    fn note_statement_sites(&mut self, statement: &Statement<'_>) {
+        let declaration = match statement {
+            Statement::VariableDeclaration(declaration) => Some(declaration),
+            Statement::ExportDeclaration(export) => match &export.declaration {
+                Declaration::VariableDeclaration(declaration) => Some(declaration),
+                _ => None,
+            },
+            Statement::ReturnStatement(statement) => {
+                if let Some(Expression::JSXElement(element)) = &statement.argument {
+                    self.sites.insert(
+                        element.node_id(),
+                        RootSite::Return {
+                            statement: statement.node_id(),
+                        },
+                    );
+                }
+                if let Some(Expression::JSXFragment(fragment)) = &statement.argument {
+                    self.sites.insert(
+                        fragment.node_id(),
+                        RootSite::Return {
+                            statement: statement.node_id(),
+                        },
+                    );
+                }
+                None
+            }
+            _ => None,
+        };
+        let Some(declaration) = declaration else {
+            return;
+        };
+        // The transform takes this path when any initializer is JSX under TypeScript
+        // wrappers; only the bare ones are lowered with hoisted setup.
+        let any_jsx = declaration.declarations.iter().any(|declarator| {
+            declarator.init.as_ref().is_some_and(|init| {
+                matches!(
+                    init.get_inner_expression(),
+                    Expression::JSXElement(_) | Expression::JSXFragment(_)
+                )
+            })
+        });
+        if !any_jsx {
+            return;
+        }
+        // The transform walks only the initializers; JSX in a pattern waits for the deferred
+        // walk, out of source order.
+        if declaration
+            .declarations
+            .iter()
+            .any(|declarator| contains_jsx(|find| find.visit_binding_pattern(&declarator.id)))
+        {
+            return self.fail(Unsupported::new(
+                declaration.span,
+                "JSX in a declaration pattern",
+            ));
+        }
+        for (index, declarator) in declaration.declarations.iter().enumerate() {
+            let node = match &declarator.init {
+                Some(Expression::JSXElement(element)) => element.node_id(),
+                Some(Expression::JSXFragment(fragment)) => fragment.node_id(),
+                _ => continue,
+            };
+            self.sites.insert(
+                node,
+                RootSite::VarInit {
+                    statement: declaration.node_id(),
+                    declarator: index,
+                },
+            );
+        }
+    }
+
+    fn root(&mut self, node: NodeId, span: Span, plan: Result<PlanNode, Unsupported>) {
+        let site = self.sites.remove(&node).unwrap_or(RootSite::Expression);
+        self.register(RootKey::Jsx(node), span, plan, site);
+    }
+
+    fn register(
+        &mut self,
+        key: RootKey,
+        span: Span,
+        plan: Result<PlanNode, Unsupported>,
+        site: RootSite,
+    ) {
+        match plan {
+            Ok(plan) => {
+                let parent = self.stack.last().copied();
+                let this_owner = match parent {
+                    Some(parent) if !self.owns_this() => self.plans.roots[&parent].this_owner,
+                    _ => key,
+                };
+                match parent {
+                    Some(parent) => self
+                        .plans
+                        .roots
+                        .get_mut(&parent)
+                        .expect("a parent is planned first")
+                        .nested
+                        .push(key),
+                    None => self.plans.top_level.push(key),
+                }
+                self.plans.roots.insert(
+                    key,
+                    Root {
+                        key,
+                        span,
+                        node: plan,
+                        site,
+                        this_owner,
+                        nested: Vec::new(),
+                        parent,
+                    },
+                );
+            }
+            Err(error) => self.fail(error),
+        }
+    }
+
+    /// The plan of a root that is an element: a lowered `<Show>`'s wrapper fragment, or the
+    /// element. A nested root's own `this` tag is captured with its parent's.
+    pub(crate) fn root_plan(&self, element: &JSXElement<'_>) -> Result<PlanNode, Unsupported> {
+        match self.lowered_show(element) {
+            Some(lowering) if lowering.form == solid_semantic::ShowForm::Expression => {
+                self.show_wrapper(element, lowering).map(PlanNode::Fragment)
+            }
+            Some(_) => Err(Unsupported::new(
+                element.span,
+                "Show in an unexpected position",
+            )),
+            // The root's own `this` tag stays when the root replaces its own `this`.
+            None => self.node(element, self.owns_this()),
+        }
+    }
+
+    /// Plans the roots nested in the expressions of the root `key` (an element's or fragment's
+    /// attributes and children, through its inline elements and fragments).
+    fn nested_roots(&mut self, key: RootKey, visit: impl FnOnce(&mut Self)) {
+        if self.error.is_none() && self.plans.roots.contains_key(&key) {
+            self.stack.push(key);
+            self.stack_functions.push(self.functions);
+            visit(self);
+            self.stack_functions.pop();
+            self.stack.pop();
+        }
+    }
+
+    /// Whether a root met now replaces its own `this` (Babel's `transformThis` runs on it with
+    /// nothing replaced yet): it has no parent, or a non-arrow function stands between them.
+    fn owns_this(&self) -> bool {
+        self.stack_functions
+            .last()
+            .is_none_or(|&functions| self.functions > functions)
+    }
+
+    /// Records the `this` sites a root that owns its `this` replaces.
+    fn this_sites(&mut self, key: RootKey, visit: impl FnOnce(&mut ThisSites<'_>)) {
+        let Some(root) = self.plans.roots.get(&key) else {
+            return;
+        };
+        // Most roots never spell `this`.
+        if self.error.is_some()
+            || root.this_owner != key
+            || !self.source[root.span.start as usize..root.span.end as usize].contains("this")
+        {
+            return;
+        }
+        let mut sites = ThisSites {
+            root: key,
+            element: match key {
+                RootKey::Jsx(node) => Some(node),
+                RootKey::ShowBody { .. } | RootKey::ShowCallbackBody { .. } => None,
+            },
+            sites: &mut self.plans.this_sites,
+            found: false,
+        };
+        visit(&mut sites);
+        if sites.found {
+            // Legacy replaces this body's `this` while the class field is read, with no function
+            // around, and never declares the capture.
+            if let RootKey::Jsx(node) = key
+                && self.class_arrow_fragments.contains(&node)
+            {
+                let span = self.plans.roots[&key].span;
+                return self.fail(Unsupported::new(span, "this in a fragment class arrow"));
+            }
+            self.plans.this_capturers.insert(key);
+        }
+    }
+
+    fn element_expressions<'a>(&mut self, element: &JSXElement<'a>) {
+        let children = self.lowered_show(element).map(|lowering| lowering.children);
+        let show_body = children == Some(solid_semantic::ShowChildren::Jsx);
+        for attribute in &element.opening_element.attributes {
+            match attribute {
+                JSXAttributeItem::Attribute(attribute) => match &attribute.value {
+                    Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                        if let Some(expression) = container.expression.as_expression() {
+                            self.nested_in(expression);
+                        }
+                    }
+                    Some(JSXAttributeValue::Element(element)) => self.element_expressions(element),
+                    Some(JSXAttributeValue::Fragment(fragment)) => {
+                        self.children_expressions(&fragment.children);
+                    }
+                    Some(JSXAttributeValue::StringLiteral(_)) | None => {}
+                },
+                JSXAttributeItem::SpreadAttribute(spread) => self.nested_in(&spread.argument),
+            }
+        }
+        if children == Some(solid_semantic::ShowChildren::Callback) {
+            // A lowered callback's body is the consequent, a root of its own.
+            let key = RootKey::ShowCallbackBody {
+                show: element.node_id(),
+            };
+            let (plan, span) = match self.show_callback_body(element) {
+                Ok((plan, span)) => (Ok(plan), span),
+                Err(error) => (Err(error), element.span),
+            };
+            self.register(key, span, plan, RootSite::Expression);
+            if let Some(callback) = self
+                .shows
+                .and_then(|shows| shows.callback(element.node_id()))
+            {
+                self.plans.show_callbacks.insert(callback.container);
+            }
+            if let Some(body) = crate::show::callback_body(element) {
+                self.nested_roots(key, |builder| match body {
+                    crate::show::Jsx::Element(body) => builder.element_expressions(body),
+                    crate::show::Jsx::Fragment(body) => {
+                        builder.children_expressions(&body.children)
+                    }
+                });
+            }
+            return;
+        }
+        if show_body {
+            // A lowered `<Show>`'s children are its consequent's fragment, a root of its own.
+            let key = RootKey::ShowBody {
+                show: element.node_id(),
+            };
+            let plan = self.show_body(element).map(PlanNode::Fragment);
+            self.register(key, element.span, plan, RootSite::Expression);
+            self.nested_roots(key, |builder| {
+                builder.children_expressions(&element.children);
+            });
+            return;
+        }
+        self.children_expressions(&element.children);
+    }
+
+    fn children_expressions<'a>(&mut self, children: &[JSXChild<'a>]) {
+        for child in children {
+            match child {
+                JSXChild::Element(element) => self.element_expressions(element),
+                JSXChild::Fragment(fragment) => self.children_expressions(&fragment.children),
+                JSXChild::ExpressionContainer(container) => {
+                    if let Some(expression) = container.expression.as_expression() {
+                        self.nested_in(expression);
+                    }
+                }
+                JSXChild::Spread(spread) => self.nested_in(&spread.expression),
+                JSXChild::Text(_) => {}
+            }
+        }
+    }
+
+    /// Plans the roots in one of a root's expressions, if it holds any.
+    fn nested_in(&mut self, expression: &Expression<'_>) {
+        if self
+            .jsx
+            .get(expression.node_id())
+            .is_some_and(|dynamic| dynamic.has_jsx)
+        {
+            self.visit_expression(expression);
+        }
+    }
+
+    pub(crate) fn element(&self, element: &JSXElement<'_>) -> Result<Element, Unsupported> {
+        let opening = &element.opening_element;
+        let tag = native_tag(&opening.name).expect("a native tag");
+        let mut flags = ElementFlags::default();
+        let mut attrs = Vec::with_capacity(opening.attributes.len());
+        let mut xmlns = None;
+        let mut removed = None;
+        let mut children_attribute: Option<&JSXAttribute<'_>> = None;
+        // With a spread, every attribute but `ref` is a prop of the one value `spread` applies.
+        let mut spread = opening
+            .attributes
+            .iter()
+            .find_map(|item| match item {
+                JSXAttributeItem::SpreadAttribute(spread) => Some(spread.span.start),
+                JSXAttributeItem::Attribute(_) => None,
+            })
+            .map(|offset| Spread {
+                entries: Vec::with_capacity(opening.attributes.len()),
+                offset,
+            });
+        if spread.is_some() {
+            // Babel's `detectExpressions` and claim contract count a spread as both.
+            flags.expression_attrs = true;
+            flags.claim_target = matches!(tag.as_str(), "a" | "form");
+        }
+        for item in &opening.attributes {
+            let attribute = match item {
+                JSXAttributeItem::Attribute(attribute) => attribute,
+                JSXAttributeItem::SpreadAttribute(item) => {
+                    let facts = self.dynamic(&item.argument)?;
+                    let opens_marked = self
+                        .jsx
+                        .get(item.node_id())
+                        .is_some_and(|spread| spread.opens_marked);
+                    let form = if opens_marked {
+                        SpreadForm::Marked
+                    } else if !facts.is_dynamic(false, true) {
+                        SpreadForm::Raw
+                    } else if is_plain_zero_arg_call(&item.argument) {
+                        SpreadForm::Callee
+                    } else {
+                        SpreadForm::Thunk
+                    };
+                    spread
+                        .as_mut()
+                        .expect("found above")
+                        .entries
+                        .push(SpreadEntry::Source {
+                            value: ExprRef(item.argument.node_id()),
+                            span: item.span,
+                            form,
+                        });
+                    continue;
+                }
+            };
+            let name = match &attribute.name {
+                JSXAttributeName::Identifier(name) => name.name.to_string(),
+                JSXAttributeName::NamespacedName(name) => {
+                    format!("{}:{}", name.namespace.name, name.name.name)
+                }
+            };
+            if RemovedAttribute::is_removed(&name) {
+                if removed.is_none() {
+                    removed = Some(RemovedAttribute {
+                        key: name,
+                        span: attribute.span,
+                    });
+                }
+                continue;
+            }
+            // Without a spread, the last `children` attribute (unless a later `textContent`
+            // resets it) is the child of an element without JSX children; it is never written.
+            if spread.is_none() && matches!(&attribute.name, JSXAttributeName::Identifier(_)) {
+                if name == "children" {
+                    match &attribute.value {
+                        Some(JSXAttributeValue::ExpressionContainer(container))
+                            if container.expression.as_expression().is_some() =>
+                        {
+                            children_attribute = Some(attribute);
+                        }
+                        Some(JSXAttributeValue::StringLiteral(_)) => {
+                            children_attribute = Some(attribute);
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                if name == "textContent" {
+                    children_attribute = None;
+                }
+            }
+            if name == "xmlns" && xmlns.is_none() {
+                xmlns = string_value(attribute.value.as_ref());
+            }
+            match name.as_str() {
+                "is" => flags.custom_element = true,
+                "loading" if matches!(tag.as_str(), "img" | "iframe") => flags.lazy_media = true,
+                "href" if tag == "a" => flags.claim_target = true,
+                "action" if tag == "form" => flags.claim_target = true,
+                "$ServerOnly" => flags.server_only = true,
+                _ => {}
+            }
+            match &attribute.name {
+                JSXAttributeName::Identifier(identifier) => {
+                    let local = identifier.name.as_str();
+                    if matches!(local, "textContent" | "innerHTML" | "innerText")
+                        || (tag == "select" && local == "value" && attribute.value.is_some())
+                        || crate::dom::stateful_beside_default(&tag, local, |other| {
+                            has_attribute(&opening.attributes, other)
+                        })
+                    {
+                        flags.runtime_named_attrs = true;
+                    }
+                    if local == "style"
+                        && match &attribute.value {
+                            Some(JSXAttributeValue::StringLiteral(_)) => true,
+                            Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                                !matches!(container.expression, JSXExpression::EmptyExpression(_))
+                            }
+                            _ => false,
+                        }
+                    {
+                        flags.style_attribute = true;
+                    }
+                }
+                JSXAttributeName::NamespacedName(namespaced) => {
+                    if namespaced.namespace.name == "prop" {
+                        flags.runtime_named_attrs = true;
+                    }
+                }
+            }
+            if let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
+                && !matches!(
+                    container.expression,
+                    JSXExpression::StringLiteral(_) | JSXExpression::NumericLiteral(_)
+                )
+            {
+                flags.expression_attrs = true;
+            }
+            if let Some(spread) = &mut spread {
+                if let Some(slot) = self.spread_attribute(attribute, name, spread)? {
+                    attrs.push(slot);
+                }
+                continue;
+            }
+            // The internal hydration key is never output.
+            if name == "_hk" {
+                continue;
+            }
+            let span = attribute.span;
+            let (value, expression) = match &attribute.value {
+                None => (InlineValue::Bare, None),
+                Some(JSXAttributeValue::StringLiteral(literal)) => {
+                    let text = literal
+                        .value
+                        .as_str()
+                        .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                    (InlineValue::Text(decode_jsx_attribute_entities(text)), None)
+                }
+                Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                    let Some(expression) = container.expression.as_expression() else {
+                        // Empty containers are dropped.
+                        continue;
+                    };
+                    match self.fold(expression)? {
+                        Some((folded, literal)) => (
+                            InlineValue::Folded(folded),
+                            Some((ExprRef(expression.node_id()), literal)),
+                        ),
+                        None => {
+                            attrs.push(self.runtime_attribute(name, expression, span)?);
+                            continue;
+                        }
+                    }
+                }
+                Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
+                    return Err(Unsupported::new(attribute.span, "JSX attribute value"));
+                }
+            };
+            attrs.push(AttrSlot::Inline {
+                name,
+                value,
+                span,
+                expression,
+            });
+        }
+        if tag == "input" {
+            flags.maybe_checkable = input_may_be_checkable(&opening.attributes);
+        }
+        if spread.is_none() && tag.eq_ignore_ascii_case("textarea") && folds_textarea_value(&attrs)
+        {
+            // The default value becomes the element's content (`ChildrenSource::TextareaValue`).
+            return Err(Unsupported::new(element.span, "textarea value"));
+        }
+        if tag.contains('-') {
+            flags.custom_element = true;
+        }
+        let promoted = match children_attribute {
+            Some(attribute)
+                if element.children.is_empty() && !crate::dom::is_void_element(&tag) =>
+            {
+                Some(self.children_attribute(attribute)?)
+            }
+            _ => None,
+        };
+        flags.has_jsx_children = !element.children.is_empty() || promoted.is_some();
+        flags.several_children = significant_children(&element.children) > 1;
+        let mut children = Vec::with_capacity(element.children.len() + 1);
+        let children_source = if let Some(child) = promoted {
+            children.push(PlanNode::Insert(child));
+            ChildrenSource::ChildrenAttribute
+        } else {
+            ChildrenSource::Jsx
+        };
+        for (index, child) in element.children.iter().enumerate() {
+            match child {
+                JSXChild::Text(text) => {
+                    let text = trim_jsx_text(&text.value);
+                    if !text.is_empty() {
+                        children.push(PlanNode::Text(text));
+                    }
+                }
+                JSXChild::ExpressionContainer(container) => {
+                    let Some(expression) = container.expression.as_expression() else {
+                        self.check_pragma(container)?;
+                        continue;
+                    };
+                    let follows_expression = self.follows_expression(&element.children, index);
+                    children.push(PlanNode::Insert(self.hole(
+                        container,
+                        expression,
+                        follows_expression,
+                    )?));
+                }
+                JSXChild::Element(child) => match self.lowered_show(child) {
+                    Some(lowering) => {
+                        let follows = self.follows_expression(&element.children, index);
+                        children.push(PlanNode::Insert(
+                            self.show_insert(child, lowering, follows)?,
+                        ));
+                    }
+                    None => children.push(self.node(child, false)?),
+                },
+                // An error in legacy, which the emitter reports.
+                JSXChild::Fragment(fragment) => {
+                    children.push(PlanNode::Fragment(self.fragment(fragment)?));
+                }
+                JSXChild::Spread(spread) => {
+                    let dynamic = self.dynamic(&spread.expression)?.is_dynamic(false, false);
+                    children.push(PlanNode::Insert(Insert {
+                        value: PlanExpr::Source(ExprRef(spread.expression.node_id())),
+                        kind: if dynamic {
+                            InsertKind::Dynamic
+                        } else {
+                            InsertKind::Once
+                        },
+                        span: spread.span,
+                        folded: None,
+                        literal: false,
+                        follows_expression: false,
+                        spread: true,
+                        function: false,
+                        bare_function: false,
+                        renders_nodes: true,
+                        hole: if dynamic { Hole::Thunk } else { Hole::Raw },
+                    }));
+                }
+            }
+        }
+        Ok(Element {
+            node: element.node_id(),
+            span: element.span,
+            tag,
+            attrs,
+            spread,
+            children,
+            children_source,
+            flags,
+            xmlns,
+            removed,
+        })
+    }
+
+    /// A `children` attribute as the element's child: its expression as a hole, a string as
+    /// the static text it is, as written.
+    fn children_attribute(&self, attribute: &JSXAttribute<'_>) -> Result<Insert, Unsupported> {
+        match &attribute.value {
+            Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                let expression = container.expression.as_expression().expect("checked");
+                self.hole(container, expression, false)
+            }
+            Some(JSXAttributeValue::StringLiteral(literal)) => {
+                let text = literal
+                    .value
+                    .as_str()
+                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                let value = StaticValue::String(text.to_owned());
+                Ok(Insert {
+                    value: PlanExpr::Folded(value.clone()),
+                    kind: InsertKind::Static,
+                    span: literal.span,
+                    folded: Some(value),
+                    literal: true,
+                    follows_expression: false,
+                    spread: false,
+                    function: false,
+                    bare_function: false,
+                    renders_nodes: false,
+                    hole: Hole::Raw,
+                })
+            }
+            _ => unreachable!("only promoted with a value"),
+        }
+    }
+
+    /// An attribute of an element with a spread: a prop of the spread's value, or a `ref` slot
+    /// (written after the spread). `$key` is dropped, a `ref` without an expression too.
+    fn spread_attribute(
+        &self,
+        attribute: &JSXAttribute<'_>,
+        name: String,
+        spread: &mut Spread,
+    ) -> Result<Option<AttrSlot>, Unsupported> {
+        let span = attribute.span;
+        let is_ref =
+            matches!(&attribute.name, JSXAttributeName::Identifier(local) if local.name == "ref");
+        if is_ref {
+            return match &attribute.value {
+                Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                    match container.expression.as_expression() {
+                        Some(expression) => {
+                            self.runtime_attribute(name, expression, span).map(Some)
+                        }
+                        None => Ok(None),
+                    }
+                }
+                _ => Ok(None),
+            };
+        }
+        if name == "$key" {
+            return Ok(None);
+        }
+        let value = match &attribute.value {
+            None => SpreadValue::Bare,
+            Some(JSXAttributeValue::StringLiteral(literal)) => {
+                let text = literal
+                    .value
+                    .as_str()
+                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                SpreadValue::Text(decode_jsx_attribute_entities(text))
+            }
+            Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                let Some(expression) = container.expression.as_expression() else {
+                    return Err(Unsupported::new(container.span, "empty spread prop"));
+                };
+                SpreadValue::Expression {
+                    value: ExprRef(expression.node_id()),
+                    dynamic: self.dynamic(expression)?.is_dynamic(false, true),
+                }
+            }
+            Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
+                return Err(Unsupported::new(span, "JSX attribute value"));
+            }
+        };
+        spread.entries.push(SpreadEntry::Prop { name, span, value });
+        Ok(None)
+    }
+
+    /// A child expression: inlined when it folds, a hole otherwise.
+    fn hole(
+        &self,
+        container: &JSXExpressionContainer<'_>,
+        expression: &Expression<'_>,
+        follows_expression: bool,
+    ) -> Result<Insert, Unsupported> {
+        let lookup = Lookup::new(self.values);
+        let folded = static_jsx_expression(&container.expression, &lookup);
+        lookup.check(container.span)?;
+        let literal = static_jsx_expression(&container.expression, &Unbound).is_some();
+        // Babel's `isDynamic(expr, { checkMember: true })` for a child: tags do not count.
+        let dynamic = self.dynamic(expression)?.is_dynamic(false, true);
+        let hole = if !dynamic {
+            Hole::Raw
+        } else if self.options.wrap_conditionals && is_condition_shape(expression) {
+            Hole::Condition(self.condition(expression)?)
+        } else if is_plain_zero_arg_call(expression) {
+            Hole::Callee
+        } else {
+            Hole::Thunk
+        };
+        let handed_on = match (&hole, expression) {
+            (Hole::Callee, Expression::CallExpression(call)) => &call.callee,
+            _ => expression,
+        };
+        Ok(Insert {
+            value: PlanExpr::Source(ExprRef(expression.node_id())),
+            kind: if folded.is_some() {
+                InsertKind::Static
+            } else if dynamic {
+                InsertKind::Dynamic
+            } else {
+                InsertKind::Once
+            },
+            span: container.span,
+            folded,
+            literal,
+            follows_expression,
+            spread: false,
+            function: is_function_shaped(expression),
+            bare_function: matches!(
+                handed_on,
+                Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+            ),
+            renders_nodes: renders_nodes(expression),
+            hole,
+        })
+    }
+
+    /// Babel's `transformCondition` decisions for a conditional or logical hole.
+    pub(crate) fn condition(&self, expression: &Expression<'_>) -> Result<Condition, Unsupported> {
+        match expression {
+            Expression::ConditionalExpression(conditional) => {
+                let branch_dynamic = self
+                    .dynamic(&conditional.consequent)?
+                    .is_dynamic(true, true)
+                    || self.dynamic(&conditional.alternate)?.is_dynamic(true, true);
+                if !branch_dynamic || !self.dynamic(&conditional.test)?.is_dynamic(false, false) {
+                    return Ok(Condition::Unchanged);
+                }
+                Ok(Condition::Ternary {
+                    booleanize: !is_boolean_expression(&conditional.test),
+                    consequent: self.branch(&conditional.consequent)?,
+                    alternate: self.branch(&conditional.alternate)?,
+                })
+            }
+            Expression::LogicalExpression(logical) => {
+                if logical.operator != LogicalOperator::And {
+                    return Ok(match &logical.left {
+                        left @ Expression::LogicalExpression(_) => {
+                            Condition::Chain(Box::new(self.logical_chain(left)?))
+                        }
+                        _ => Condition::Unchanged,
+                    });
+                }
+                self.logical_chain(expression)
+            }
+            _ => Ok(Condition::Unchanged),
+        }
+    }
+
+    /// The left-spine walk of a logical chain, down to the `&&` it memoizes.
+    fn logical_chain(&self, expression: &Expression<'_>) -> Result<Condition, Unsupported> {
+        let Expression::LogicalExpression(logical) = expression else {
+            return Ok(Condition::Unchanged);
+        };
+        if logical.operator != LogicalOperator::And {
+            return Ok(match &logical.left {
+                left @ Expression::LogicalExpression(_) => {
+                    Condition::Chain(Box::new(self.logical_chain(left)?))
+                }
+                _ => Condition::Unchanged,
+            });
+        }
+        if !self.dynamic(&logical.right)?.is_dynamic(true, true)
+            || !self.dynamic(&logical.left)?.is_dynamic(false, false)
+        {
+            return Ok(Condition::Unchanged);
+        }
+        Ok(Condition::And {
+            bool_left: is_boolean_expression(&logical.left),
+        })
+    }
+
+    fn branch(&self, branch: &Expression<'_>) -> Result<Option<Box<Condition>>, Unsupported> {
+        Ok(if is_condition_shape(branch) {
+            Some(Box::new(self.condition(branch)?))
+        } else {
+            None
+        })
+    }
+
+    pub(crate) fn dynamic(&self, expression: &Expression<'_>) -> Result<Dynamic, Unsupported> {
+        self.jsx
+            .get(expression.node_id())
+            .ok_or_else(|| Unsupported::new(expression.span(), "unclassified expression"))
+    }
+
+    /// An attribute expression's compile-time value (Babel's `evaluateAndInline`), and whether
+    /// it was a literal as written; `None` when it is written at runtime.
+    fn fold(&self, expression: &Expression<'_>) -> Result<Option<(Confident, bool)>, Unsupported> {
+        let span = expression.span();
+        match expression {
+            Expression::StringLiteral(literal) => literal
+                .value
+                .as_str()
+                .map(|text| Some((Confident::Str(text.to_owned()), true)))
+                .ok_or_else(|| Unsupported::new(span, "lone surrogate")),
+            Expression::NumericLiteral(literal) => Ok(Some((Confident::Num(literal.value), true))),
+            Expression::BooleanLiteral(literal) => Ok(Some((Confident::Bool(literal.value), true))),
+            // Babel folds the property values of an object in place (`object_value`).
+            Expression::NullLiteral(_) | Expression::ObjectExpression(_) => Ok(None),
+            _ => {
+                let lookup = Lookup::new(self.values);
+                let value = evaluate_confident(expression, &lookup);
+                lookup.check(span)?;
+                Ok(match value {
+                    Some(ConfidentValue::Str(text)) => Some((Confident::Str(text), false)),
+                    Some(ConfidentValue::Num(value)) => Some((Confident::Num(value), false)),
+                    Some(ConfidentValue::Bool(value)) => Some((Confident::Bool(value), false)),
+                    Some(ConfidentValue::Nullish | ConfidentValue::Object) | None => None,
+                })
+            }
+        }
+    }
+
+    /// An attribute written at runtime: a ref, an event handler, or a write.
+    fn runtime_attribute(
+        &self,
+        name: String,
+        expression: &Expression<'_>,
+        span: Span,
+    ) -> Result<AttrSlot, Unsupported> {
+        let value = PlanExpr::Source(ExprRef(expression.node_id()));
+        let object = match expression {
+            Expression::ObjectExpression(object) => Some(Box::new(self.object_value(object)?)),
+            _ => None,
+        };
+        if object.as_ref().is_some_and(|object| object.folds())
+            && (name == "ref" || is_event_name(&name))
+        {
+            return Err(Unsupported::new(span, "folded object handler"));
+        }
+        // Legacy's pre-pass makes a bare `this` the `_self$` identifier, which a ref or handler
+        // reads as a binding.
+        let bare_this = |value: &Expression<'_>| {
+            matches!(value.get_inner_expression(), Expression::ThisExpression(_))
+        };
+        if (name == "ref" || is_event_name(&name))
+            && (bare_this(expression)
+                || matches!(expression, Expression::ArrayExpression(array)
+                if array.elements.iter().any(|element| {
+                    element.as_expression().is_some_and(bare_this)
+                })))
+        {
+            return Err(Unsupported::new(span, "this as a ref or handler"));
+        }
+        if name == "ref" {
+            let kind = self.ref_kind(expression)?;
+            // An assignable target is read twice (its value, then the assignment); a ref that is
+            // JSX itself is returned from the `_$ref` thunk without its TypeScript wrappers.
+            if contains_jsx(|find| find.visit_expression(expression))
+                && (kind == RefKind::Assignable || is_jsx(expression.get_inner_expression()))
+            {
+                return Err(Unsupported::new(span, "JSX in a ref"));
+            }
+            return Ok(AttrSlot::Ref(RefShape { value, kind, span }));
+        }
+        if is_event_name(&name) {
+            let resolvable = match expression {
+                Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => true,
+                Expression::Identifier(identifier) => self
+                    .binding(identifier)?
+                    .is_some_and(|binding| binding.is_function),
+                _ => false,
+            };
+            let bound = match expression {
+                Expression::ArrayExpression(array) => array
+                    .elements
+                    .first()
+                    .and_then(ArrayExpressionElement::as_expression)
+                    .map(|handler| BoundHandler {
+                        handler_plain: is_plain_handler(handler),
+                        data_plain: array
+                            .elements
+                            .get(1)
+                            .and_then(ArrayExpressionElement::as_expression)
+                            .map(is_plain_handler),
+                    }),
+                _ => None,
+            };
+            return Ok(AttrSlot::Event {
+                name,
+                handler: Handler {
+                    value,
+                    data: None,
+                    resolvable,
+                    plain: is_plain_handler(expression),
+                    bound,
+                },
+                delegated: false,
+                span,
+            });
+        }
+        let class_array = match expression {
+            Expression::ArrayExpression(array) if name == "class" => {
+                self.class_array(array, span)?.map(Box::new)
+            }
+            _ => None,
+        };
+        let dynamic = self.dynamic(expression)?;
+        let lookup = Lookup::new(self.values);
+        let confident = evaluate_confident(expression, &lookup).is_some();
+        lookup.check(span)?;
+        Ok(AttrSlot::Write {
+            name,
+            value,
+            kind: WriteKind::Attribute,
+            dynamic: dynamic.is_dynamic(false, false),
+            span,
+            marked: dynamic.marked,
+            confident,
+            fresh: is_fresh_value(expression),
+            null: matches!(expression, Expression::NullLiteral(_)),
+            called_function: is_called_function(expression),
+            object,
+            class_array,
+        })
+    }
+
+    /// An object attribute value, property by property. Refused: JSX inside (its output place
+    /// depends on how the object is split), methods and accessors.
+    fn object_value(&self, object: &ObjectExpression<'_>) -> Result<ObjectValue, Unsupported> {
+        if contains_jsx(|find| find.visit_object_expression(object)) {
+            return Err(Unsupported::new(object.span, "JSX in an object attribute"));
+        }
+        let mut properties = Vec::with_capacity(object.properties.len());
+        for property in &object.properties {
+            let property = match property {
+                ObjectPropertyKind::SpreadProperty(spread) => {
+                    properties.push(ObjectProperty {
+                        span: spread.span,
+                        key: ObjectKey::Spread,
+                        value: ExprRef(spread.argument.node_id()),
+                        evaluated: None,
+                        nullish: false,
+                        fold: None,
+                        dynamic: true,
+                        marked: false,
+                        unary: false,
+                        assigns_identifier: false,
+                        called_function: false,
+                    });
+                    continue;
+                }
+                ObjectPropertyKind::ObjectProperty(property) => property,
+            };
+            if property.method || property.kind != PropertyKind::Init {
+                return Err(Unsupported::new(property.span, "object method attribute"));
+            }
+            let value = &property.value;
+            let key = match &property.key {
+                PropertyKey::StaticIdentifier(identifier) => ObjectKey::Static {
+                    name: identifier.name.to_string(),
+                    quoted: false,
+                },
+                PropertyKey::StaticStringLiteral(literal) => match literal.value.as_str() {
+                    Some(name) => ObjectKey::Static {
+                        name: name.to_owned(),
+                        quoted: true,
+                    },
+                    None => ObjectKey::Unnamed { quoted: true },
+                },
+                PropertyKey::StaticNumericLiteral(_) => match property
+                    .key
+                    .static_name()
+                    .and_then(|name| name.as_str().map(str::to_owned))
+                {
+                    Some(name) => ObjectKey::Static {
+                        name,
+                        quoted: false,
+                    },
+                    None => ObjectKey::Unnamed { quoted: false },
+                },
+                PropertyKey::StaticBigIntLiteral(_) | PropertyKey::PrivateIdentifier(_) => {
+                    ObjectKey::Unnamed { quoted: false }
+                }
+                key => {
+                    let key = key.as_expression().expect("a computed key");
+                    ObjectKey::Computed {
+                        confident: self.evaluate(key, property.span)?.is_some(),
+                        dynamic: self.dynamic(key)?.is_dynamic(false, false),
+                    }
+                }
+            };
+            let evaluated = self.evaluate(value, property.span)?;
+            let fold = match value {
+                Expression::StringLiteral(_)
+                | Expression::NumericLiteral(_)
+                | Expression::BooleanLiteral(_)
+                | Expression::NullLiteral(_) => None,
+                Expression::ObjectExpression(nested) => {
+                    let folds: Vec<(u32, Fold)> = self
+                        .object_value(nested)?
+                        .properties
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(index, property)| Some((index as u32, property.fold?)))
+                        .collect();
+                    (!folds.is_empty()).then_some(Fold::Object(folds))
+                }
+                _ => match &evaluated {
+                    Some(ConfidentValue::Str(text)) => {
+                        Some(Fold::Literal(Confident::Str(text.clone())))
+                    }
+                    Some(ConfidentValue::Num(number)) => {
+                        Some(Fold::Literal(Confident::Num(*number)))
+                    }
+                    Some(ConfidentValue::Bool(flag)) => Some(Fold::Literal(Confident::Bool(*flag))),
+                    Some(ConfidentValue::Nullish | ConfidentValue::Object) | None => None,
+                },
+            };
+            let dynamic = self.dynamic(value)?;
+            properties.push(ObjectProperty {
+                span: property.span,
+                key,
+                value: ExprRef(value.node_id()),
+                evaluated,
+                nullish: match value {
+                    Expression::NullLiteral(_) => true,
+                    Expression::Identifier(identifier) => identifier.name == "undefined",
+                    _ => false,
+                },
+                fold,
+                dynamic: dynamic.is_dynamic(false, false),
+                marked: !property.shorthand && dynamic.marked,
+                unary: matches!(value, Expression::UnaryExpression(_)),
+                assigns_identifier: matches!(value, Expression::AssignmentExpression(assignment)
+                    if matches!(assignment.left, AssignmentTarget::AssignmentTargetIdentifier(_))),
+                called_function: is_called_function(value),
+            });
+        }
+        Ok(ObjectValue { properties })
+    }
+
+    /// `class={["a", { b: c }]}`: string literals, then one object (Babel splits only that).
+    fn class_array(
+        &self,
+        array: &ArrayExpression<'_>,
+        span: Span,
+    ) -> Result<Option<ClassArray>, Unsupported> {
+        let mut strings = Vec::new();
+        for element in &array.elements {
+            match element {
+                ArrayExpressionElement::StringLiteral(literal) => match literal.value.as_str() {
+                    Some(text) => strings.push(text.to_owned()),
+                    None => break,
+                },
+                _ => break,
+            }
+        }
+        if strings.is_empty() || strings.len() + 1 != array.elements.len() {
+            return Ok(None);
+        }
+        let Some(ArrayExpressionElement::ObjectExpression(object)) = array.elements.last() else {
+            return Ok(None);
+        };
+        if contains_jsx(|find| find.visit_array_expression(array)) {
+            return Err(Unsupported::new(span, "JSX in an object attribute"));
+        }
+        Ok(Some(ClassArray {
+            strings,
+            object: self.object_value(object)?,
+        }))
+    }
+
+    /// `evaluate_confident` with the bindings the transform sees.
+    pub(crate) fn evaluate(
+        &self,
+        expression: &Expression<'_>,
+        span: Span,
+    ) -> Result<Option<ConfidentValue>, Unsupported> {
+        let lookup = Lookup::new(self.values);
+        let value = evaluate_confident(expression, &lookup);
+        lookup.check(span)?;
+        Ok(value)
+    }
+
+    /// How a `ref` applies, through `!` and `as` (which it drops).
+    fn ref_kind(&self, mut expression: &Expression<'_>) -> Result<RefKind, Unsupported> {
+        loop {
+            expression = match expression {
+                Expression::TSNonNullExpression(inner) => &inner.expression,
+                Expression::TSAsExpression(inner) => &inner.expression,
+                _ => break,
+            };
+        }
+        Ok(match expression {
+            Expression::ArrowFunctionExpression(_)
+            | Expression::FunctionExpression(_)
+            | Expression::ArrayExpression(_) => RefKind::Callable,
+            Expression::Identifier(identifier) => {
+                if self
+                    .binding(identifier)?
+                    .is_some_and(|binding| binding.is_const)
+                {
+                    RefKind::Callable
+                } else {
+                    RefKind::Assignable
+                }
+            }
+            Expression::StaticMemberExpression(member)
+                if !member.optional || matches!(member.object, Expression::Identifier(_)) =>
+            {
+                RefKind::Assignable
+            }
+            Expression::ComputedMemberExpression(member) if !member.optional => RefKind::Assignable,
+            // Legacy has no assignment for these and fails.
+            Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_) => {
+                return Err(Unsupported::new(expression.span(), "optional member ref"));
+            }
+            _ => RefKind::Other,
+        })
+    }
+
+    /// The binding an identifier of the root sees (no module-constant fallback).
+    pub(crate) fn binding(
+        &self,
+        identifier: &IdentifierReference<'_>,
+    ) -> Result<Option<&solid_semantic::BindingFacts>, Unsupported> {
+        match self.values.get(identifier.node_id()) {
+            Some(Visible::Unknown) | None => Err(Unsupported::new(
+                identifier.span,
+                "binding the transform may not see",
+            )),
+            Some(visible) => Ok(visible.binding()),
+        }
+    }
+}
+
+/// Identifiers answered from the static-values fact; a reference the fact cannot answer makes
+/// the evaluation unsupported.
+struct Lookup<'f> {
+    values: &'f StaticValues,
+    unknown: Cell<bool>,
+}
+
+impl<'f> Lookup<'f> {
+    fn new(values: &'f StaticValues) -> Self {
+        Self {
+            values,
+            unknown: Cell::new(false),
+        }
+    }
+
+    fn visible(&self, identifier: &IdentifierReference<'_>) -> Option<&'f Visible> {
+        match self.values.get(identifier.node_id()) {
+            Some(Visible::Unknown) | None => {
+                self.unknown.set(true);
+                None
+            }
+            Some(visible) => Some(visible),
+        }
+    }
+
+    fn check(&self, span: oxc_span::Span) -> Result<(), Unsupported> {
+        if self.unknown.get() {
+            Err(Unsupported::new(span, "binding the transform may not see"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Resolve for Lookup<'_> {
+    fn value(&self, identifier: &IdentifierReference<'_>) -> Option<StaticValue> {
+        self.visible(identifier)?.value().cloned()
+    }
+
+    fn flag(&self, identifier: &IdentifierReference<'_>) -> Option<bool> {
+        self.visible(identifier)?.flag()
+    }
+}
+
+/// The tag of a native element, `None` for a component (a capitalized, `_` or `$` initial, a
+/// member expression or `this`).
+fn native_tag(name: &JSXElementName<'_>) -> Option<String> {
+    match name {
+        JSXElementName::Identifier(identifier) => Some(identifier.name.to_string()),
+        JSXElementName::IdentifierReference(identifier) => {
+            let first = identifier.name.chars().next()?;
+            (!(first.is_ascii_uppercase() || first == '_' || first == '$'))
+                .then(|| identifier.name.to_string())
+        }
+        JSXElementName::NamespacedName(name) => {
+            Some(format!("{}:{}", name.namespace.name, name.name.name))
+        }
+        JSXElementName::MemberExpression(_) | JSXElementName::ThisExpression(_) => None,
+    }
+}
+
+/// Whether a textarea's default value is known at compile time, which Babel moves into its
+/// content: the first `defaultValue`, or the first `value` when there is no `defaultValue`.
+fn folds_textarea_value(attrs: &[AttrSlot]) -> bool {
+    let first = |key: &str| {
+        attrs.iter().find(|slot| match slot {
+            AttrSlot::Inline { name, .. }
+            | AttrSlot::Write { name, .. }
+            | AttrSlot::Event { name, .. } => name == key,
+            AttrSlot::Ref(_) => false,
+        })
+    };
+    let inline = |slot: Option<&AttrSlot>| matches!(slot, Some(AttrSlot::Inline { .. }));
+    let default = first("defaultValue");
+    inline(default) || (default.is_none() && inline(first("value")))
+}
+
+/// Whether an attribute is written with this (identifier) name.
+fn has_attribute(attributes: &[JSXAttributeItem<'_>], name: &str) -> bool {
+    attributes.iter().any(|item| {
+        matches!(item, JSXAttributeItem::Attribute(attribute)
+            if matches!(&attribute.name, JSXAttributeName::Identifier(local) if local.name == name))
+    })
+}
+
+/// A string attribute's raw value, or a string literal in a container.
+fn string_value(value: Option<&JSXAttributeValue<'_>>) -> Option<String> {
+    match value? {
+        JSXAttributeValue::StringLiteral(literal) => literal.value.as_str().map(str::to_owned),
+        JSXAttributeValue::ExpressionContainer(container) => match &container.expression {
+            JSXExpression::StringLiteral(literal) => literal.value.as_str().map(str::to_owned),
+            _ => None,
+        },
+        JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_) => None,
+    }
+}
+
+/// Whether a subtree holds JSX.
+pub(crate) fn contains_jsx(visit: impl FnOnce(&mut FindJsx)) -> bool {
+    let mut find = FindJsx(false);
+    visit(&mut find);
+    find.0
+}
+
+pub(crate) struct FindJsx(bool);
+
+/// Babel's `transformThis` on a root: every `this` its function owns (outside nested non-arrow
+/// functions and classes), in expressions and in nested tags, the root's own tag aside.
+struct ThisSites<'p> {
+    root: RootKey,
+    /// The root element, whose tag keeps its `this`.
+    element: Option<NodeId>,
+    sites: &'p mut FxHashMap<NodeId, RootKey>,
+    found: bool,
+}
+
+impl<'a> Visit<'a> for ThisSites<'_> {
+    fn visit_this_expression(&mut self, this: &ThisExpression) {
+        self.sites.insert(this.node_id(), self.root);
+        self.found = true;
+    }
+    fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
+        if Some(element.node_id()) == self.element {
+            // The root's own opening tag stays; its attributes and children do not.
+            for attribute in &element.opening_element.attributes {
+                self.visit_jsx_attribute_item(attribute);
+            }
+            for child in &element.children {
+                self.visit_jsx_child(child);
+            }
+            return;
+        }
+        oxc_ast_visit::walk::walk_jsx_element(self, element);
+    }
+    fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
+    fn visit_class(&mut self, _: &Class<'a>) {}
+}
+
+/// An event handler that reads nothing when it is bound (dev mode wraps the others).
+fn is_plain_handler(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression,
+        Expression::Identifier(_)
+            | Expression::ArrowFunctionExpression(_)
+            | Expression::FunctionExpression(_)
+            | Expression::StringLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::BigIntLiteral(_)
+            | Expression::RegExpLiteral(_)
+            | Expression::TemplateLiteral(_)
+    )
+}
+
+/// A value that cannot hold a proxy (Babel's `wrapReadShallow` exemption).
+fn is_fresh_value(expression: &Expression<'_>) -> bool {
+    match expression {
+        Expression::StringLiteral(_)
+        | Expression::TemplateLiteral(_)
+        | Expression::BinaryExpression(_)
+        | Expression::ObjectExpression(_) => true,
+        Expression::ArrayExpression(array) => array.elements.iter().all(|element| {
+            matches!(
+                element,
+                ArrayExpressionElement::StringLiteral(_)
+                    | ArrayExpressionElement::TemplateLiteral(_)
+                    | ArrayExpressionElement::ObjectExpression(_)
+            )
+        }),
+        _ => false,
+    }
+}
+
+fn is_jsx(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression,
+        Expression::JSXElement(_) | Expression::JSXFragment(_)
+    )
+}
+
+/// `(() => ...)()` or `(function () { ... })()` with no arguments.
+fn is_called_function(expression: &Expression<'_>) -> bool {
+    matches!(expression, Expression::CallExpression(call)
+    if call.arguments.is_empty()
+        && matches!(
+            call.callee,
+            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+        ))
+}
+
+/// `onX` with an upper-case `X`.
+fn is_event_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() > 2 && bytes[0] == b'o' && bytes[1] == b'n' && bytes[2].is_ascii_uppercase()
+}
+
+/// Whether an `<input>` may be a checkbox or radio: its `type` is missing (a text input), a
+/// string naming another kind, or anything the compiler cannot read (an expression, a
+/// namespaced `type`, a spread), which counts as possibly checkable.
+fn input_may_be_checkable(attributes: &[JSXAttributeItem<'_>]) -> bool {
+    let mut checkable = false;
+    for attribute in attributes {
+        let JSXAttributeItem::Attribute(attribute) = attribute else {
+            return true;
+        };
+        match &attribute.name {
+            JSXAttributeName::NamespacedName(name) => {
+                if name.name.name == "type" {
+                    return true;
+                }
+            }
+            JSXAttributeName::Identifier(name) => {
+                if name.name != "type" {
+                    continue;
+                }
+                let literal = match &attribute.value {
+                    None => None,
+                    Some(JSXAttributeValue::StringLiteral(literal)) => literal.value.as_str(),
+                    Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                        match &container.expression {
+                            JSXExpression::StringLiteral(literal) => literal.value.as_str(),
+                            _ => return true,
+                        }
+                    }
+                    Some(_) => return true,
+                };
+                checkable = literal.is_some_and(|value| {
+                    value.eq_ignore_ascii_case("checkbox") || value.eq_ignore_ascii_case("radio")
+                });
+            }
+        }
+    }
+    checkable
+}
+
+impl Builder<'_, '_> {
+    /// Whether the raw sibling before `index` is a non-empty expression container (a lowered
+    /// `<Show>` is one by then).
+    fn follows_expression(&self, children: &[JSXChild<'_>], index: usize) -> bool {
+        index > 0
+            && match &children[index - 1] {
+                JSXChild::ExpressionContainer(container) => {
+                    !matches!(container.expression, JSXExpression::EmptyExpression(_))
+                }
+                JSXChild::Element(element) => self.lowered_show(element).is_some(),
+                _ => false,
+            }
+    }
+}
+
+/// Babel's `filterChildren` + `checkLength` count: children that render content.
+fn significant_children(children: &[JSXChild<'_>]) -> usize {
+    children
+        .iter()
+        .filter(|child| match child {
+            JSXChild::Text(text) => {
+                let raw = text.value.as_str();
+                let filtered = matches!(raw.chars().next(), Some('\r' | '\n'))
+                    && raw.chars().all(char::is_whitespace);
+                !filtered
+                    && (raw.chars().any(|c| !c.is_whitespace()) || raw.chars().all(|c| c == ' '))
+            }
+            JSXChild::ExpressionContainer(container) => {
+                !matches!(container.expression, JSXExpression::EmptyExpression(_))
+            }
+            _ => true,
+        })
+        .count()
+}
+
+/// A function expression, through TypeScript wrappers and parentheses.
+fn is_function_shaped(mut expression: &Expression<'_>) -> bool {
+    loop {
+        expression = match expression {
+            Expression::TSAsExpression(cast) => &cast.expression,
+            Expression::TSNonNullExpression(cast) => &cast.expression,
+            Expression::TSSatisfiesExpression(cast) => &cast.expression,
+            Expression::ParenthesizedExpression(paren) => &paren.expression,
+            Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_) => {
+                return true;
+            }
+            _ => return false,
+        };
+    }
+}
+
+/// Babel's `canChildSlotAllocateIds` for an expression: whether reading it can render nodes.
+/// Only a value that is a primitive by its shape cannot.
+pub(crate) fn renders_nodes(expression: &Expression<'_>) -> bool {
+    match expression {
+        Expression::TSAsExpression(cast) => renders_nodes(&cast.expression),
+        Expression::TSNonNullExpression(cast) => renders_nodes(&cast.expression),
+        Expression::TSSatisfiesExpression(cast) => renders_nodes(&cast.expression),
+        Expression::ParenthesizedExpression(paren) => renders_nodes(&paren.expression),
+        Expression::ConditionalExpression(conditional) => {
+            renders_nodes(&conditional.consequent) || renders_nodes(&conditional.alternate)
+        }
+        Expression::LogicalExpression(logical) => {
+            renders_nodes(&logical.left) || renders_nodes(&logical.right)
+        }
+        Expression::SequenceExpression(sequence) => {
+            sequence.expressions.last().is_some_and(renders_nodes)
+        }
+        Expression::AssignmentExpression(assignment) => renders_nodes(&assignment.right),
+        Expression::ArrayExpression(array) => array.elements.iter().any(|element| match element {
+            ArrayExpressionElement::SpreadElement(spread) => renders_nodes(&spread.argument),
+            ArrayExpressionElement::Elision(_) => false,
+            _ => element.as_expression().is_some_and(renders_nodes),
+        }),
+        Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BigIntLiteral(_)
+        | Expression::RegExpLiteral(_)
+        | Expression::StringLiteral(_)
+        | Expression::TemplateLiteral(_)
+        | Expression::UnaryExpression(_)
+        | Expression::BinaryExpression(_)
+        | Expression::PrivateInExpression(_)
+        | Expression::UpdateExpression(_) => false,
+        _ => true,
+    }
+}
+
+pub(crate) fn is_condition_shape(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression,
+        Expression::ConditionalExpression(_) | Expression::LogicalExpression(_)
+    )
+}
+
+/// `{f()}` inserts `f` itself when the callee is neither a call nor a member access.
+pub(crate) fn is_plain_zero_arg_call(expression: &Expression<'_>) -> bool {
+    let Expression::CallExpression(call) = expression else {
+        return false;
+    };
+    call.arguments.is_empty()
+        && !matches!(
+            call.callee,
+            Expression::CallExpression(_)
+                | Expression::StaticMemberExpression(_)
+                | Expression::ComputedMemberExpression(_)
+                | Expression::PrivateFieldExpression(_)
+        )
+}
+
+/// Statically a boolean: comparisons, `in`, `instanceof` and `!` (Babel's
+/// `isBooleanExpression`).
+pub(crate) fn is_boolean_expression(expression: &Expression<'_>) -> bool {
+    match expression {
+        Expression::BinaryExpression(binary) => matches!(
+            binary.operator,
+            BinaryOperator::Equality
+                | BinaryOperator::Inequality
+                | BinaryOperator::StrictEquality
+                | BinaryOperator::StrictInequality
+                | BinaryOperator::LessThan
+                | BinaryOperator::LessEqualThan
+                | BinaryOperator::GreaterThan
+                | BinaryOperator::GreaterEqualThan
+                | BinaryOperator::Instanceof
+                | BinaryOperator::In
+        ),
+        Expression::UnaryExpression(unary) => unary.operator == UnaryOperator::LogicalNot,
+        _ => false,
+    }
+}
+
+impl<'a> Visit<'a> for FindJsx {
+    fn visit_jsx_element(&mut self, _: &JSXElement<'a>) {
+        self.0 = true;
+    }
+    fn visit_jsx_fragment(&mut self, _: &JSXFragment<'a>) {
+        self.0 = true;
+    }
+}
+
+impl<'a> Visit<'a> for Builder<'_, '_> {
+    fn visit_statements(&mut self, statements: &oxc_allocator::Vec<'a, Statement<'a>>) {
+        for statement in statements {
+            if self.error.is_some() {
+                return;
+            }
+            self.note_statement_sites(statement);
+            self.visit_statement(statement);
+        }
+    }
+
+    fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {
+        // The transform lowers a class property's value on its own, and reaches JSX in its key
+        // or decorators only after the class statement, out of source order.
+        let elsewhere = contains_jsx(|find| {
+            find.visit_property_key(&property.key);
+            for decorator in &property.decorators {
+                find.visit_decorator(decorator);
+            }
+        });
+        if elsewhere {
+            self.fail(Unsupported::new(
+                property.span,
+                "JSX in a class property key",
+            ));
+            return;
+        }
+        let Some(value) = &property.value else {
+            return;
+        };
+        let site = match value {
+            Expression::JSXElement(element) => Some((element.node_id(), false)),
+            Expression::JSXFragment(fragment) => Some((fragment.node_id(), false)),
+            // Any other expression body (a fragment included) is left for the deferred walk
+            // after the class statement, which lowers its roots in place.
+            Expression::ArrowFunctionExpression(arrow) if arrow.is_expression() => {
+                if let Some(Expression::JSXFragment(fragment)) = arrow.get_expression() {
+                    self.class_arrow_fragments.insert(fragment.node_id());
+                }
+                if !matches!(arrow.get_expression(), Some(Expression::JSXElement(_)))
+                    && contains_jsx(|find| find.visit_arrow_function_expression(arrow))
+                {
+                    self.plans.deferred_class_arrows = true;
+                }
+                match arrow.get_expression() {
+                    Some(Expression::JSXElement(element)) => Some((element.node_id(), true)),
+                    _ => None,
+                }
+                .inspect(|_| {
+                    if contains_jsx(|find| find.visit_formal_parameters(&arrow.params)) {
+                        self.fail(Unsupported::new(
+                            arrow.span,
+                            "JSX in a class property arrow",
+                        ));
+                    }
+                })
+            }
+            _ => None,
+        };
+        if let Some((node, arrow)) = site {
+            let property = property.node_id();
+            self.sites.insert(
+                node,
+                if arrow {
+                    RootSite::ArrowClassField { property }
+                } else {
+                    RootSite::ClassField { property }
+                },
+            );
+        }
+        self.visit_expression(value);
+    }
+
+    fn visit_class(&mut self, class: &Class<'a>) {
+        // The transform reaches a class inside a root with the deferred walk, which lowers its
+        // property values out of source order.
+        if !self.stack.is_empty() && contains_jsx(|find| find.visit_class(class)) {
+            return self.fail(Unsupported::new(class.span, "JSX in a class inside a root"));
+        }
+        oxc_ast_visit::walk::walk_class(self, class);
+    }
+
+    fn visit_function(&mut self, function: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+        self.functions += 1;
+        oxc_ast_visit::walk::walk_function(self, function, flags);
+        self.functions -= 1;
+    }
+
+    fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
+        if self.error.is_none() {
+            let plan = self.root_plan(element);
+            self.root(element.node_id(), element.span, plan);
+            self.this_sites(RootKey::Jsx(element.node_id()), |sites| {
+                sites.visit_jsx_element(element);
+            });
+            self.nested_roots(RootKey::Jsx(element.node_id()), |builder| {
+                builder.element_expressions(element);
+            });
+        }
+    }
+
+    fn visit_jsx_fragment(&mut self, fragment: &JSXFragment<'a>) {
+        if self.error.is_none() {
+            let plan = self.fragment(fragment).map(PlanNode::Fragment);
+            self.root(fragment.node_id(), fragment.span, plan);
+            self.this_sites(RootKey::Jsx(fragment.node_id()), |sites| {
+                sites.visit_jsx_fragment(fragment);
+            });
+            self.nested_roots(RootKey::Jsx(fragment.node_id()), |builder| {
+                builder.children_expressions(&fragment.children);
+            });
+        }
+    }
+}

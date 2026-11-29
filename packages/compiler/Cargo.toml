@@ -20,6 +20,8 @@ rustc-hash = "2"
 solid_kernel = { path = "crates/solid_kernel" }
 solid_syntax = { path = "crates/solid_syntax" }
 solid_semantic = { path = "crates/solid_semantic" }
+solid_plan = { path = "crates/solid_plan" }
+solid_emit_dom = { path = "crates/solid_emit_dom" }
 solid_passes = { path = "crates/solid_passes" }
 solid_compile = { path = "crates/solid_compile" }
 

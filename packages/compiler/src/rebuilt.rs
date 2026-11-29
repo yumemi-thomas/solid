@@ -1,10 +1,10 @@
 //! The rebuilt pipeline behind the napi option and result types.
 
-use napi::{Error, Result};
+use napi::{Either, Error, Result};
 use solid_legacy::{
     DirectiveImportOption, ServerFunctionMeta, TransformDirectivesOptions,
-    TransformDirectivesResult, TransformLazyOptions, TransformRefreshOptions, TransformResult,
-    TransformSourceNamesOptions,
+    TransformDirectivesResult, TransformLazyOptions, TransformOptions, TransformRefreshOptions,
+    TransformResult, TransformSourceNamesOptions,
 };
 
 fn to_napi(output: solid_compile::Output) -> TransformResult {
@@ -138,5 +138,102 @@ fn import_option(option: &DirectiveImportOption) -> solid_compile::ImportOption<
         default: option.kind.as_deref() == Some("default"),
         name: option.name.as_deref(),
         source: &option.source,
+    }
+}
+
+/// The JSX transform on the rebuild, for the modules it implements: `None` when the module (or
+/// an option) is outside what is ported, and the caller must compile it with legacy. Only
+/// `generate: "dom"` is ported.
+pub fn try_transform(
+    code: &str,
+    options: Option<&TransformOptions>,
+) -> Option<Result<TransformResult>> {
+    transform_or_reason(code, options).ok()
+}
+
+/// [`try_transform`], with the reason the rebuild refused the module (the first unported
+/// construct or option) in place of `None`.
+pub fn transform_or_reason(
+    code: &str,
+    options: Option<&TransformOptions>,
+) -> std::result::Result<Result<TransformResult>, &'static str> {
+    let default = TransformOptions::default();
+    let options = options.unwrap_or(&default);
+    if !matches!(options.generate.as_deref(), None | Some("dom")) {
+        return Err("generate mode");
+    }
+    let filename = options.filename.as_deref();
+    let tsrx = match options.syntax.as_deref() {
+        Some("tsrx") => true,
+        Some("jsx") => false,
+        _ => filename.is_some_and(|name| name.ends_with(".tsrx")),
+    };
+    let dev = options.dev.unwrap_or(false);
+    let (components, bindings, locations) = match &options.source_names {
+        None => (dev, dev, dev),
+        Some(Either::A(enabled)) => (*enabled, *enabled, *enabled),
+        Some(Either::B(picked)) => (
+            picked.components.unwrap_or(dev),
+            picked.bindings.unwrap_or(dev),
+            picked.locations.unwrap_or(dev),
+        ),
+    };
+    let default_built_ins;
+    let built_ins = match &options.built_ins {
+        Some(built_ins) => built_ins.as_slice(),
+        None => {
+            default_built_ins = solid_compile::default_built_ins();
+            default_built_ins.as_slice()
+        }
+    };
+    let location_base = filename
+        .filter(|_| locations)
+        .map(|filename| solid_compile::location::relative_path(options.root.as_deref(), filename));
+    let memo_wrapper = match &options.memo_wrapper {
+        None | Some(Either::A(true)) => Some("memo"),
+        Some(Either::A(false)) => None,
+        Some(Either::B(name)) if name.is_empty() => None,
+        Some(Either::B(name)) => Some(name.as_str()),
+    };
+    let effect_wrapper = match &options.effect_wrapper {
+        None | Some(Either::A(true)) => Some("effect"),
+        Some(Either::A(false)) => None,
+        Some(Either::B(name)) if name.is_empty() => None,
+        Some(Either::B(name)) => Some(name.as_str()),
+    };
+    let delegated_events = options.delegated_events.as_deref().unwrap_or_default();
+    let transform_options = solid_compile::TransformOptions {
+        filename,
+        require_import_source: options.require_import_source.as_deref(),
+        tsrx,
+        source_map: options.source_map.unwrap_or(false),
+        static_marker: options.static_marker.as_deref().unwrap_or("@static"),
+        built_ins,
+        lower_show: options.lower_show.unwrap_or(!dev),
+        dom: solid_compile::DomOptions {
+            module_name: options.module_name.as_deref().unwrap_or("@solidjs/web"),
+            hydratable: options.hydratable.unwrap_or(false),
+            context_to_custom_elements: options.context_to_custom_elements.unwrap_or(true),
+            omit_quotes: options.omit_quotes.unwrap_or(true),
+            omit_attribute_spacing: options.omit_attribute_spacing.unwrap_or(true),
+            inline_styles: options.inline_styles.unwrap_or(true),
+            omit_nested_closing_tags: options.omit_nested_closing_tags.unwrap_or(false),
+            omit_last_closing_tag: options.omit_last_closing_tag.unwrap_or(true),
+            validate: options.validate.unwrap_or(true),
+            wrap_conditionals: options.wrap_conditionals.unwrap_or(true),
+            effect_wrapper,
+            dev,
+            delegate_events: options.delegate_events.unwrap_or(true),
+            delegated_events,
+            memo_wrapper,
+            binding_names: bindings,
+            location_base: location_base.as_deref(),
+            component_names: components,
+        },
+    };
+    match solid_compile::transform(code, &transform_options) {
+        Ok(solid_compile::Transformed::Output(output)) => Ok(Ok(to_napi(output))),
+        Ok(solid_compile::Transformed::Unsupported(unsupported)) => Err(unsupported.reason),
+        Err(diagnostic) => Ok(Err(error(diagnostic))),
     }
 }

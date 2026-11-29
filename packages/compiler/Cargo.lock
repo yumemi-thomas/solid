@@ -1517,8 +1517,10 @@ name = "solid_compile"
 version = "0.0.0"
 dependencies = [
  "oxc_allocator 0.160.0",
+ "solid_emit_dom",
  "solid_kernel",
  "solid_passes",
+ "solid_plan",
  "solid_semantic",
  "solid_syntax",
 ]
@@ -1534,11 +1536,32 @@ dependencies = [
  "oxc_span 0.160.0",
  "oxc_syntax 0.160.0",
  "rustc-hash",
+ "solid_compile",
  "solid_kernel",
  "solid_legacy",
+ "solid_plan",
  "solid_semantic",
  "solid_syntax",
  "solidjs-compiler",
+]
+
+[[package]]
+name = "solid_emit_dom"
+version = "0.0.0"
+dependencies = [
+ "html5ever",
+ "markup5ever_rcdom",
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
+ "oxc_syntax 0.160.0",
+ "rustc-hash",
+ "solid_kernel",
+ "solid_plan",
+ "solid_semantic",
+ "solid_syntax",
 ]
 
 [[package]]
@@ -1548,6 +1571,7 @@ dependencies = [
  "oxc_ast 0.160.0",
  "oxc_codegen",
  "oxc_span 0.160.0",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1584,6 +1608,24 @@ dependencies = [
  "oxc_semantic 0.160.0",
  "oxc_span 0.160.0",
  "oxc_str 0.160.0",
+ "oxc_syntax 0.160.0",
+ "rustc-hash",
+ "solid_emit_dom",
+ "solid_kernel",
+ "solid_plan",
+ "solid_semantic",
+ "solid_syntax",
+]
+
+[[package]]
+name = "solid_plan"
+version = "0.0.0"
+dependencies = [
+ "htmlize",
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_span 0.160.0",
  "oxc_syntax 0.160.0",
  "rustc-hash",
  "solid_kernel",

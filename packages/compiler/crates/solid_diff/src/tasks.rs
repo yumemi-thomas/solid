@@ -30,8 +30,14 @@ pub const LEGACY: Exports = Exports {
     source_names: solid_legacy::transform_source_names,
 };
 
-/// The rebuild: ported exports from the rebuilt pipeline, the rest still legacy.
+/// The rebuild: every export on the rebuilt pipeline (`transform` where it implements the
+/// module).
 pub const REBUILT: Exports = Exports {
+    // The rebuild where it implements the module, legacy for the rest.
+    transform: |code, options| {
+        solidjs_compiler::rebuilt::try_transform(&code, options.as_ref())
+            .unwrap_or_else(|| solid_legacy::transform(code, options))
+    },
     lazy: |code, options| solidjs_compiler::rebuilt::transform_lazy(&code, options.as_ref()),
     refresh: |code, options| solidjs_compiler::rebuilt::transform_refresh(&code, options.as_ref()),
     source_names: |code, options| {
@@ -40,7 +46,6 @@ pub const REBUILT: Exports = Exports {
     directives: |code, options| {
         solidjs_compiler::rebuilt::transform_directives(&code, options.as_ref())
     },
-    ..LEGACY
 };
 
 pub enum TaskKind {
@@ -194,6 +199,8 @@ pub fn all_tasks() -> Vec<Task> {
             o.root = Some("/".into());
         }),
         jsx("dom/source-map", |o| o.source_map = Some(true)),
+        // Dev output without hydration: `strictHandler`, `setStatefulProperty`, names.
+        jsx("dom/dev", |o| o.dev = Some(true)),
         jsx("dom/no-wrap-conditionals", |o| {
             o.wrap_conditionals = Some(false)
         }),
@@ -397,6 +404,40 @@ fn outcome_of(result: napi::Result<solid_legacy::TransformResult>) -> Outcome {
 
 fn filename(input: &Input) -> Option<String> {
     Some(input.filename.clone())
+}
+
+/// Whether the rebuild implements `input` under a `transform` task (rather than falling back to
+/// legacy), and whether its output then holds a template; `None` for the other tasks.
+pub fn rebuild_coverage(task: &Task, input: &Input) -> Option<Coverage> {
+    let TaskKind::Transform(adjust) = &task.kind else {
+        return None;
+    };
+    let mut options = TransformOptions {
+        filename: filename(input),
+        ..Default::default()
+    };
+    adjust(&mut options);
+    Some(
+        match solidjs_compiler::rebuilt::transform_or_reason(&input.source, Some(&options)) {
+            Err(reason) => Coverage::Fallback(reason),
+            Ok(Ok(out)) if out.code.contains("_$template(") => Coverage::Templates,
+            Ok(Ok(out)) if out.code.contains("_$createComponent(") => Coverage::Components,
+            Ok(_) => Coverage::NoTemplates,
+        },
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coverage {
+    /// Legacy compiles it; the rebuild met this first.
+    Fallback(&'static str),
+    /// The rebuild compiles it, and emits templates.
+    Templates,
+    /// The rebuild compiles it, and emits component calls but no template.
+    Components,
+    /// The rebuild compiles it without a template: no JSX, an import-source skip, or the
+    /// compile error legacy reports.
+    NoTemplates,
 }
 
 pub(crate) fn run(exports: &Exports, task: &Task, input: &Input) -> Outcome {

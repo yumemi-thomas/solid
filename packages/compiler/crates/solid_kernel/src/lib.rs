@@ -3,7 +3,9 @@
 
 pub mod hash;
 pub mod location;
+pub mod names;
 
+pub use names::{Import, Imports, Names};
 pub use oxc_span::{SourceType, Span};
 
 /// One source file.

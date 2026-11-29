@@ -323,3 +323,310 @@ fn rebuilt_directives_honor_a_custom_directive() {
     }
     assert!(extracted >= 100, "only {extracted} runs extract");
 }
+
+/// The rebuilt `transform` is exercised: under every DOM option variant it compiles real inputs
+/// (not just probes) with templates and with component calls, and agrees with legacy on every input it compiles.
+#[test]
+fn rebuilt_transform_compiles_real_inputs() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    let inputs = solid_diff::inputs::discover();
+    let tasks: Vec<_> = all_tasks()
+        .into_iter()
+        .filter(|t| t.name == "jsx/dom" || t.name.starts_with("jsx/dom/"))
+        .collect();
+    // One thread per task: the debug build is slow over every input.
+    std::thread::scope(|scope| {
+        for task in &tasks {
+            let inputs = &inputs;
+            scope.spawn(move || {
+                let mut templates = 0;
+                let mut components = 0;
+                for input in inputs.iter().filter(|input| task.applies_to(input)) {
+                    let coverage = rebuild_coverage(task, input).expect("a transform task");
+                    if matches!(coverage, Coverage::Fallback(_)) {
+                        continue;
+                    }
+                    assert_eq!(
+                        solid_diff::Rebuilt.run(task, input),
+                        Legacy.run(task, input),
+                        "{} on {:?}",
+                        task.name,
+                        input.path
+                    );
+                    let probe = input.path.components().any(|c| c.as_os_str() == "probes");
+                    if coverage == Coverage::Templates && !probe {
+                        templates += 1;
+                    }
+                    if coverage == Coverage::Components && !probe {
+                        components += 1;
+                    }
+                }
+                if task.name == "jsx/dom/require-import-source" {
+                    // No real input opts in with `@jsxImportSource solid-js`: each is returned
+                    // as written.
+                    assert_eq!(templates + components, 0, "{}", task.name);
+                } else {
+                    assert!(
+                        components >= 1_250,
+                        "{}: only {components} real inputs compiled with components only",
+                        task.name
+                    );
+                    assert!(
+                        templates >= 1_600,
+                        "{}: only {templates} real inputs compiled with templates",
+                        task.name
+                    );
+                }
+            });
+        }
+    });
+}
+
+/// A module is compiled by the rebuild only as a whole: one unported root sends all of it to
+/// legacy, and so does a binding the static-values fact cannot answer.
+#[test]
+fn rebuilt_transform_falls_back_per_module() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    let inputs = solid_diff::inputs::discover();
+    let task = all_tasks()
+        .into_iter()
+        .find(|t| t.name == "jsx/dom")
+        .unwrap();
+    let coverage = |name: &str| {
+        let input = inputs
+            .iter()
+            .find(|input| input.path.ends_with(format!("probes/{name}")))
+            .unwrap_or_else(|| panic!("probe {name}"));
+        rebuild_coverage(&task, input).unwrap()
+    };
+    for probe in [
+        "dom-static-attributes.tsx",
+        "dom-static-closing.tsx",
+        "dom-static-dedup.tsx",
+        "dom-static-names.tsx",
+        "dom-static-sites.tsx",
+        "dom-static-text.tsx",
+        "dom-static-values.tsx",
+        "dom-static-walk-ids.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
+    }
+    // The validate error is the rebuild's own.
+    assert_eq!(coverage("dom-static-invalid.tsx"), Coverage::NoTemplates);
+    assert_eq!(
+        coverage("dom-static-mixed.tsx"),
+        Coverage::Fallback("JSX dropped from the output")
+    );
+    // A reassigned name never folds: it is inserted as a hole.
+    assert_eq!(coverage("dom-holes-reassigned.tsx"), Coverage::Templates);
+    for probe in [
+        "dom-holes-markers.tsx",
+        "dom-holes-values.tsx",
+        "dom-holes-conditions.tsx",
+        "dom-nested-references.tsx",
+        "dom-attrs-runtime.tsx",
+        "dom-attrs-events.tsx",
+        "dom-attrs-refs.tsx",
+        "dom-attrs-objects.tsx",
+        "dom-attrs-named-runtime.tsx",
+        "dom-attrs-object-nested-fold.tsx",
+        "dom-attrs-spreads.tsx",
+        "dom-this.tsx",
+        "dom-small-forms.tsx",
+        "dom-components-children.tsx",
+        "dom-components-in-elements.tsx",
+        "dom-fragments.tsx",
+        "dom-nested-phases.tsx",
+        "dom-nested-getters.tsx",
+        "dom-nested-holes.tsx",
+        "dom-nested-attrs.tsx",
+        "dom-nested-functions.tsx",
+        "dom-nested-bindings.tsx",
+        "dom-nested-ref.tsx",
+        "dom-nested-class-fields.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
+    }
+    for probe in [
+        "dom-components-callees.tsx",
+        "dom-components-props.tsx",
+        "dom-components-spreads.tsx",
+        "dom-components-refs.tsx",
+        "dom-components-sites.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Components, "{probe}");
+    }
+    // A fragment child of a native element is legacy's compile error, reported by the rebuild.
+    assert_eq!(
+        coverage("dom-fragments-child-error.tsx"),
+        Coverage::NoTemplates
+    );
+    assert_eq!(
+        coverage("dom-components-pragma.tsx"),
+        Coverage::Fallback("coverage pragma")
+    );
+    // A string `fallback` keeps the component.
+    assert_eq!(coverage("dom-components-show.tsx"), Coverage::Components);
+    // `<Show>` lowered to its ternary, a callback child to its body.
+    for probe in [
+        "dom-show-forms.tsx",
+        "dom-show-nested.tsx",
+        "dom-show-callbacks.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
+    }
+    // A callback whose `when` is not a plain read keeps the component (its body a template).
+    assert_eq!(coverage("dom-show-callback.tsx"), Coverage::Templates);
+    for (probe, reason) in [
+        (
+            "dom-show-callback-bare.tsx",
+            "Show callback reading its parameter bare",
+        ),
+        (
+            "dom-show-callback-static.tsx",
+            "Show callback with a static when",
+        ),
+        (
+            "dom-show-callback-identifier.tsx",
+            "Show callback with a static when",
+        ),
+        (
+            "dom-show-callback-marked.tsx",
+            "Show callback with a marked when",
+        ),
+        (
+            "dom-show-callback-shape.tsx",
+            "Show callback reading when's shape",
+        ),
+    ] {
+        assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
+    }
+    for (probe, reason) in [
+        ("dom-nested-dropped.tsx", "JSX dropped from the output"),
+        ("dom-nested-copied.tsx", "JSX in a copied expression"),
+        ("dom-nested-ref-assignable.tsx", "JSX in a ref"),
+        ("dom-nested-class.tsx", "JSX in a class inside a root"),
+        ("dom-attrs-object-jsx.tsx", "JSX in an object attribute"),
+        ("dom-attrs-object-handler-fold.tsx", "folded object handler"),
+        ("dom-attrs-object-method.tsx", "object method attribute"),
+        ("dom-this-ref.tsx", "this as a ref or handler"),
+        (
+            "dom-this-fragment-arrow.tsx",
+            "this in a fragment class arrow",
+        ),
+        (
+            "dom-this-computed-key.tsx",
+            "function in a computed method key",
+        ),
+    ] {
+        assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
+    }
+    for probe in [
+        "dom-static-fallback-split.tsx",
+        "dom-static-fallback-namespace.tsx",
+        "dom-nested-late-binding.tsx",
+    ] {
+        assert_eq!(
+            coverage(probe),
+            Coverage::Fallback("binding the transform may not see"),
+            "{probe}"
+        );
+    }
+}
+
+/// The syntactic precheck only refuses what the plan builder refuses: on every input it rejects,
+/// building the plans after a full analysis is unsupported too.
+#[test]
+fn precheck_refuses_only_what_the_builder_refuses() {
+    use solid_semantic::{Needs, Options};
+    let inputs = solid_diff::inputs::discover();
+    let built_ins = solid_compile::default_built_ins();
+    let options = solid_plan::PlanOptions {
+        wrap_conditionals: true,
+        built_ins: &built_ins,
+        lower_show: Some("@solidjs/web"),
+    };
+    let mut refused = 0;
+    for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
+        let allocator = oxc_allocator::Allocator::default();
+        let document = solid_kernel::Document::new(&input.source, &input.filename);
+        let Ok(module) = solid_syntax::parse(&allocator, &document) else {
+            continue;
+        };
+        if solid_plan::precheck(&module, &options).is_ok() {
+            continue;
+        }
+        refused += 1;
+        let built_ins = solid_compile::DEFAULT_BUILT_INS;
+        let facts = solid_semantic::analyze(
+            &module,
+            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
+            &Options {
+                built_ins: &built_ins,
+                lower_show: Some("@solidjs/web"),
+                ..Options::default()
+            },
+        );
+        assert!(
+            solid_plan::build(&module, &facts, &options).is_err(),
+            "precheck refused {:?}, the builder did not",
+            input.path
+        );
+    }
+    eprintln!("precheck refused {refused}");
+    // The floor falls as the builder learns what the precheck used to refuse; it only keeps
+    // the check from passing on nothing.
+    assert!(refused > 5, "only {refused} refused");
+}
+
+/// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their
+/// expressions (the `rebuilt_transform_compiles_real_inputs` control checks they agree).
+#[test]
+fn rebuilt_transform_compiles_real_nested_roots() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    use solid_semantic::{Needs, Options};
+    let inputs = solid_diff::inputs::discover();
+    let task = all_tasks()
+        .into_iter()
+        .find(|t| t.name == "jsx/dom")
+        .unwrap();
+    let built_ins = solid_compile::default_built_ins();
+    let options = solid_plan::PlanOptions {
+        wrap_conditionals: true,
+        built_ins: &built_ins,
+        lower_show: Some("@solidjs/web"),
+    };
+    let mut nested = 0;
+    for input in inputs.iter().filter(|input| task.applies_to(input)) {
+        let probe = input.path.components().any(|c| c.as_os_str() == "probes");
+        if probe
+            || !matches!(
+                rebuild_coverage(&task, input),
+                Some(Coverage::Templates | Coverage::Components)
+            )
+        {
+            continue;
+        }
+        let allocator = oxc_allocator::Allocator::default();
+        let document = solid_kernel::Document::new(&input.source, &input.filename);
+        let module = solid_syntax::parse(&allocator, &document).expect("it compiled");
+        let facts = solid_semantic::analyze(
+            &module,
+            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
+            &Options {
+                built_ins: &solid_compile::DEFAULT_BUILT_INS,
+                lower_show: Some("@solidjs/web"),
+                ..Options::default()
+            },
+        );
+        let plans = solid_plan::build(&module, &facts, &options).expect("it compiled");
+        if plans.roots.values().any(|root| root.parent.is_some()) {
+            nested += 1;
+        }
+    }
+    eprintln!("compiled with nested roots: {nested}");
+    assert!(
+        nested >= 700,
+        "only {nested} real inputs compiled with nested roots"
+    );
+}

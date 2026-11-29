@@ -29,7 +29,9 @@ use solid_semantic::{
 };
 use solid_syntax::{Module, babel};
 
-use crate::{Names, Pass, PassCx};
+use solid_kernel::Names;
+
+use crate::{Pass, PassCx, spelled_in};
 
 /// The runtime modes `solid-js/refresh` knows: Vite's `import.meta.hot`, and the `module.hot` /
 /// `import.meta.webpackHot` shape every other bundler exposes, which the runtime probes itself.
@@ -85,13 +87,14 @@ impl Pass for Refresh {
         }
         let source = module.source();
         let Program { body, comments, .. } = &mut module.program;
+        let taken = spelled_in(&cx.facts.scoping);
         let mut rewriter = Rewriter {
             config: self,
             facts,
             ast: &cx.ast,
             source,
             comments,
-            names: Names::new(&cx.facts.scoping),
+            names: Names::new(&taken),
             imports: Vec::new(),
             registry: None,
             changed: false,
@@ -152,7 +155,8 @@ impl<'a> Rewriter<'a, '_> {
     }
 
     fn fresh(&mut self, base: &str) -> Ident<'a> {
-        let name = self.names.fresh(base);
+        // `_base`, `_base2`, ...
+        let name = self.names.fresh(&format!("_{base}"));
         self.ident(&name)
     }
 

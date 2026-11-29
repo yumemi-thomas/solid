@@ -27,6 +27,10 @@ pub struct Dynamic {
     pub without_tags: bool,
     /// A static-marker comment precedes the expression.
     pub marked: bool,
+    /// The expression is JSX or holds JSX, inside functions too: a root of its own.
+    pub has_jsx: bool,
+    /// A spread attribute that opens with a static-marker comment (`{/*@static*/ ...value}`).
+    pub opens_marked: bool,
 }
 
 impl Dynamic {
@@ -60,8 +64,16 @@ impl JsxFacts {
     }
 }
 
-pub(crate) fn analyze(module: &Module<'_>, scoping: &Scoping, options: &Options<'_>) -> JsxFacts {
+pub(crate) fn analyze(
+    module: &Module<'_>,
+    scoping: &Scoping,
+    options: &Options<'_>,
+    shows: Option<&crate::ShowFacts>,
+) -> JsxFacts {
     let mut collector = Collector {
+        substitutions: shows
+            .map(|shows| shows.substitutions().collect())
+            .unwrap_or_default(),
         module,
         scoping,
         marker: options.static_marker,
@@ -96,27 +108,42 @@ fn namespace_imports(program: &Program<'_>) -> FxHashSet<SymbolId> {
 struct Bits {
     with_tags: bool,
     without_tags: bool,
+    /// JSX in the subtree (not part of the classification).
+    jsx: bool,
 }
 
 impl Bits {
     const BOTH: Self = Self {
         with_tags: true,
         without_tags: true,
+        jsx: false,
     };
     const NONE: Self = Self {
         with_tags: false,
         without_tags: false,
+        jsx: false,
     };
 
     fn or(self, other: Self) -> Self {
         Self {
             with_tags: self.with_tags || other.with_tags,
             without_tags: self.without_tags || other.without_tags,
+            jsx: self.jsx || other.jsx,
+        }
+    }
+
+    /// The classification of `self`, with the JSX of `children`.
+    fn keeping(self, children: Bits) -> Self {
+        Self {
+            jsx: children.jsx,
+            ..self
         }
     }
 }
 
 struct Collector<'m, 'a> {
+    /// Each `u()` of a lowered `<Show>` callback, by the `when` legacy reads it as.
+    substitutions: FxHashMap<NodeId, NodeId>,
     module: &'m Module<'a>,
     scoping: &'m Scoping,
     marker: &'m str,
@@ -140,20 +167,50 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
 
     fn leave_node(&mut self, kind: AstKind<'a>) {
         let children = self.stack.pop().unwrap_or_default();
-        let (root, contribution) = self.classify(kind, children);
+        let substituted = if self.substitutions.is_empty() {
+            None
+        } else {
+            self.substitutions.get(&kind.node_id())
+        };
+        let (root, contribution) = match substituted {
+            // A lowered `<Show>` callback's `u()` is a copy of `when`, classified (and
+            // contributing) as `when` is; `when` is classified before the children.
+            Some(when) => {
+                let when = self.facts.nodes.get(when).copied().unwrap_or_default();
+                let bits = Bits {
+                    with_tags: when.with_tags,
+                    without_tags: when.without_tags,
+                    jsx: false,
+                };
+                (bits, bits)
+            }
+            None => self.classify(kind, children),
+        };
         if self.jsx_depth > 0 {
             let adjusted = self.namespace_member(kind, root);
             if adjusted.with_tags != root.with_tags || adjusted.without_tags != root.without_tags {
                 self.unadjusted.insert(kind.node_id(), root);
             }
             let root = adjusted;
-            let marked = self.module.is_marked(kind.span().start, self.marker);
+            // A copy of `when` lies where no comment precedes it.
+            let marked =
+                substituted.is_none() && self.module.is_marked(kind.span().start, self.marker);
+            let opens_marked = match kind {
+                AstKind::JSXSpreadAttribute(spread) => self.module.opens_with_marker(
+                    spread.span.start + 1,
+                    spread.argument.span().start,
+                    self.marker,
+                ),
+                _ => false,
+            };
             self.facts.nodes.insert(
                 kind.node_id(),
                 Dynamic {
                     with_tags: root.with_tags,
                     without_tags: root.without_tags,
                     marked,
+                    has_jsx: root.jsx,
+                    opens_marked,
                 },
             );
         }
@@ -169,6 +226,16 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
 impl Collector<'_, '_> {
     /// The node's answer when asked about directly, and what it contributes to its parent.
     fn classify(&self, kind: AstKind<'_>, children: Bits) -> (Bits, Bits) {
+        let (root, contribution) = self.classify_dynamic(kind, children);
+        let jsx = matches!(kind, AstKind::JSXElement(_) | AstKind::JSXFragment(_));
+        let with_jsx = |bits: Bits| Bits {
+            jsx: jsx || children.jsx,
+            ..bits
+        };
+        (with_jsx(root), with_jsx(contribution))
+    }
+
+    fn classify_dynamic(&self, kind: AstKind<'_>, children: Bits) -> (Bits, Bits) {
         match kind {
             AstKind::CallExpression(_)
             | AstKind::ImportExpression(_)
@@ -188,10 +255,12 @@ impl Collector<'_, '_> {
                 Bits {
                     with_tags: true,
                     without_tags: children.without_tags,
+                    jsx: false,
                 },
                 Bits {
                     with_tags: true,
                     without_tags: false,
+                    jsx: false,
                 },
             ),
             AstKind::JSXFragment(fragment) => {
@@ -200,10 +269,12 @@ impl Collector<'_, '_> {
                     Bits {
                         with_tags: has_children || children.with_tags,
                         without_tags: children.without_tags,
+                        jsx: false,
                     },
                     Bits {
                         with_tags: has_children,
                         without_tags: false,
+                        jsx: false,
                     },
                 )
             }
@@ -215,7 +286,7 @@ impl Collector<'_, '_> {
     fn namespace_member(&self, kind: AstKind<'_>, root: Bits) -> Bits {
         match kind {
             AstKind::StaticMemberExpression(member) if self.is_namespace(&member.object) => {
-                Bits::NONE
+                Bits::NONE.keeping(root)
             }
             // Static when the property is: decided without the namespace rule on the property.
             AstKind::ComputedMemberExpression(member) if self.is_namespace(&member.object) => {
@@ -227,9 +298,11 @@ impl Collector<'_, '_> {
                         self.facts.nodes.get(&id).map(|p| Bits {
                             with_tags: p.with_tags,
                             without_tags: p.without_tags,
+                            jsx: false,
                         })
                     })
                     .unwrap_or(root)
+                    .keeping(root)
             }
             _ => root,
         }

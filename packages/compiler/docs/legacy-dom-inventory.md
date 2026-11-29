@@ -251,8 +251,9 @@ applyRef : v = r$ }`.
 
 ### 3.5 Hydration and dev
 
-Hydration: `getNextElement` (element.rs:465-477), markers and anchors (children.rs:726-770), no
-per-slot markers (74), `find_last_element` counts any retained child (444), `scope()`,
+Hydration (§3.7 in detail): `getNextElement` (element.rs:465-477), markers and anchors
+(children.rs:726-770), no per-slot markers (74), `find_last_element` counts any retained child
+(444), `scope()`,
 `runHydrationEvents()` once per template root when delegated events or a spread are seen (saved
 and restored per root: element.rs:289-290, 432-433, 450-460; events.rs:26-28; spread.rs:33-35),
 `setProperty` for locked properties (set_attr.rs:155), skip-template, `$ServerOnly`. Dev:
@@ -278,6 +279,55 @@ and restored per root: element.rs:289-290, 432-433, 450-460; events.rs:26-28; sp
 | built_ins                                    | callee aliasing, shadow scan, lower_show                                                               |
 | module_name / renderers                      | imports; dynamic mode (compiler.rs:396-428, 567-595)                                                   |
 | require_import_source / lower_show           | compiler.rs:348, 370                                                                                   |
+
+### 3.7 Hydratable output (`hydratable: true`)
+
+Everything above holds, except for these differences. All are output-mode decisions; the plan
+only carries three syntactic facts the DOM and SSR transforms share (a `$ServerOnly` attribute,
+whether a hole's value can render nodes, whether it is a function as written).
+
+- **Root call** (element.rs:465-477): `_$getNextElement(_tmpl$)` instead of `_tmpl$()`, for
+  every native root, in place or with setup. **Adopted roots** (element.rs:421-431): a root with
+  a `$ServerOnly` attribute (an identifier name, on the root only) or a root `html`, `head` or
+  `body` registers no template (no `_tmpl$` name, no `template` import, no `validate`) and calls
+  `_$getNextElement()`; its markup is still built and thrown away.
+- **`$ServerOnly`** is skipped like `children` (attrs.rs:266), in the template and in the static
+  fast path, which uses the same disposition (attrs.rs:661-692).
+- **Hole markers** (children.rs:651-672, 726-770): every slot marker (holes, spread children,
+  component children) is a `<!$><!/>` pair when the parent has more than one significant child
+  (`checkLength`), else none: `var _el$S = <walk>;` to the start, then
+  `var [_el$E, _el$C] = _$getNextMarker(_el$S.nextSibling);` (three `_el$` names in that order),
+  and `_$insert(parent, value, _el$E, _el$C)`. Later walks in the parent chain from `_el$E`, two
+  positions on. No per-slot markers (74), no shared `<!>` (285), no claimed following walk;
+  `null` markers never occur. The `hydration_walk_anchor` (element.rs:72-77, template.rs:540)
+  is always shadowed by `last_child_walk`, which is set with it and only grows.
+- **Closing tags** (children.rs:423-461): `find_last_element` counts every retained child, so
+  only the last child of a parent may omit its closing tag.
+- **`_$scope`** (children.rs:334-348, 384-390, 1046-1072): a hole read later (`dynamic`, or a
+  function as written) whose value can render nodes (`canChildSlotAllocateIds`,
+  utils.rs:716-787: anything but a primitive by shape, through `?:`, `&&`/`||`/`??`, sequences,
+  assignments, arrays and TypeScript wrappers) is wrapped in `_$scope(v)` when `v` (after the
+  hole's own wrapping) is an arrow or function, or an arrow or function called in place, else in
+  `_$scope(() => { return v(); })`; a dynamic spread child in `_$scope(() => { return x; })`.
+  Component children (component_children.rs) and fragment children are never scoped.
+- **`<html>` children** (children.rs:75-79, 216-243, 918-936): a direct child of `<html>` that is
+  not inlined is found with `_$getNextMatch(<prev>.nextSibling, "tag")`, `<prev>` the previous
+  child found this way, or `_$getNextMatch(<html>.firstChild, "tag")`; inlined children keep their
+  walks and do not move `<prev>`.
+- **Dev walks** (children.rs:196-215, 1074-1108): with `dev`, the walk to a child element (inlined
+  with a walk, or with its own reference, not under `<html>`) checks its tag: `_$getFirstChild(parent,
+  "tag")` at index 0, else `_$getNextSibling(<walk to the node before>, "tag")`. These calls are
+  never pruned (element.rs:723-755 only prunes single member reads). Text and marker walks stay
+  plain.
+- **Replayed events** (element.rs:287-290, 432-460; events.rs:21-28; spread.rs:30-35): a template
+  root with a delegated event or a spread anywhere in its own template (not in a component child,
+  which is its own root) ends its setup with `_$runHydrationEvents();`, and then always has setup.
+- **Properties** (set_attr.rs:122-137, 139-170): a dynamic `textContent` writes
+  `_$setProperty(text, "data", v)`; every child property (`innerHTML`, `textContent`,
+  `innerText`), locked property (`dom_with_state`) and `prop:` of a locked property is written with
+  `_$setProperty(el, name, v)`; only a `prop:` of an unlocked property stays `el.name = v` (so dev
+  `setStatefulProperty` never occurs). The effect's `heldRead` guard still follows the property's
+  state.
 
 ## 4. `this` capture and statement positions
 

@@ -18,7 +18,7 @@ pub mod snapshot;
 pub mod tasks;
 
 pub use inputs::{Input, InputKind};
-pub use tasks::{Exports, LEGACY, REBUILT, Task, all_tasks};
+pub use tasks::{Coverage, Exports, LEGACY, REBUILT, Task, all_tasks, rebuild_coverage};
 
 /// Everything a compiler call returns, flattened so two results compare with `==`.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -158,6 +158,67 @@ fn differences(task: &Task, input: &Input, want: &Outcome, got: &Outcome) -> Vec
             field,
             expected: a.unwrap_or("<none>").to_owned(),
             actual: b.unwrap_or("<none>").to_owned(),
+        })
+        .collect()
+}
+
+/// Per `transform` task: (task, applicable inputs, compiled with templates, compiled with
+/// component calls and no template, compiled without either).
+pub fn coverage(
+    inputs: &[Input],
+    tasks: &[Task],
+    threads: usize,
+) -> Vec<(String, usize, usize, usize, usize)> {
+    let next = AtomicUsize::new(0);
+    let counts: Vec<Vec<[usize; 4]>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.max(1))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut counts = vec![[0usize; 4]; tasks.len()];
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(input) = inputs.get(index) else {
+                            break;
+                        };
+                        for (count, task) in counts.iter_mut().zip(tasks) {
+                            if !task.applies_to(input) {
+                                continue;
+                            }
+                            let Some(coverage) = rebuild_coverage(task, input) else {
+                                continue;
+                            };
+                            count[0] += 1;
+                            match coverage {
+                                Coverage::Templates => count[1] += 1,
+                                Coverage::Components => count[2] += 1,
+                                Coverage::NoTemplates => count[3] += 1,
+                                Coverage::Fallback(_) => {}
+                            }
+                        }
+                    }
+                    counts
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().expect("worker panicked"))
+            .collect()
+    });
+    tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| matches!(task.kind, tasks::TaskKind::Transform(_)))
+        .map(|(index, task)| {
+            let total = counts.iter().fold([0; 4], |sum, c| {
+                [
+                    sum[0] + c[index][0],
+                    sum[1] + c[index][1],
+                    sum[2] + c[index][2],
+                    sum[3] + c[index][3],
+                ]
+            });
+            (task.name.clone(), total[0], total[1], total[2], total[3])
         })
         .collect()
 }

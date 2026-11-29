@@ -17,5 +17,3 @@ rustc-hash.workspace = true
 solid_kernel.workspace = true
 solid_syntax.workspace = true
 
-[dev-dependencies]
-oxc_allocator.workspace = true

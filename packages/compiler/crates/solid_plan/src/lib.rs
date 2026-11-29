@@ -1,0 +1,776 @@
+//! The render plan: what each JSX root *means*, independent of the output mode.
+//!
+//! A plan is built for every JSX root on the untouched tree, after analysis and before any pass
+//! changes anything. It owns its data and refers to the tree by `NodeId` only: no oxc
+//! references, and no output-mode decisions (no template strings, walks, markers or names;
+//! those belong to the emitters).
+//!
+//! The builder implements a subset of the constructs `docs/legacy-dom-inventory.md` lists, and
+//! answers [`Unsupported`] for the whole module as soon as it meets anything outside it. The
+//! types cover the rest, so a later slice fills in a variant instead of reshaping the plan.
+
+pub use confident::ConfidentValue;
+use oxc_span::Span;
+use oxc_syntax::node::NodeId;
+use rustc_hash::FxHashMap;
+pub use solid_semantic::StaticValue;
+
+mod build;
+mod component;
+pub mod confident;
+pub mod dom;
+mod order;
+mod precheck;
+pub mod show;
+pub mod text;
+
+pub use build::build;
+pub use order::{
+    Body, Capture, CapturePlacement, EmitOrder, Lower, Out, Shape, Step, Stmt, traverse,
+};
+pub use precheck::precheck;
+
+/// Options that change what a root means (not how a mode prints it).
+#[derive(Clone, Debug, Default)]
+pub struct PlanOptions<'o> {
+    /// Memoize the tests of conditional holes (`wrapConditionals`).
+    pub wrap_conditionals: bool,
+    /// The components imported from the runtime when no binding shadows them (`builtIns`).
+    pub built_ins: &'o [String],
+    /// `<Show>` is rewritten to the ternary it renders before the transform (`lowerShow`, with
+    /// `wrapConditionals` and a memo wrapper): the module the runtime is imported from.
+    pub lower_show: Option<&'o str>,
+}
+
+/// Why a module is outside what the rebuild handles: the first construct met that it does not
+/// implement yet. The caller compiles the module some other way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsupported {
+    pub span: Span,
+    pub reason: &'static str,
+}
+
+impl Unsupported {
+    pub fn new(span: Span, reason: &'static str) -> Self {
+        Self { span, reason }
+    }
+}
+
+/// Every JSX root of a module.
+#[derive(Debug, Default)]
+pub struct Plans {
+    pub roots: FxHashMap<RootKey, Root>,
+    /// The roots not nested in another root's expressions, in source order.
+    pub top_level: Vec<RootKey>,
+    /// The `<Show>` callbacks lowered to their bodies, by their child container's expression.
+    pub show_callbacks: rustc_hash::FxHashSet<NodeId>,
+    /// Each `this` legacy replaces with a `_self$` capture (in an expression or a nested tag),
+    /// by the root whose pre-pass replaces it (Babel's `transformThis`).
+    pub this_sites: FxHashMap<NodeId, RootKey>,
+    /// The roots whose pre-pass captures `this`: where the traversal allocates and places
+    /// `_self$`.
+    pub this_capturers: rustc_hash::FxHashSet<RootKey>,
+    /// A class property arrow's expression body (not an element) holds JSX, which legacy lowers
+    /// after the class statement, out of document order.
+    pub deferred_class_arrows: bool,
+}
+
+impl Plans {
+    pub fn root(&self, key: RootKey) -> &Root {
+        &self.roots[&key]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.roots.is_empty()
+    }
+}
+
+/// Source roots, and the roots legacy synthesized before classifying (`<Show>` lowering).
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum RootKey {
+    Jsx(NodeId),
+    ShowBody { show: NodeId },
+    ShowCallbackBody { show: NodeId },
+}
+
+#[derive(Debug)]
+pub struct Root {
+    pub key: RootKey,
+    /// The root element's or fragment's span.
+    pub span: Span,
+    pub node: PlanNode,
+    pub site: RootSite,
+    /// The root whose pre-pass replaces this root's `this` with the `_self$` capture: itself
+    /// when it has no parent or a non-arrow function stands between them, else its parent's.
+    pub this_owner: RootKey,
+    /// Roots inside this root's expressions, in source order.
+    pub nested: Vec<RootKey>,
+    /// The root whose expressions hold this one.
+    pub parent: Option<RootKey>,
+}
+
+/// Where a root sits, which decides where its setup code goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootSite {
+    /// Anywhere an expression is lowered in place.
+    Expression,
+    /// The initializer of declarator `declarator` of a variable declaration (`statement`, the
+    /// `VariableDeclaration` node, exported or not) that sits directly in a statement list: the
+    /// setup goes before the statement, and the declarators ahead of this one split off first.
+    VarInit {
+        statement: NodeId,
+        declarator: usize,
+    },
+    /// The argument of a `return` that sits directly in a statement list: setup goes before it.
+    Return { statement: NodeId },
+    /// A class property's value (`property`, the `PropertyDefinition`).
+    ClassField { property: NodeId },
+    /// The expression body of an arrow that is a class property's value: the body becomes a
+    /// block.
+    ArrowClassField { property: NodeId },
+}
+
+#[derive(Debug)]
+pub enum PlanNode {
+    Element(Element),
+    Component(Component),
+    /// JSX text, whitespace-trimmed as JSX trims it, entities as written.
+    Text(String),
+    Insert(Insert),
+    Fragment(Fragment),
+    /// Another renderer's element, left for it to lower.
+    Foreign(NodeId),
+}
+
+#[derive(Debug)]
+pub struct Element {
+    pub node: NodeId,
+    pub span: Span,
+    pub tag: String,
+    /// In source order, empty containers and `_hk` dropped, values decoded or folded. The
+    /// per-mode normalization (dedupe, special-case properties, style merging) is the
+    /// emitter's.
+    pub attrs: Vec<AttrSlot>,
+    pub spread: Option<Spread>,
+    pub children: Vec<PlanNode>,
+    pub children_source: ChildrenSource,
+    pub flags: ElementFlags,
+    /// The first `xmlns` attribute's string value, which decides the namespace a root is
+    /// parsed in.
+    pub xmlns: Option<String>,
+    /// The first of its attributes that is a form Solid 2.0 removed (left out of `attrs`).
+    pub removed: Option<RemovedAttribute>,
+}
+
+/// A Solid 1.x attribute form 2.0 removed, on a native element (`classList`, `on:`,
+/// `oncapture:`, `attr:`, `bool:`, `use:`): a compile error that names its replacement, where
+/// the web transforms lower the element.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemovedAttribute {
+    /// The name as written: `classList`, or `namespace:name`.
+    pub key: String,
+    pub span: Span,
+}
+
+impl RemovedAttribute {
+    /// Whether `key` (as written) is a removed form.
+    pub fn is_removed(key: &str) -> bool {
+        key == "classList"
+            || key.split_once(':').is_some_and(|(namespace, _)| {
+                matches!(namespace, "on" | "oncapture" | "attr" | "bool" | "use")
+            })
+    }
+
+    /// The migration message for the attribute on `<tag>` (Babel's `removedAttributeMessage`).
+    pub fn message(&self, tag: &str) -> String {
+        let key = self.key.as_str();
+        let Some((namespace, name)) = key.split_once(':') else {
+            return format!(
+                "`classList` on <{tag}> was removed in Solid 2.0. \
+                 Use `class` with an object or array instead: `class={{{{ active: isActive() }}}}` \
+                 or `class={{[\"base\", {{ active: isActive() }}]}}`."
+            );
+        };
+        let removed = format!(
+            "`{key}` on <{tag}> uses the `{namespace}:` namespace, which was removed in Solid 2.0."
+        );
+        match namespace {
+            "on" | "oncapture" => format!(
+                "{removed} Use a camelCase handler such as `onClick={{handler}}` for Solid events, \
+                 or a `ref` callback that calls `addEventListener` for listener options or custom event names."
+            ),
+            "attr" => format!(
+                "{removed} Attributes are the default in 2.0: write `{name}={{value}}` \
+                 (or `prop:{name}` to set a DOM property)."
+            ),
+            "bool" => format!(
+                "{removed} Boolean values add or remove the attribute in 2.0: write `{name}={{condition}}`."
+            ),
+            _ => format!(
+                "{removed} Use a `ref` directive factory instead: `ref={{{name}(options)}}`, \
+                 or `ref={{{name}}}` without options; arrays compose (`ref={{[a, b]}}`)."
+            ),
+        }
+    }
+}
+
+/// What an element's source says about it beyond its tag.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ElementFlags {
+    /// A custom element or customized built-in: a `-` in the tag, or an `is` attribute.
+    pub custom_element: bool,
+    /// `<img>` or `<iframe>` with a `loading` attribute.
+    pub lazy_media: bool,
+    /// An `<input>` that may be a checkbox or radio: its `type` is not a known other kind.
+    pub maybe_checkable: bool,
+    /// `a[href]` or `form[action]`: claimed at creation by the element-claim contract.
+    pub claim_target: bool,
+    /// An attribute written as an expression container whose expression is not a string or
+    /// number literal (empty containers included), whatever it folds to.
+    pub expression_attrs: bool,
+    /// An attribute the DOM transform writes at runtime whatever its value: `textContent`,
+    /// `innerHTML`, `innerText`, a `prop:` attribute, a valued `<select value>`, or a stateful
+    /// property beside its `default` form (Babel's `detectExpressions`).
+    pub runtime_named_attrs: bool,
+    /// A `style` attribute with a value (written at runtime when styles are not inlined).
+    pub style_attribute: bool,
+    /// The element has JSX children at all, whitespace-only text and empty containers included.
+    pub has_jsx_children: bool,
+    /// More than one child renders content (Babel's `checkLength`): whitespace-only text that
+    /// starts with a line break does not count, a run of spaces does.
+    pub several_children: bool,
+    /// A `$ServerOnly` attribute: the element renders on the server only, so a hydrating
+    /// client adopts it without a template.
+    pub server_only: bool,
+}
+
+/// Where an element's children come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildrenSource {
+    Jsx,
+    /// A `children` attribute on an element without JSX children.
+    ChildrenAttribute,
+    /// A `<textarea>`'s literal `value`.
+    TextareaValue,
+}
+
+#[derive(Debug)]
+pub enum AttrSlot {
+    /// Known at compile time: the template carries it.
+    Inline {
+        name: String,
+        value: InlineValue,
+        span: Span,
+        /// The container expression it came from, and whether that was a literal as written
+        /// (a mode that writes the value at runtime moves it; a folded value is rebuilt).
+        expression: Option<(ExprRef, bool)>,
+    },
+    /// Written at runtime, once or in an effect.
+    Write {
+        name: String,
+        value: PlanExpr,
+        kind: WriteKind,
+        /// The value reads something reactive (tags do not count).
+        dynamic: bool,
+        span: Span,
+        /// A static-marker comment precedes the value.
+        marked: bool,
+        /// The value evaluates at compile time to something no template holds (`null`,
+        /// `undefined`, an object or array of known values).
+        confident: bool,
+        /// A string, template, binary, object, or array of those: a value that cannot be a
+        /// proxy, so a `class`/`style` effect reads it as it is.
+        fresh: bool,
+        /// The value is `null`.
+        null: bool,
+        /// The value is a zero-argument call of a function expression (`(() => v)()`): what
+        /// reads it can run the function itself.
+        called_function: bool,
+        /// An object literal, property by property (the DOM splits `style` and `class` objects
+        /// and folds the confident values of the rest).
+        object: Option<Box<ObjectValue>>,
+        /// A `class` array of string literals ending in an object literal (`["a", { b: c }]`).
+        class_array: Option<Box<ClassArray>>,
+    },
+    Event {
+        name: String,
+        handler: Handler,
+        delegated: bool,
+        span: Span,
+    },
+    Ref(RefShape),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum InlineValue {
+    /// Written without a value.
+    Bare,
+    /// A string attribute, entities decoded.
+    Text(String),
+    /// An expression folded at compile time.
+    Folded(Confident),
+}
+
+/// A value an attribute expression folds to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Confident {
+    Str(String),
+    Num(f64),
+    Bool(bool),
+}
+
+/// An object literal written as an attribute value.
+#[derive(Debug)]
+pub struct ObjectValue {
+    pub properties: Vec<ObjectProperty>,
+}
+
+impl ObjectValue {
+    /// Whether Babel folds a value of the object in place.
+    pub fn folds(&self) -> bool {
+        self.properties
+            .iter()
+            .any(|property| property.fold.is_some())
+    }
+}
+
+/// One property of an object attribute value.
+#[derive(Debug)]
+pub struct ObjectProperty {
+    pub span: Span,
+    pub key: ObjectKey,
+    /// The value, or a spread's argument.
+    pub value: ExprRef,
+    /// What the value evaluates to at compile time.
+    pub evaluated: Option<ConfidentValue>,
+    /// `null` or `undefined` as written (a style property that sets nothing).
+    pub nullish: bool,
+    /// What the value is printed as: Babel folds a confident value that is not a literal in
+    /// place, and the values of a nested object.
+    pub fold: Option<Fold>,
+    /// The value reads something reactive (tags do not count).
+    pub dynamic: bool,
+    /// A static-marker comment precedes the value (not for a shorthand property).
+    pub marked: bool,
+    /// The value is a unary expression: a class toggle's effect reads it without `!!`.
+    pub unary: bool,
+    /// `name = value`: a style property write sets the right side.
+    pub assigns_identifier: bool,
+    /// The value is a zero-argument call of a function expression.
+    pub called_function: bool,
+}
+
+/// What Babel's in-place folding makes of a value.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fold {
+    /// The literal it evaluates to, spanned like it.
+    Literal(Confident),
+    /// An object literal whose properties at these indices fold.
+    Object(Vec<(u32, Fold)>),
+}
+
+/// An object property's key, as the style and class splitting read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ObjectKey {
+    /// An identifier, string or number key; `quoted` for a string.
+    Static { name: String, quoted: bool },
+    /// A key with no text (a BigInt, a string with a lone surrogate).
+    Unnamed { quoted: bool },
+    /// `[key]`: whether the key evaluates at compile time, and whether it reads something
+    /// reactive.
+    Computed { confident: bool, dynamic: bool },
+    /// `...value`.
+    Spread,
+}
+
+/// `class={["a", "b", { c: d }]}`: the leading strings and the final object.
+#[derive(Debug)]
+pub struct ClassArray {
+    pub strings: Vec<String>,
+    pub object: ObjectValue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteKind {
+    Attribute,
+    NamespacedAttribute,
+    Property,
+    StyleProperty,
+    Style,
+    ClassName,
+    ClassToggle,
+    TextContent,
+}
+
+#[derive(Debug)]
+pub struct Handler {
+    pub value: PlanExpr,
+    /// The bound data of `onClick={[handler, data]}`.
+    pub data: Option<PlanExpr>,
+    /// A function expression, or a name bound to a function: attached without a wrapper.
+    pub resolvable: bool,
+    /// An identifier, function or literal: it reads nothing when the handler is bound.
+    pub plain: bool,
+    /// `[handler, data]`: whether each part is plain.
+    pub bound: Option<BoundHandler>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoundHandler {
+    pub handler_plain: bool,
+    /// `None` without a data element.
+    pub data_plain: Option<bool>,
+}
+
+#[derive(Debug)]
+pub struct RefShape {
+    pub value: PlanExpr,
+    pub kind: RefKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefKind {
+    /// A constant identifier, function or array: applied directly.
+    Callable,
+    /// An assignable expression: called when a function, assigned otherwise.
+    Assignable,
+    /// Anything else: called when a function.
+    Other,
+}
+
+/// The attributes of a native element with a spread, in source order: one props value the
+/// runtime's `spread` applies. `ref` stays an attribute slot, `$key` is dropped.
+#[derive(Debug)]
+pub struct Spread {
+    pub entries: Vec<SpreadEntry>,
+    /// Where the first spread attribute starts, for `sourceNames.locations`.
+    pub offset: u32,
+}
+
+#[derive(Debug)]
+pub enum SpreadEntry {
+    /// `{...value}`.
+    Source {
+        value: ExprRef,
+        span: Span,
+        form: SpreadForm,
+    },
+    /// An attribute, as the prop `name` (as written: `prop:x`, `ns:x`).
+    Prop {
+        name: String,
+        span: Span,
+        value: SpreadValue,
+    },
+}
+
+/// How a spread's source is passed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpreadForm {
+    /// As written (it reads nothing reactive).
+    Raw,
+    /// `() => { return value; }`.
+    Thunk,
+    /// A zero-argument call of a plain callee: the callee itself.
+    Callee,
+    /// Opened by a static marker: `{ ...value }`.
+    Marked,
+}
+
+#[derive(Debug)]
+pub enum SpreadValue {
+    /// Written without a value: `true`.
+    Bare,
+    /// A string, entities decoded.
+    Text(String),
+    /// An expression; a getter when it reads something reactive.
+    Expression { value: ExprRef, dynamic: bool },
+}
+
+#[derive(Debug)]
+pub struct Component {
+    pub node: NodeId,
+    pub span: Span,
+    /// The opening element's span: where `sourceNames.locations` points.
+    pub opening_span: Span,
+    pub callee: Callee,
+    /// The tag as written (`Home`, `Ui.Button`, `this.Row`), for `sourceNames.components`.
+    pub label: String,
+    /// In source order, children last.
+    pub props: Vec<PropEntry>,
+    /// The JSX children, empty text and empty containers dropped.
+    pub children: Vec<ComponentChild>,
+    /// The first JSX child's span (whitespace text included), which an array of several children
+    /// carries.
+    pub children_span: Span,
+}
+
+/// What a component tag calls.
+#[derive(Debug)]
+pub enum Callee {
+    /// An unshadowed built-in, imported from the runtime.
+    BuiltIn(String),
+    /// An identifier tag as written.
+    Identifier(String),
+    /// `object.property` (a property that is not an identifier is read with a string key).
+    Member {
+        object: Box<Callee>,
+        property: String,
+        span: Span,
+    },
+    /// `this`, in the root's own tag (anywhere else it is captured).
+    This(Span),
+    /// A captured `this` (the `ThisExpression` node, in [`Plans::this_sites`]): `_self$`.
+    CapturedThis { node: NodeId, span: Span },
+}
+
+/// One component prop. Every entry carries its attribute's span.
+#[derive(Debug)]
+pub enum PropEntry {
+    /// Written without a value: `name: true`.
+    Bare { name: String, span: Span },
+    /// A string, entities decoded; `value_span` is the literal's.
+    Text {
+        name: String,
+        span: Span,
+        value: String,
+        value_span: Span,
+    },
+    /// An expression container's value.
+    Value {
+        name: String,
+        span: Span,
+        value: ExprRef,
+        form: PropForm,
+    },
+    /// `{...value}`: flushes the props written so far into their own object.
+    Spread {
+        value: ExprRef,
+        span: Span,
+        /// Read through `() => value`, which forces `mergeProps`.
+        dynamic: bool,
+    },
+    /// `ref`: the container's expression, written without its TypeScript wrappers.
+    Ref {
+        span: Span,
+        value: ExprRef,
+        kind: ComponentRef,
+    },
+}
+
+/// How a prop's expression is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PropForm {
+    /// `name: value` (it reads nothing reactive).
+    Static,
+    /// `get name() { return value; }`.
+    Getter,
+    /// A getter returning the condition with its tests memoized inline (`wrapConditionals`).
+    Condition(Condition),
+    /// A getter whose body is the statements of a zero-argument arrow called in place.
+    InlinedCall,
+}
+
+/// How a component `ref` applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComponentRef {
+    /// A constant, function or array: passed as it is.
+    Direct,
+    /// A call, evaluated once in the component's setup: `ref(r$) { typeof … && applyRef }`.
+    Call,
+    /// An assignable target: `ref(r$) { var _ref$ = v; … ? applyRef : v = r$ }`.
+    Assignable,
+}
+
+/// One child of a component.
+#[derive(Debug)]
+pub enum ComponentChild {
+    /// JSX text, trimmed and with HTML entities decoded.
+    Text { value: String, span: Span },
+    /// An expression container: `span` is the container's.
+    Expression {
+        value: ExprRef,
+        span: Span,
+        /// Reads something reactive, JSX tags included.
+        dynamic: bool,
+        /// A dynamic condition with its tests memoized inline (`wrapConditionals`).
+        condition: Option<Condition>,
+    },
+    /// `{...value}`.
+    Spread { value: ExprRef, dynamic: bool },
+    /// An element, component or fragment, lowered in place.
+    Node(PlanNode),
+}
+
+#[derive(Debug)]
+pub struct Fragment {
+    pub span: Span,
+    /// The first JSX child's span (whitespace text included), which an array carries.
+    pub array_span: Span,
+    pub children: Vec<FragmentChild>,
+}
+
+/// One child of a fragment.
+#[derive(Debug)]
+pub enum FragmentChild {
+    /// JSX text, trimmed and with HTML entities decoded.
+    Text { value: String, span: Span },
+    /// An expression container (`span`): as written when it reads nothing reactive, else behind
+    /// `memo` in the hole shape given.
+    Expression {
+        value: ExprRef,
+        span: Span,
+        hole: Option<Hole>,
+    },
+    /// `{...value}`: behind `memo(() => value)` when dynamic.
+    Spread {
+        value: ExprRef,
+        span: Span,
+        dynamic: bool,
+    },
+    /// An element, component or fragment, lowered in place.
+    Node(PlanNode),
+    /// A `<Show>` lowered to its ternary (`{ternary}`), behind `memo` in the hole shape given
+    /// when it reads something reactive.
+    Show {
+        ternary: ShowTernary,
+        span: Span,
+        hole: Option<Hole>,
+    },
+}
+
+/// `when ? <>children</> : fallback`, which `lowerShow` writes for a `<Show>` (`void 0` for a
+/// missing part), every generated node spanned like the element.
+#[derive(Debug)]
+pub struct ShowTernary {
+    /// The `<Show>` element.
+    pub show: NodeId,
+    pub span: Span,
+    pub when: ExprRef,
+    /// The children's fragment, the root [`RootKey::ShowBody`], or a callback's body, the root
+    /// [`RootKey::ShowCallbackBody`]: lowered when the ternary is.
+    pub body: Option<RootKey>,
+    pub fallback: Option<ExprRef>,
+    /// The callback whose body is the consequent.
+    pub callback: Option<ShowCallbackBody>,
+}
+
+/// A `<Show>` callback child `{u => body}`, lowered to its body with each `u()` a copy of
+/// `when`.
+#[derive(Debug)]
+pub struct ShowCallbackBody {
+    /// The callback, its child container's expression.
+    pub callback: ExprRef,
+    /// Each `u()` call in the body, replaced by a copy of `when`.
+    pub calls: Vec<NodeId>,
+}
+
+#[derive(Debug)]
+pub struct Insert {
+    /// The child's expression.
+    pub value: PlanExpr,
+    pub kind: InsertKind,
+    /// The expression container's (or spread child's) span.
+    pub span: Span,
+    /// What the expression folds to with the bindings visible at the root: the markup it is
+    /// inlined as when the children are lowered one by one.
+    pub folded: Option<StaticValue>,
+    /// It folds without any binding (literals and the global number constants): what ends a
+    /// run of adjacent holes, and what counts as text around one.
+    pub literal: bool,
+    /// The raw sibling before it is a non-empty expression container, so it can continue a run
+    /// of holes.
+    pub follows_expression: bool,
+    /// A `{...value}` spread child.
+    pub spread: bool,
+    /// The value is a function (`{() => x}`, TypeScript wrappers looked through): read later,
+    /// like a dynamic hole, though nothing in it is dynamic now.
+    pub function: bool,
+    /// What the hole hands on is a function expression as written, with no TypeScript wrapper
+    /// around it: the value of a [`Hole::Raw`], the callee of a [`Hole::Callee`]. A wrapper
+    /// that needs a function takes it as it is.
+    pub bare_function: bool,
+    /// The value can render nodes when it is read (Babel's `canChildSlotAllocateIds`): anything
+    /// but a value that is a primitive by its shape, looked through conditionals, logical
+    /// operands, sequences, assignments, arrays and TypeScript wrappers. A spread child always
+    /// can.
+    pub renders_nodes: bool,
+    /// How the value is inserted when it is a hole.
+    pub hole: Hole,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InsertKind {
+    /// Known at compile time: part of the markup.
+    Static,
+    /// Read once.
+    Once,
+    /// Re-read reactively.
+    Dynamic,
+}
+
+/// How a hole's value reaches `insert`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hole {
+    /// As written (it reads nothing reactive).
+    Raw,
+    /// Behind `() => { return value; }`.
+    Thunk,
+    /// A zero-argument call of a plain callee: the callee itself.
+    Callee,
+    /// A conditional or logical expression, its test memoized where that pays
+    /// (`wrapConditionals`).
+    Condition(Condition),
+}
+
+/// What Babel's `transformCondition` does to a `?:` / logical expression, node by node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Condition {
+    /// Left as written (a static test, or no dynamic branch).
+    Unchanged,
+    /// `test ? a : b` with a dynamic test and branch: the test (`!!`-coerced unless it is a
+    /// boolean expression) is memoized; a branch that is itself a condition is transformed
+    /// inline.
+    Ternary {
+        booleanize: bool,
+        consequent: Option<Box<Condition>>,
+        alternate: Option<Box<Condition>>,
+    },
+    /// `l || r` / `l ?? r` whose left is logical: the left spine is transformed.
+    Chain(Box<Condition>),
+    /// `l && r` with a dynamic `l` and `r`: `_c$() ? r : l`, or `_c$() && r` when `l` is a
+    /// boolean expression.
+    And { bool_left: bool },
+}
+
+impl Condition {
+    /// Whether the outermost transformation memoizes a test (and so hoists `_c$`).
+    pub fn memoizes(&self) -> bool {
+        match self {
+            Condition::Unchanged => false,
+            Condition::Ternary { .. } | Condition::And { .. } => true,
+            Condition::Chain(inner) => inner.memoizes(),
+        }
+    }
+}
+
+/// What an output expression comes from. A source expression may be used more than once
+/// (`<Show>`'s `when`), so emitters clone as well as move.
+#[derive(Debug)]
+pub enum PlanExpr {
+    Source(ExprRef),
+    Folded(StaticValue),
+    Synth(Synth),
+    /// A lowered `<Show>`'s ternary.
+    Show(Box<ShowTernary>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExprRef(pub NodeId);
+
+/// Expressions no source node holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Synth {
+    Undefined,
+    True,
+}

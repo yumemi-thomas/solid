@@ -8,7 +8,9 @@ description = "The pipeline: parse once, analyze once, run the passes on one tre
 
 [dependencies]
 oxc_allocator.workspace = true
+solid_emit_dom.workspace = true
 solid_kernel.workspace = true
 solid_passes.workspace = true
+solid_plan.workspace = true
 solid_semantic.workspace = true
 solid_syntax.workspace = true
