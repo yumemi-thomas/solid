@@ -279,18 +279,6 @@ impl Builder<'_, '_> {
                 element.span,
                 "Show in an unexpected position",
             )),
-            // The universal transform captures a nested root's own `this` tag when it lowers
-            // the root inline, in the middle of its parent (inventory §1 item 4).
-            None if self.options.universal
-                && !self.stack.is_empty()
-                && self.owns_this()
-                && tag_spells_this(&element.opening_element.name) =>
-            {
-                Err(Unsupported::new(
-                    element.span,
-                    "this as a nested root's own tag",
-                ))
-            }
             // The root's own `this` tag stays when the root replaces its own `this`.
             None => self.node(element, self.owns_this()),
         }
@@ -310,7 +298,7 @@ impl Builder<'_, '_> {
 
     /// Whether a root met now replaces its own `this` (Babel's `transformThis` runs on it with
     /// nothing replaced yet): it has no parent, or a non-arrow function stands between them.
-    fn owns_this(&self) -> bool {
+    pub(crate) fn owns_this(&self) -> bool {
         self.stack_functions
             .last()
             .is_none_or(|&functions| self.functions > functions)
@@ -2289,6 +2277,17 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
         if self.error.is_none() {
             let plan = self.root_plan(element);
+            // The universal transform captures a nested root's own `this` tag when it lowers the
+            // root inline, in the middle of its parent.
+            if self.options.universal
+                && !self.stack.is_empty()
+                && self.owns_this()
+                && let Some(this) = tag_this(&element.opening_element.name)
+            {
+                self.plans
+                    .this_tags
+                    .insert(RootKey::Jsx(element.node_id()), this);
+            }
             self.root(element.node_id(), element.span, plan);
             self.this_sites(RootKey::Jsx(element.node_id()), |sites| {
                 sites.visit_jsx_element(element);
@@ -2313,23 +2312,23 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
     }
 }
 
-/// Whether a tag is `this` or a member of it.
-fn tag_spells_this(name: &JSXElementName<'_>) -> bool {
-    fn object(object: &JSXMemberExpressionObject<'_>) -> bool {
+/// The `this` a tag is or is a member of.
+pub(crate) fn tag_this(name: &JSXElementName<'_>) -> Option<NodeId> {
+    fn object(object: &JSXMemberExpressionObject<'_>) -> Option<NodeId> {
         match object {
-            JSXMemberExpressionObject::ThisExpression(_) => true,
+            JSXMemberExpressionObject::ThisExpression(this) => Some(this.node_id()),
             JSXMemberExpressionObject::MemberExpression(member) => object_of(member),
-            JSXMemberExpressionObject::IdentifierReference(_) => false,
+            JSXMemberExpressionObject::IdentifierReference(_) => None,
         }
     }
-    fn object_of(member: &JSXMemberExpression<'_>) -> bool {
+    fn object_of(member: &JSXMemberExpression<'_>) -> Option<NodeId> {
         object(&member.object)
     }
     match name {
-        JSXElementName::ThisExpression(_) => true,
+        JSXElementName::ThisExpression(this) => Some(this.node_id()),
         JSXElementName::MemberExpression(member) => object_of(member),
         JSXElementName::Identifier(_)
         | JSXElementName::IdentifierReference(_)
-        | JSXElementName::NamespacedName(_) => false,
+        | JSXElementName::NamespacedName(_) => None,
     }
 }

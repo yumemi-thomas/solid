@@ -749,8 +749,13 @@ lowered value, spanned like the element). A lowered `<Show>` in a native element
 visited the same way before it is wrapped: `when`, then its consequent, a root no source node
 holds, lowered in place through `Inline::root`, then `fallback`; its condition is decided on the
 branches as lowered (the plan's `show_condition` under `Branches::Lowered`: the consequent
-fragment by its lowered value, the fallback as any lowered branch). Refused: a nested root's own
-`this` tag (legacy captures it when it lowers the root inline).
+fragment by its lowered value, the fallback as any lowered branch). A nested root's own `this` tag
+(`Plans::this_tags`, universal only) is captured when the traversal lowers the root during an
+inline walk, as legacy's component callee captures a tag that is not the current root's, and kept
+otherwise (`EmitOrder::captured_tags`; `Callee::This` carries its node so the builder writes the
+capture's name, spanned like the `this`). Found on the way, in the DOM too: a capture at the top
+of a function in a statement root's built value was inserted twice, since the splicer walks that
+value again; a capture is now consumed when it is placed.
 
 ## Passes
 

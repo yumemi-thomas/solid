@@ -609,6 +609,12 @@ impl<'o> DomEmitter<'o> {
                 .this_sites
                 .iter()
                 .filter_map(|(&node, owner)| Some((node, (*names.get(owner)?).to_owned())))
+                .chain(
+                    order
+                        .captured_tags
+                        .iter()
+                        .map(|key| (plans.this_tags[key], names[key].to_owned())),
+                )
                 .collect();
             layout.captures = order.captures;
         }

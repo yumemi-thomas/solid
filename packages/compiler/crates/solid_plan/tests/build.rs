@@ -242,7 +242,7 @@ fn component_callees_alias_unshadowed_built_ins() {
         Callee::BuiltIn(name) => format!("built-in {name}"),
         Callee::Identifier(name) => format!("identifier {name}"),
         Callee::Member { property, .. } => format!("member {property}"),
-        Callee::This(_) => "this".to_owned(),
+        Callee::This { .. } => "this".to_owned(),
         Callee::CapturedThis { .. } => "captured this".to_owned(),
     };
     assert_eq!(callee("<For />;"), "built-in For");

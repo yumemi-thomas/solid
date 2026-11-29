@@ -769,3 +769,15 @@ static-value checks to `--facts` (§6).
   Fixed on the way: the check for a root whose value is a root as written unwrapped one-item
   sequences in every mode, which refused a universal `<Show>` body whose one element is a bare
   `createElement` call holding a nested root; only SSR writes such a wrapper.
+- **Slice 9 (as built):** `this` captures and class properties were already the DOM's with
+  `Mode::Universal`'s class-property walk (slice 0); the universal-only case is §1 item 4. The
+  plan records the `this` of a nested root's own tag when the root owns its `this`
+  (`Plans::this_tags`); the traversal captures it only when it lowers that root during an inline
+  walk (the capture's usual allocation and placement; `EmitOrder::captured_tags`), and the
+  builder writes the capture's name for `Callee::This` then, spanned like the `this`. In a
+  deferred position the tag stays `this`, as in the DOM. A `<Show>` callback body with its own
+  `this` tag is still refused (it is lowered inline through `Inline::root`, and the plan does not
+  model its capture). The probe also confirmed a legacy quirk the rebuild now matches: inside a
+  function in the inline root's parent, the nested root reuses the parent's capture name. Fixed
+  in the DOM splicer on the way (`dom-this-function-top-statement.tsx`): a function-top capture
+  in a statement root's value was inserted twice.

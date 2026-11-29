@@ -987,11 +987,12 @@ fn rebuilt_universal_transform_probes() {
         "universal-conditions-show.tsx",
         "universal-options.tsx",
         "universal-show.tsx",
+        "universal-this.tsx",
+        "universal-this-tags.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
     for (probe, reason) in [
-        ("universal-this.tsx", "this as a nested root's own tag"),
         (
             "universal-conditions-deep.tsx",
             "fragment inside a condition branch",

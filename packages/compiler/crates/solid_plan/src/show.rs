@@ -477,6 +477,17 @@ impl Builder<'_, '_> {
         match callback_body(element)
             .ok_or_else(|| Unsupported::new(element.span, "Show callback"))?
         {
+            // A callback body lowered inline would capture its own `this` tag.
+            Jsx::Element(body)
+                if self.options.universal
+                    && self.owns_this()
+                    && crate::build::tag_this(&body.opening_element.name).is_some() =>
+            {
+                Err(Unsupported::new(
+                    body.span,
+                    "this as a nested root's own tag",
+                ))
+            }
             Jsx::Element(body) => Ok((self.root_plan(body)?, body.span)),
             Jsx::Fragment(body) => Ok((crate::PlanNode::Fragment(self.fragment(body)?), body.span)),
         }

@@ -37,7 +37,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
             }
             Callee::Identifier(_)
             | Callee::Member { .. }
-            | Callee::This(_)
+            | Callee::This { .. }
             | Callee::CapturedThis { .. } => {}
         }
         let mut ref_ids = Vec::new();

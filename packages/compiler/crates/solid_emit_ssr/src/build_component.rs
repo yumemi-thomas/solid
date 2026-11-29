@@ -521,7 +521,7 @@ fn build_callee<'a>(
                 )
             }
         }
-        Callee::This(span) => Expression::new_this_expression(*span, ast),
+        Callee::This { span, .. } => Expression::new_this_expression(*span, ast),
         // A tag's `this` the root's pre-pass replaced: an identifier like any other tag's.
         Callee::CapturedThis { node, .. } => identifier(ast, SPAN, &this_names[node]),
     }

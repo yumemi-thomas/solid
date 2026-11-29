@@ -334,8 +334,10 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
 
     fn visit_function(&mut self, function: &mut Function<'a>, flags: ScopeFlags) {
         walk_mut::walk_function(self, function, flags);
-        if let Some(name) = self.captures.function_tops.get(&function.node_id())
-            && let Some(body) = &mut function.body
+        // A capture is placed once: a statement root's built value is walked again.
+        let node = function.node_id();
+        if let Some(body) = &mut function.body
+            && let Some(name) = self.captures.function_tops.remove(&node)
         {
             body.statements
                 .insert(0, const_this(self.ast, function.span, name));
@@ -344,7 +346,7 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
 
     fn visit_arrow_function_expression(&mut self, arrow: &mut ArrowFunctionExpression<'a>) {
         walk_mut::walk_arrow_function_expression(self, arrow);
-        if let Some(name) = self.captures.function_tops.get(&arrow.node_id()) {
+        if let Some(name) = self.captures.function_tops.remove(&arrow.node_id()) {
             // Babel's `ensureBlock`: `() => value` becomes `() => { return value; }`.
             if let Some(expression) = arrow.get_expression_mut() {
                 let span = expression.span();
