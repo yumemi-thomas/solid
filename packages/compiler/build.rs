@@ -64,6 +64,15 @@ fn setup_wasi_emnapi_v1(target: &str) {
     println!("cargo:rustc-link-arg=--no-check-features");
 
     let rustc = env::var_os("RUSTC").expect("RUSTC must be set by Cargo");
+    // Rust 1.100 links its own crt1-reactor.o (the one below would duplicate
+    // `_initialize`) and ships a wasi-libc whose futex ABI the emnapi 1.x
+    // archive does not match, which leaves a module napi-rs cannot parse.
+    let minor = rustc_minor_version(&rustc);
+    assert!(
+        minor < 100,
+        "the WASI binding builds with Rust 1.99 (found 1.{minor}): run it with \
+         RUSTUP_TOOLCHAIN=1.99.1, as .github/workflows/compiler-binaries.yml does"
+    );
     let sysroot = rustc_sysroot(&rustc);
     let crt_reactor_path = sysroot
         .join("lib")
@@ -113,4 +122,18 @@ fn rustc_sysroot(rustc: &std::ffi::OsStr) -> PathBuf {
             .expect("sysroot utf8")
             .trim(),
     )
+}
+
+fn rustc_minor_version(rustc: &std::ffi::OsStr) -> u32 {
+    let output = Command::new(rustc)
+        .arg("--version")
+        .output()
+        .unwrap_or_else(|err| panic!("failed to execute rustc --version: {err}"));
+    let version = String::from_utf8_lossy(&output.stdout);
+    version
+        .split_whitespace()
+        .nth(1)
+        .and_then(|v| v.split('.').nth(1))
+        .and_then(|minor| minor.parse().ok())
+        .unwrap_or_else(|| panic!("unexpected rustc --version output: {version}"))
 }
