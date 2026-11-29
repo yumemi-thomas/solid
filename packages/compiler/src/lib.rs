@@ -1,5 +1,6 @@
 //! The napi host. Each export runs either the legacy compiler or the rebuilt pipeline
-//! (`exports.rs`); `rebuilt.rs` adapts napi options to the pipeline.
+//! (`exports.rs`); `rebuilt.rs` adapts napi options to the pipeline; `stats.rs` counts, when
+//! asked, how many `transform` calls the rebuild took.
 
 pub use solid_legacy::*;
 
@@ -7,6 +8,8 @@ pub use solid_legacy::*;
 mod exports;
 #[cfg(feature = "node")]
 pub mod rebuilt;
+#[cfg(feature = "node")]
+mod stats;
 
 // Named, so they take precedence over the legacy functions of the same name.
 #[cfg(all(feature = "node", feature = "tsrx"))]

@@ -770,6 +770,15 @@ stay, each as a pipeline with one pass:
 | `transformDirectives` | `server_fns`, `dce`                                  |
 | `transform`           | `jsx`, plus any requested in the new `passes` option |
 
+Until `transform` is fully ported, `SOLID_COMPILER_PIPELINE` picks its route: unset or `legacy`
+compiles on legacy; `new` compiles every `dom`, `ssr` (hydratable or not) or `universal` module
+the rebuild implements on the rebuild and the rest (dynamic, refusals) on legacy; `both` does the
+same and fails when a module the rebuild compiles differs from legacy in code, map, `css` or
+`cssHash`. The fully ported exports default to the rebuild. With `SOLID_COMPILER_STATS` also
+set, the host counts per generate mode how many `transform` calls the rebuild compiled and how
+many fell back, with the refusal reasons, and reports them when the process exits: to stderr
+for `1`, otherwise as one JSON line appended to the file the variable names.
+
 The Vite plugin can then call `transform(code, { passes: { lazy, refresh }, ... })` once instead
 of three times (a change in `solidjs/solid-vite-plugin`, after this lands).
 
