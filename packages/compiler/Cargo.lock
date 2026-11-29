@@ -1557,6 +1557,7 @@ dependencies = [
  "codspeed-divan-compat",
  "napi",
  "napi-build",
+ "napi-derive",
  "oxc_allocator 0.144.0",
  "oxc_ast 0.144.0",
  "oxc_ast_visit 0.144.0",
