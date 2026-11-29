@@ -30,7 +30,8 @@ pub const LEGACY: Exports = Exports {
     source_names: solid_legacy::transform_source_names,
 };
 
-/// The rebuild: ported exports from the rebuilt pipeline, the rest still legacy.
+/// The rebuild: every export on the rebuilt pipeline (`transform` where it implements the
+/// module).
 pub const REBUILT: Exports = Exports {
     // The rebuild where it implements the module, legacy for the rest.
     transform: |code, options| {
@@ -45,7 +46,6 @@ pub const REBUILT: Exports = Exports {
     directives: |code, options| {
         solidjs_compiler::rebuilt::transform_directives(&code, options.as_ref())
     },
-    ..LEGACY
 };
 
 pub enum TaskKind {

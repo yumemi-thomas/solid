@@ -6,7 +6,6 @@
 use oxc_allocator::Allocator;
 use oxc_ast::builder::AstBuilder;
 use oxc_semantic::{Scoping, SymbolFlags};
-use rustc_hash::FxHashSet;
 use solid_kernel::Diagnostics;
 use solid_plan::{Plans, Unsupported};
 use solid_semantic::{Facts, Needs};
@@ -77,43 +76,20 @@ impl<'a, 'f> PassCx<'a, 'f> {
     }
 }
 
-/// Names for generated bindings, spelled like Babel's `generateUid`: `_name`, then `_name2`,
-/// `_name3`... A name is free when no binding, unresolved reference or label in the module
-/// spells it (enum members do not count), and it was not handed out before.
-pub struct Names<'f> {
-    scoping: &'f Scoping,
-    generated: FxHashSet<String>,
-}
-
-impl<'f> Names<'f> {
-    pub fn new(scoping: &'f Scoping) -> Self {
-        Self {
-            scoping,
-            generated: FxHashSet::default(),
-        }
-    }
-
-    pub fn fresh(&mut self, base: &str) -> String {
-        let mut candidate = format!("_{base}");
-        let mut counter = 1u32;
-        while self.is_taken(&candidate) {
-            counter += 1;
-            candidate = format!("_{base}{counter}");
-        }
-        self.generated.insert(candidate.clone());
-        candidate
-    }
-
-    /// Scans the module's names instead of indexing them: a pass asks for a handful.
-    fn is_taken(&self, name: &str) -> bool {
-        let scoping = self.scoping;
-        self.generated.contains(name)
-            // Enum members are symbols, but no binding spells them.
-            || scoping.symbol_ids().any(|symbol| {
-                scoping.symbol_name(symbol) == name
-                    && !scoping.symbol_flags(symbol).contains(SymbolFlags::EnumMember)
-            })
-            || scoping.root_unresolved_references().contains_key(name)
-            || scoping.label_ids().any(|label| scoping.label_name(label) == name)
+/// Whether a module spells `name`: a binding, an unresolved reference or a label (enum members
+/// are symbols, but no binding spells them). For `solid_kernel::Names` in passes that, like
+/// Babel's `generateUid`, avoid every name of the module. Scans instead of indexing: such a
+/// pass asks for a handful of names.
+pub fn spelled_in(scoping: &Scoping) -> impl Fn(&str) -> bool + '_ {
+    move |name| {
+        scoping.symbol_ids().any(|symbol| {
+            scoping.symbol_name(symbol) == name
+                && !scoping
+                    .symbol_flags(symbol)
+                    .contains(SymbolFlags::EnumMember)
+        }) || scoping.root_unresolved_references().contains_key(name)
+            || scoping
+                .label_ids()
+                .any(|label| scoping.label_name(label) == name)
     }
 }

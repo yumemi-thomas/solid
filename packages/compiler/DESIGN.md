@@ -110,8 +110,8 @@ pub struct Diagnostic {
 
 /// One allocator for generated names. Today names are invented in four places
 /// (dom/ids.rs, universal/helpers.rs, ssr/props.rs, refresh/transform.rs).
-pub struct Names { taken: FxHashSet<CompactStr>, counters: FxHashMap<&'static str, u32> }
-impl Names { pub fn fresh(&mut self, prefix: &'static str) -> CompactStr; }
+pub struct Names<'t> { taken: &'t dyn Fn(&str) -> bool, counters: FxHashMap<String, u32>, .. }
+impl Names<'_> { pub fn fresh(&mut self, base: &str) -> String; }   // base, base2, base3...
 
 /// Helper imports requested by any pass; printed once, deduplicated, in a stable order.
 pub struct Imports { by_module: IndexMap<CompactStr, IndexMap<CompactStr, CompactStr>> }
@@ -122,8 +122,9 @@ pub struct Output {
 }
 ```
 
-`Names` is seeded from `Scoping` (every binding and unresolved reference in the file), so a
-generated name can never shadow user code. `Imports` replaces each transform's
+`Names` asks a pass-chosen predicate whether the module spells a candidate, so a generated name
+can never shadow user code: the refresh pass uses `Scoping` (bindings, unresolved references,
+labels), the JSX pass the `TAKEN_NAMES` fact (legacy's set: every binding and reference name). `Imports` replaces each transform's
 `prepend_helpers`.
 
 ## Syntax
@@ -146,10 +147,15 @@ pub struct Module<'a> {
 ## Facts
 
 ```rust
-bitflags! { pub struct Needs: u16 {
-    const SCOPING = 1; const IMPORTS = 2; const JSX = 4; const COMPONENTS = 8;
-    const SERVER = 16; const LAZY = 32; const PLANS = 64;
-}}
+pub struct Needs(u32);                       // one bit per fact, OR-ed across the passes
+impl Needs {
+    const SCOPING = 1; const JSX = 2; const LAZY = 4; const REFRESH = 8;
+    const SERVER = 16; const SOURCE_NAMES = 32; const DCE = 64;
+    const STATIC_VALUES = 256;               // the binding visible at a JSX reference, per mode
+    const TAKEN_NAMES = 512;                 // every name the module spells (generated names avoid them)
+    const BUILTIN_SHADOWING = 1024;          // whether a built-in tag names a binding
+    const PLANS = 2048;                      // the render plans, built after analysis
+}
 
 pub struct Facts {
     pub scoping: Scoping,                    // oxc_semantic, built once

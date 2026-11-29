@@ -1,13 +1,15 @@
 //! Generated names and helper imports, shared by every root a pass emits.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Allocates generated local names: `base`, then `base2`, `base3`... (Babel's `generateUid`
-/// numbering). A candidate the module already spells is skipped, and still consumes its number.
-/// Each base counts on its own and never resets, so names follow the order they are asked for.
+/// numbering). A candidate the module already spells, or one handed out before (under any
+/// base), is skipped and still consumes its number. Each base counts on its own and never
+/// resets, so names follow the order they are asked for.
 pub struct Names<'t> {
     taken: &'t dyn Fn(&str) -> bool,
-    counters: FxHashMap<&'static str, u32>,
+    counters: FxHashMap<String, u32>,
+    generated: FxHashSet<String>,
 }
 
 impl<'t> Names<'t> {
@@ -15,11 +17,15 @@ impl<'t> Names<'t> {
         Self {
             taken,
             counters: FxHashMap::default(),
+            generated: FxHashSet::default(),
         }
     }
 
-    pub fn fresh(&mut self, base: &'static str) -> String {
-        let counter = self.counters.entry(base).or_insert(0);
+    pub fn fresh(&mut self, base: &str) -> String {
+        if !self.counters.contains_key(base) {
+            self.counters.insert(base.to_owned(), 0);
+        }
+        let counter = self.counters.get_mut(base).expect("inserted above");
         loop {
             *counter += 1;
             let candidate = if *counter == 1 {
@@ -27,7 +33,8 @@ impl<'t> Names<'t> {
             } else {
                 format!("{base}{counter}")
             };
-            if !(self.taken)(&candidate) {
+            if !self.generated.contains(&candidate) && !(self.taken)(&candidate) {
+                self.generated.insert(candidate.clone());
                 return candidate;
             }
         }
