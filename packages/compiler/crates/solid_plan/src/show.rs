@@ -274,7 +274,8 @@ impl Builder<'_, '_> {
 
     /// A callback child lowered to its body. Refused: a `when` that folds or reads a binding
     /// static evaluation could see (its copies would fold where the body is lowered), a static
-    /// marker before `when`, a bare read of the parameter, and a `u()` whose shape decides
+    /// marker before `when`, a bare read of the parameter anywhere but as a component prop's
+    /// value, and a `u()` whose shape decides
     /// something unless `when` has the same shape (a getter call).
     fn show_callback(
         &self,
@@ -287,7 +288,7 @@ impl Builder<'_, '_> {
             .and_then(|shows| shows.callback(element.node_id()))
             .expect("a lowered callback");
         let when = attribute(element, "when").expect("a lowered Show has a when");
-        if callback.bare > 0 {
+        if !callback.bare_props {
             return Err(Unsupported::new(
                 span,
                 "Show callback reading its parameter bare",
@@ -311,6 +312,7 @@ impl Builder<'_, '_> {
         Ok(ShowCallbackBody {
             callback: ExprRef(callback.container),
             calls: callback.calls.clone(),
+            bare: callback.bare.clone(),
         })
     }
 

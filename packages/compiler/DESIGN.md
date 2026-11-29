@@ -227,9 +227,12 @@ the JSX facts classify each `u()` as its `when`, so everything above it answers 
 rewritten body does; the body is the root `RootKey::ShowCallbackBody`; the builder moves the
 callback out and builds the body from a `Sources` of its own that replaces each planned `u()`
 by a copy of the moved `when` (keeping the call's node id) before its nested roots are spliced.
+A bare read of the parameter that is a component prop's whole value (not `ref` or `children`,
+not on a lowered `<Show>`) is written as legacy writes it, `() => { return when; }` spanned like
+the read: a static prop, as the identifier is, so nothing the plan decides changes.
 Refused: a `when` that folds or reads a binding static evaluation reaches, a marked `when`, a
-bare read of the parameter, and a `u()` whose shape the plan reads unless `when` is a getter
-call too.
+bare read of the parameter anywhere else, and a `u()` whose shape the plan reads unless `when`
+is a getter call too.
 
 ## The render plan
 

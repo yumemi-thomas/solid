@@ -893,13 +893,16 @@ pub struct ShowTernary {
 }
 
 /// A `<Show>` callback child `{u => body}`, lowered to its body with each `u()` a copy of
-/// `when`.
+/// `when` and each bare `u` an arrow returning one.
 #[derive(Debug)]
 pub struct ShowCallbackBody {
     /// The callback, its child container's expression.
     pub callback: ExprRef,
     /// Each `u()` call in the body, replaced by a copy of `when`.
     pub calls: Vec<NodeId>,
+    /// Each bare `u` in the body (a component prop's value), replaced by
+    /// `() => { return when; }` spanned like it.
+    pub bare: Vec<NodeId>,
 }
 
 #[derive(Debug)]

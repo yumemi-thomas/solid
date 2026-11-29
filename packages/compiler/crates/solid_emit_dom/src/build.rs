@@ -56,9 +56,9 @@ pub struct Sources<'a, 'n> {
     roots: &'n FxHashMap<solid_plan::RootKey, NodeLayout<'n>>,
     /// The `_self$` each captured `this` is written as.
     pub(crate) this_names: &'n FxHashMap<NodeId, String>,
-    /// While a `<Show>` callback's body is built: a copy of `when`, and the `u()` calls each
-    /// expression taken has replaced by one.
-    substitution: Option<(Expression<'a>, Vec<NodeId>)>,
+    /// While a `<Show>` callback's body is built: a copy of `when`, the `u()` calls each
+    /// expression taken has replaced by one, and the bare reads by an arrow returning one.
+    substitution: Option<(Expression<'a>, Vec<NodeId>, Vec<NodeId>)>,
 }
 
 impl<'a, 'n> Sources<'a, 'n> {
@@ -87,12 +87,14 @@ impl<'a, 'n> Sources<'a, 'n> {
         }
     }
 
-    /// Replaces the planned `u()` calls in `expression` by copies of `when`.
+    /// Replaces the planned `u()` calls in `expression` by copies of `when`, and the bare reads
+    /// by `() => { return when; }`.
     fn substitute(&self, expression: &mut Expression<'a>) {
         struct Substitute<'s, 'a> {
             allocator: &'a oxc_allocator::Allocator,
             when: &'s Expression<'a>,
             calls: &'s [NodeId],
+            bare: &'s [NodeId],
         }
         impl<'a> VisitMut<'a> for Substitute<'_, 'a> {
             fn visit_expression(&mut self, expression: &mut Expression<'a>) {
@@ -105,14 +107,24 @@ impl<'a, 'n> Sources<'a, 'n> {
                     *expression = copy;
                     return;
                 }
+                if let Expression::Identifier(read) = expression
+                    && self.bare.contains(&read.node_id())
+                {
+                    let ast = AstBuilder::new(self.allocator);
+                    let arrow = thunk(&ast, read.span, self.when.clone_in(self.allocator));
+                    arrow.set_node_id(read.node_id());
+                    *expression = arrow;
+                    return;
+                }
                 oxc_ast_visit::walk_mut::walk_expression(self, expression);
             }
         }
-        if let Some((when, calls)) = &self.substitution {
+        if let Some((when, calls, bare)) = &self.substitution {
             Substitute {
                 allocator: self.allocator,
                 when,
                 calls,
+                bare,
             }
             .visit_expression(expression);
         }
@@ -1170,7 +1182,7 @@ pub(crate) fn show_ternary<'a>(
                 this_names: sources.this_names,
                 substitution: None,
             };
-            body_sources.substitution = Some((copy, callback.calls.clone()));
+            body_sources.substitution = Some((copy, callback.calls.clone(), callback.bare.clone()));
             build_node(ast, &roots[&key], memo, &mut body_sources).in_place(ast)
         }
         (Some(key), None) => {

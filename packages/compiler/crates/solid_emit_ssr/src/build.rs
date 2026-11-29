@@ -723,7 +723,7 @@ pub(crate) fn show_ternary<'a>(cx: &mut Cx<'_, 'a>, ternary: &ShowTernary) -> Ex
                 ArrowFunctionBody::FunctionBody(_) => unreachable!("planned with a JSX body"),
                 body => without_wrappers(body.into_expression()),
             };
-            substitute_calls(ast, &test, &callback.calls, &mut body);
+            substitute_calls(ast, &test, callback, &mut body);
             body
         }
         (Some(_), None) => cx.sources.take_show(ternary.show),
@@ -736,18 +736,20 @@ pub(crate) fn show_ternary<'a>(cx: &mut Cx<'_, 'a>, ternary: &ShowTernary) -> Ex
     Expression::new_conditional_expression(span, test, consequent, alternate, ast)
 }
 
-/// Replaces each of `calls` in `expression` by a copy of `when`, which keeps the call's node:
-/// the plan's references to it hold.
+/// Replaces each of the callback's `u()` calls in `expression` by a copy of `when`, which keeps
+/// the call's node (the plan's references to it hold), and each bare read by
+/// `() => { return when; }`.
 fn substitute_calls<'a>(
     ast: &AstBuilder<'a>,
     when: &Expression<'a>,
-    calls: &[NodeId],
+    callback: &solid_plan::ShowCallbackBody,
     expression: &mut Expression<'a>,
 ) {
     struct Substitute<'s, 'b, 'a> {
         ast: &'b AstBuilder<'a>,
         when: &'s Expression<'a>,
         calls: &'s [NodeId],
+        bare: &'s [NodeId],
     }
     impl<'a> VisitMut<'a> for Substitute<'_, '_, 'a> {
         fn visit_expression(&mut self, expression: &mut Expression<'a>) {
@@ -760,10 +762,25 @@ fn substitute_calls<'a>(
                 *expression = copy;
                 return;
             }
+            if let Expression::Identifier(read) = expression
+                && self.bare.contains(&read.node_id())
+            {
+                let copy = self.when.clone_in_with_semantic_ids(self.ast.allocator());
+                let arrow = thunk_of(self.ast, read.span, copy);
+                arrow.set_node_id(read.node_id());
+                *expression = arrow;
+                return;
+            }
             oxc_ast_visit::walk_mut::walk_expression(self, expression);
         }
     }
-    Substitute { ast, when, calls }.visit_expression(expression);
+    Substitute {
+        ast,
+        when,
+        calls: &callback.calls,
+        bare: &callback.bare,
+    }
+    .visit_expression(expression);
 }
 
 /// An expression through parentheses and the TypeScript wrappers a `<Show>` callback may
