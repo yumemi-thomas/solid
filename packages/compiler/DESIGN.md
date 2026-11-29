@@ -41,6 +41,7 @@ above it in this table, never on a sibling in its own row. `tests/structure.rs` 
 | ---------------------------------------------------------- | -------------------------------------------- | ------------------------------ |
 | `solid_kernel`                                             | documents, spans, diagnostics, names, output | oxc_span, oxc_allocator        |
 | `solid_html`                                               | HTML: elements, stateful properties, escaping, markup validation | kernel, html5ever |
+| `solid_tsrx`                                               | the TSRX engine call and diagnostics, tape walker, semantic IR (shared with legacy) | tsrx_parser_engine, tsrx_tape_schema |
 | `solid_syntax`                                             | parsing TSX/JSX and TSRX into one tree       | kernel, oxc*parser, tsrx*\*    |
 | `solid_semantic`                                           | facts about the untouched tree               | kernel, syntax, oxc_semantic   |
 | `solid_plan`                                               | the mode-neutral `RenderPlan`                | kernel, syntax, semantic       |

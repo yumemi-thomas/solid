@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use super::tape::{self, Node};
+use crate::tape::{self, Node};
 use tsrx_tape_schema::RecordIndex;
 
 const FUNCTION_TYPES: [&str; 3] = [
@@ -1015,7 +1015,7 @@ mod tests {
     use tsrx_tape_schema::{CoordinateDomain, ValueRef};
 
     fn parse(source: &str) -> tsrx_tape_schema::FlatTape {
-        let result = crate::tsrx::parse_source(
+        let result = crate::parse_source(
             source,
             TsrxParseOptions {
                 filename: "semantic.tsrx",
@@ -1027,7 +1027,7 @@ mod tests {
         let domain = result.coordinate_domain;
         let mut tape = result.program.expect("complete tape");
         if domain == CoordinateDomain::OriginalUtf16Units {
-            crate::tsrx::rebase_utf16_spans(source, &mut tape).expect("rebase UTF-16 spans");
+            crate::rebase_utf16_spans(source, &mut tape).expect("rebase UTF-16 spans");
         }
         tape
     }
