@@ -202,24 +202,32 @@ impl<L: Lower + ?Sized> Inline<L> for Flat {
 }
 
 /// [`Inline`] for the root being lowered.
-struct InlineWalk<'s, 'p, 'r, 'a, L: Lower> {
+struct InlineWalk<'s, 'c, 'p, 'r, 'a, L: Lower> {
     state: &'s mut State<'p, L>,
     /// The root's JSX; `None` for a root no source node holds.
     jsx: Option<Jsx<'r, 'a>>,
+    /// The containers the root's expressions are among: its parent's, for a root no source
+    /// node holds; else its own, found at the first walk.
+    containers: Option<&'c Containers<'r, 'a>>,
+    own: Option<Containers<'r, 'a>>,
 }
 
-impl<L: Lower> Inline<L> for InlineWalk<'_, '_, '_, '_, L> {
+impl<L: Lower> Inline<L> for InlineWalk<'_, '_, '_, '_, '_, L> {
     fn walk(&mut self, lower: &mut L, expression: ExprRef, steps: &[Step]) -> Result<(), L::Error> {
-        let Some(jsx) = self.jsx else {
-            return Err(
-                Unsupported::new(Span::default(), "inline walk of a synthesized root").into(),
-            );
+        let containers = match (self.containers, self.jsx) {
+            (Some(containers), _) => containers,
+            (None, Some(jsx)) => {
+                let callbacks = &self.state.plans.show_callbacks;
+                self.own.get_or_insert_with(|| jsx.containers(callbacks))
+            }
+            (None, None) => unreachable!("a synthesized root is met in its parent's output"),
         };
-        let containers = jsx.containers(&self.state.plans.show_callbacks);
         let Some(found) = containers.resolve(expression, steps) else {
-            return Err(Unsupported::new(jsx.span(), "output shape mismatch").into());
+            return Err(Unsupported::new(Span::default(), "output shape mismatch").into());
         };
+        self.state.inline += 1;
         self.state.walk_expression(lower, found, false);
+        self.state.inline -= 1;
         match self.state.error.take() {
             Some(error) => Err(error),
             None => Ok(()),
@@ -329,6 +337,7 @@ pub fn traverse<L: Lower>(
         captures: Vec::new(),
         class_method: false,
         wrapped_statements: FxHashSet::default(),
+        inline: 0,
         error: None,
     };
     Walker {
@@ -594,6 +603,8 @@ struct State<'p, L: Lower> {
     class_method: bool,
     /// SSR: the declarations a root's `this` capture arrow wraps a declarator of.
     wrapped_statements: FxHashSet<NodeId>,
+    /// How many inline walks ([`Inline`]) are under way.
+    inline: u32,
     error: Option<L::Error>,
 }
 
@@ -728,7 +739,12 @@ impl<'p, L: Lower> State<'p, L> {
         self.order.push(key);
         self.pending_roots.remove(&pending_key(self.plans, key));
         let shape = !self.plans.root(key).nested.is_empty();
-        let mut inline = InlineWalk { state: self, jsx };
+        let mut inline = InlineWalk {
+            state: self,
+            jsx,
+            containers,
+            own: None,
+        };
         let shape = match lower.lower(key, placement, shape, &mut inline) {
             Ok(shape) => shape,
             Err(error) => {
@@ -737,9 +753,12 @@ impl<'p, L: Lower> State<'p, L> {
             }
         };
         // A class property arrow's root takes the capture at once; any other root, with no
-        // function around it, wraps its value in it.
+        // function around it, wraps its value in it. A root lowered inline, in the middle of its
+        // parent, leaves it to the parent.
+        let inline = self.inline > 0;
         let wrapped = self.pending.is_some()
             && self.frames.is_empty()
+            && !inline
             && matches!(placement, Placement::InPlace | Placement::Hoisted);
         // SSR: legacy's walk of the capture's arrow around a module-level root meets a lowered
         // `<Show>`'s body and its fallback in an order the traversal does not replay (a
@@ -782,7 +801,7 @@ impl<'p, L: Lower> State<'p, L> {
         }
         match placement {
             Placement::ArrowBody => self.place(CapturePlacement::ArrowField(key)),
-            Placement::InPlace | Placement::Hoisted if self.frames.is_empty() => {
+            Placement::InPlace | Placement::Hoisted if self.frames.is_empty() && !inline => {
                 self.place(CapturePlacement::Wrap(key));
             }
             Placement::InPlace | Placement::Hoisted => {}

@@ -697,7 +697,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
             self.request("scope");
             let function = match shape {
                 Shape::Thunk | Shape::Condition { .. } => true,
-                Shape::Raw | Shape::Callee => insert.bare_function,
+                Shape::Raw | Shape::Callee | Shape::LoweredCallee => insert.bare_function,
             };
             if function {
                 crate::Scope::Function

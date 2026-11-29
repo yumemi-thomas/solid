@@ -418,6 +418,10 @@ pub enum Shape {
     Raw,
     Thunk,
     Callee,
+    /// Universal output: the value is a root with setup, lowered in place to an arrow called at
+    /// once before the hole is wrapped, and handed on as that arrow (Babel's zero-argument call
+    /// unwrapping of the lowered value).
+    LoweredCallee,
     Condition {
         condition: Condition,
         /// The hoisted memo's name, when the condition memoizes its test.
@@ -582,7 +586,6 @@ impl<'o> DomEmitter<'o> {
             imports,
             source,
             layout: Layout::default(),
-            nested: Vec::new(),
         };
         let mode = if self.universal {
             solid_plan::Mode::Universal
@@ -630,8 +633,6 @@ pub(crate) struct RootLowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) imports: &'n mut Imports,
     pub(crate) source: &'e str,
     pub(crate) layout: Layout<'p>,
-    /// The spans of the roots nested in the root being laid out.
-    pub(crate) nested: Vec<Span>,
 }
 
 impl Lower for RootLowering<'_, '_, '_, '_, '_> {
@@ -653,13 +654,6 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
         // Universal output lowers some of a root's nested roots while it lays the root out.
         let inline =
             (self.emitter.universal && !root.nested.is_empty()).then(|| lower::reborrow(inline));
-        if inline.is_some() {
-            self.nested = root
-                .nested
-                .iter()
-                .map(|&key| plans.root(key).span)
-                .collect();
-        }
         let laid_out = Lowering::new(self, inline).node(&root.node)?;
         let shape = if shape {
             shape::node(&laid_out)

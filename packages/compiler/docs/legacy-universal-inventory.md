@@ -747,3 +747,14 @@ static-value checks to `--facts` (§6).
   (a static attribute's value, a ref, a hole, a spread child) are refused when they hold a nested
   root, until slice 7. A spread element's refs take their place among its spread entries in
   source order.
+- **Slice 7 (as built):** the inline positions call `Inline::walk` at legacy's point (a static
+  attribute's value, including a handler and every value with `effectWrapper` off, and a static
+  `setProp` before a spread, as the attribute is reached; a ref before its `_ref$`; a hole before
+  its `_c$`; a spread child). The traversal resolves the expression against the root's containers
+  (cached per root; a `<Show>` body's are its parent's) and runs the transform walk with its live
+  state; a root lowered there does not take or place the `this` capture (`State::inline`), its
+  parent does. Two findings: a dynamic hole whose value is a root with setup is the arrow that
+  root lowered to (`Shape::LoweredCallee`: the lowered value is a zero-argument call, which
+  Babel unwraps; only the spans differ from a thunk), and a spread getter returning a root
+  hoists the root's setup into the getter. Refused: a nested root whose own tag spells `this`
+  (§1 item 4; the plan does not know which roots legacy lowers inline).

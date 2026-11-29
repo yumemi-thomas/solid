@@ -30,9 +30,9 @@ pub(crate) fn node(node: &NodeLayout<'_>) -> Shape {
     }
 }
 
-/// What a root that holds no other root needs to tell: whether it has setup.
-pub(crate) fn setup_only(node: &NodeLayout<'_>) -> Shape {
-    let has_setup = match node {
+/// Whether a node lowered on its own has setup statements.
+pub(crate) fn has_setup(node: &NodeLayout<'_>) -> bool {
+    match node {
         NodeLayout::Template(layout) => layout.has_setup(),
         NodeLayout::Native(layout) => layout.has_setup(),
         NodeLayout::Component(layout) => layout.plan.props.iter().any(|prop| {
@@ -45,9 +45,13 @@ pub(crate) fn setup_only(node: &NodeLayout<'_>) -> Shape {
             )
         }),
         NodeLayout::Fragment(_) => false,
-    };
+    }
+}
+
+/// What a root that holds no other root needs to tell: whether it has setup.
+pub(crate) fn setup_only(node: &NodeLayout<'_>) -> Shape {
     Shape {
-        setup: if has_setup {
+        setup: if has_setup(node) {
             vec![Stmt::Var(Out::none())]
         } else {
             Vec::new()
@@ -131,6 +135,8 @@ fn hole(insert: &InsertCall<'_>) -> Out {
         crate::Shape::Raw => Out::source(value),
         crate::Shape::Thunk => Out::returning(Out::source(value)),
         crate::Shape::Callee => Out::part(value, vec![Step::Callee]),
+        // The root in place: its arrow is the function.
+        crate::Shape::LoweredCallee => Out::source(value),
         crate::Shape::Condition {
             condition,
             memoized,
@@ -154,7 +160,9 @@ fn hole(insert: &InsertCall<'_>) -> Out {
 fn show_hole(ternary: &ShowTernary, shape: &crate::Shape) -> Out {
     match shape {
         crate::Shape::Raw => show_parts(ternary, None),
-        crate::Shape::Thunk | crate::Shape::Callee => Out::returning(show_parts(ternary, None)),
+        crate::Shape::Thunk | crate::Shape::Callee | crate::Shape::LoweredCallee => {
+            Out::returning(show_parts(ternary, None))
+        }
         crate::Shape::Condition {
             condition,
             memoized,

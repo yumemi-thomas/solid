@@ -736,7 +736,17 @@ next to `universal::build`): its declarations' props, then its calls (refs as th
 values, spread sources and running objects with their getters, holes as the DOM's, components and
 fragments in place), then its effect's getter. The roots nested in deferred positions (dynamic
 attributes, spread sources and props after the first spread, component props and children,
-fragment expressions) are then lowered by the deferred walk as in the DOM.
+fragment expressions) are then lowered by the deferred walk as in the DOM. The ones legacy lowers
+while it lowers their element (a static attribute's value, a ref, a hole, a spread child) are
+lowered through the `Inline` hook at that point of the layout: `Lowering` reaches the module's
+state through the `RootLowering` it lays out for (`Lowering::cx`), so it can hand that back to the
+traversal, which lowers the roots in the expression (and processes the functions in it) with its
+live state; the shape still lists the expression, and the deferred walk finds it done. A root
+lowered inline leaves the `this` capture to its parent (legacy's `finalize_root_capture` runs for
+the outer root only). A dynamic hole whose value is a root with setup is handed on as the arrow
+that root lowered to (`Shape::LoweredCallee`, Babel's zero-argument call unwrapping of the
+lowered value, spanned like the element). Refused: a nested root's own `this` tag (legacy captures
+it when it lowers the root inline).
 
 ## Passes
 

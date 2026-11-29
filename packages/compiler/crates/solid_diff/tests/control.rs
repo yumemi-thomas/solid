@@ -981,20 +981,15 @@ fn rebuilt_universal_transform_probes() {
         "universal-refs.tsx",
         "universal-spreads.tsx",
         "universal-nested-deferred.tsx",
+        "universal-nested-inline.tsx",
+        "universal-nested.tsx",
+        "universal-conditions-fragments.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
     for (probe, reason) in [
-        // A fragment in a hole is a root of its own, lowered inline.
-        (
-            "universal-conditions-fragments.tsx",
-            "universal nested root lowered inline",
-        ),
         ("universal-conditions-show.tsx", "universal Show hole"),
-        (
-            "universal-nested.tsx",
-            "universal nested root lowered inline",
-        ),
+        ("universal-this.tsx", "this as a nested root's own tag"),
         (
             "universal-conditions-deep.tsx",
             "fragment inside a condition branch",

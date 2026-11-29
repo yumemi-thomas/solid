@@ -16,8 +16,9 @@
 //! and for `prop:` attributes), text nodes (merged with folded expressions, named when the
 //! element has several children), nested elements, component and fragment children, and holes
 //! (`insert` with its anchor, conditions memoized on the lowered branches), and the roots nested
-//! in its deferred positions ([`shape`] describes where they end up). Refused: a nested root in a
-//! position legacy lowers inline, `children` attributes and `<Show>` holes.
+//! in it: lowered through the traversal's `Inline` hook where legacy lowers them in the middle of
+//! their element, by the deferred walk elsewhere ([`shape`] describes where they end up).
+//! Refused: `children` attributes and `<Show>` holes.
 
 use oxc_allocator::Vec as ArenaVec;
 use oxc_ast::ast::{
@@ -402,7 +403,7 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                 let value = folded_value(*source, fold.as_ref());
                 let dynamic = *dynamic && !*marked;
                 if !(effect && dynamic) {
-                    self.walk_inline(*source, *span)?;
+                    self.walk_inline(*source)?;
                 }
                 (name, *span, value, *span, dynamic, *called_function)
             }
@@ -417,7 +418,7 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                     unreachable!("a handler comes from source");
                 };
                 if !(effect && *dynamic) {
-                    self.walk_inline(source, *span)?;
+                    self.walk_inline(source)?;
                 }
                 let value = AttrValue::Source(source);
                 (name, *span, value, *span, *dynamic, handler.called_function)
@@ -426,7 +427,7 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                 let PlanExpr::Source(value) = reference.value else {
                     unreachable!("a ref comes from source");
                 };
-                self.walk_inline(value, reference.span)?;
+                self.walk_inline(value)?;
                 self.request("ref");
                 let ref_id =
                     (reference.kind != RefKind::Callable).then(|| self.cx.names.fresh("_ref$"));
@@ -598,7 +599,7 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                 });
             } else {
                 if let Some(source) = source {
-                    self.walk_inline(source, span)?;
+                    self.walk_inline(source)?;
                 }
                 writes.push(Call::SetProp {
                     element: id.to_owned(),
@@ -759,11 +760,15 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
         };
         // Legacy lowers the roots in a hole before it wraps it.
         if let HoleValue::Source(value) = value {
-            self.walk_inline(value, insert.span)?;
+            self.walk_inline(value)?;
         }
         self.request("insert");
         let shape = match &insert.hole {
             solid_plan::Hole::Raw => crate::Shape::Raw,
+            // Legacy wraps the hole's value as it lowered it.
+            solid_plan::Hole::Thunk if self.lowered_callee(&insert.value) => {
+                crate::Shape::LoweredCallee
+            }
             solid_plan::Hole::Thunk => crate::Shape::Thunk,
             solid_plan::Hole::Callee => crate::Shape::Callee,
             solid_plan::Hole::Condition(condition) => {
@@ -792,18 +797,41 @@ impl Lowering<'_, '_, '_, '_, '_, '_> {
     /// The transform walk over `value` (one of the root's expressions, spanned `span`) now: legacy
     /// lowers the roots in a static attribute's value, a ref, a hole and a spread child while it
     /// lowers their element.
-    fn walk_inline(&mut self, value: ExprRef, span: Span) -> Result<(), Refusal> {
-        let _ = value;
-        if self.inline.is_some()
-            && self
-                .cx
-                .nested
-                .iter()
-                .any(|nested| span.start <= nested.start && nested.end <= span.end)
-        {
-            return Err(Unsupported::new(span, "universal nested root lowered inline").into());
+    /// Whether a hole's value is a root lowered (inline, just now) to a zero-argument call: an
+    /// arrow called in place around its setup.
+    fn lowered_callee(&self, value: &PlanExpr) -> bool {
+        let PlanExpr::Source(value) = value else {
+            return false;
+        };
+        self.cx
+            .layout
+            .roots
+            .get(&solid_plan::RootKey::Jsx(value.0))
+            .is_some_and(lowered_call)
+    }
+
+    fn walk_inline(&mut self, value: ExprRef) -> Result<(), Refusal> {
+        match self.inline.as_deref_mut() {
+            Some(inline) => inline.walk(self.cx, value, &[]),
+            None => Ok(()),
         }
-        Ok(())
+    }
+}
+
+/// Whether a root lowered in place is a zero-argument call: an arrow called at once around its
+/// setup (a fragment is its one child's value).
+fn lowered_call(layout: &NodeLayout<'_>) -> bool {
+    match layout {
+        NodeLayout::Fragment(fragment) => match (
+            fragment.plan.children.as_slice(),
+            fragment.children.as_slice(),
+        ) {
+            ([solid_plan::FragmentChild::Node(_)], [child]) => lowered_call(child),
+            _ => false,
+        },
+        NodeLayout::Template(_) | NodeLayout::Native(_) | NodeLayout::Component(_) => {
+            shape::has_setup(layout)
+        }
     }
 }
 
@@ -1063,16 +1091,20 @@ fn spread_statement<'a>(
                             key,
                             value,
                             condition,
-                        } => {
-                            let value = sources.take(*value);
-                            let value = match condition {
-                                Some((condition, container)) => crate::build::condition_value(
+                        } => match condition {
+                            Some((condition, container)) => {
+                                let value = sources.take(*value);
+                                let value = crate::build::condition_value(
                                     ast, *container, value, condition, None, memo, &mut None,
-                                ),
-                                None => value,
-                            };
-                            getter(ast, *span, key, Vec::new(), value)
-                        }
+                                );
+                                getter(ast, *span, key, Vec::new(), value)
+                            }
+                            // A root returned there is lowered with its setup in the getter.
+                            None => {
+                                let (setup, value) = sources.take_returned(*value);
+                                getter(ast, *span, key, setup, value)
+                            }
+                        },
                     });
                 }
                 Expression::new_object_expression(*span, properties, ast)

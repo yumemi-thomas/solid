@@ -279,6 +279,18 @@ impl Builder<'_, '_> {
                 element.span,
                 "Show in an unexpected position",
             )),
+            // The universal transform captures a nested root's own `this` tag when it lowers
+            // the root inline, in the middle of its parent (inventory §1 item 4).
+            None if self.options.universal
+                && !self.stack.is_empty()
+                && self.owns_this()
+                && tag_spells_this(&element.opening_element.name) =>
+            {
+                Err(Unsupported::new(
+                    element.span,
+                    "this as a nested root's own tag",
+                ))
+            }
             // The root's own `this` tag stays when the root replaces its own `this`.
             None => self.node(element, self.owns_this()),
         }
@@ -2289,5 +2301,26 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
                 builder.children_expressions(&fragment.children);
             });
         }
+    }
+}
+
+/// Whether a tag is `this` or a member of it.
+fn tag_spells_this(name: &JSXElementName<'_>) -> bool {
+    fn object(object: &JSXMemberExpressionObject<'_>) -> bool {
+        match object {
+            JSXMemberExpressionObject::ThisExpression(_) => true,
+            JSXMemberExpressionObject::MemberExpression(member) => object_of(member),
+            JSXMemberExpressionObject::IdentifierReference(_) => false,
+        }
+    }
+    fn object_of(member: &JSXMemberExpression<'_>) -> bool {
+        object(&member.object)
+    }
+    match name {
+        JSXElementName::ThisExpression(_) => true,
+        JSXElementName::MemberExpression(member) => object_of(member),
+        JSXElementName::Identifier(_)
+        | JSXElementName::IdentifierReference(_)
+        | JSXElementName::NamespacedName(_) => false,
     }
 }

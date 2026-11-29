@@ -724,15 +724,19 @@ pub(crate) fn insert_statement<'a>(
             let (setup, value) = sources.take_returned(value);
             thunk_with(ast, insert.value_span, setup, value)
         }
-        (HoleValue::Source(value), Shape::Raw | Shape::Callee | Shape::Condition { .. }) => {
-            hole_value(ast, insert, sources.take(value), memo)
-        }
+        (
+            HoleValue::Source(value),
+            Shape::Raw | Shape::Callee | Shape::LoweredCallee | Shape::Condition { .. },
+        ) => hole_value(ast, insert, sources.take(value), memo),
         (HoleValue::Show(ternary), Shape::Thunk) => thunk(
             ast,
             insert.value_span,
             show_ternary(ast, ternary, memo, sources),
         ),
-        (HoleValue::Show(ternary), Shape::Raw | Shape::Callee | Shape::Condition { .. }) => {
+        (
+            HoleValue::Show(ternary),
+            Shape::Raw | Shape::Callee | Shape::LoweredCallee | Shape::Condition { .. },
+        ) => {
             let value = show_ternary(ast, ternary, memo, sources);
             hole_value(ast, insert, value, memo)
         }
@@ -797,7 +801,7 @@ fn hole_value<'a>(
     match &insert.shape {
         Shape::Raw => value,
         Shape::Thunk => unreachable!("taken as returned"),
-        Shape::Callee => {
+        Shape::Callee | Shape::LoweredCallee => {
             let Expression::CallExpression(call) = value else {
                 unreachable!("a callee hole is a call");
             };
