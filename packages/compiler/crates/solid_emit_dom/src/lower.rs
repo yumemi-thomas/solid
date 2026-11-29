@@ -2,13 +2,14 @@
 //! operations that set it up, allocating names in the order legacy does.
 
 use oxc_span::Span;
+use solid_kernel::Diagnostic;
 use solid_kernel::{Imports, Names};
 use solid_plan::{Element, Hole, Insert, InsertKind, PlanNode, Unsupported};
 
 use crate::html::*;
 use crate::{
-    Declaration, DeclarationInit, DomEmitter, EffectSlot, InsertCall, Label, Marker, Operation,
-    Refusal, RootLayout, Shape, Walk, helper_rank,
+    Declaration, DeclarationInit, DomEmitter, EffectSlot, InsertCall, Label, Marker, NodeInsert,
+    NodeLayout, Operation, Refusal, RootLayout, Shape, Template, Walk, helper_rank, register,
 };
 
 /// Where an element sits, for closing-tag omission.
@@ -53,14 +54,15 @@ impl TemplateHtml {
     }
 }
 
-/// The state of laying out one root.
-pub(crate) struct Lowering<'e, 'o, 'n, 't> {
+/// The state of laying out one template root, and the module-wide state every root shares.
+pub(crate) struct Lowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) emitter: &'e DomEmitter<'o>,
     pub(crate) names: &'n mut Names<'t>,
     pub(crate) imports: &'n mut Imports,
+    pub(crate) templates: &'n mut Vec<Template>,
     pub(crate) source: &'e str,
     pub(crate) declarations: Vec<Declaration>,
-    pub(crate) operations: Vec<Operation>,
+    pub(crate) operations: Vec<Operation<'p>>,
     /// The root's dynamic attribute bindings, for its one effect.
     pub(crate) effect_slots: Vec<EffectSlot>,
     /// Claim targets with a binding, claimed at the effect's tail.
@@ -74,18 +76,20 @@ pub(crate) struct Lowering<'e, 'o, 'n, 't> {
     dropped: usize,
 }
 
-impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
+impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) fn new(
         emitter: &'e DomEmitter<'o>,
         names: &'n mut Names<'t>,
         imports: &'n mut Imports,
         delegated_events: &'n mut Vec<String>,
+        templates: &'n mut Vec<Template>,
         source: &'e str,
     ) -> Self {
         Self {
             emitter,
             names,
             imports,
+            templates,
             source,
             declarations: Vec::new(),
             operations: Vec::new(),
@@ -104,11 +108,47 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
             .request(helper_rank(helper), module, helper, &format!("_${helper}"));
     }
 
-    /// Lays out a template root; returns its layout and markup.
-    pub(crate) fn root(
-        mut self,
-        element: &Element,
-    ) -> Result<(RootLayout, TemplateHtml, Option<&'static str>), Refusal> {
+    /// The memo helper, when `memoWrapper` is on.
+    pub(crate) fn request_memo(&mut self) {
+        let options = self.emitter.options;
+        if let Some(memo) = options.memo_wrapper {
+            self.imports.request(
+                helper_rank("memo"),
+                options.module_name,
+                memo,
+                &format!("_${memo}"),
+            );
+        }
+    }
+
+    /// A lowering for another template root, sharing this one's names, imports and templates.
+    pub(crate) fn fresh(&mut self) -> Lowering<'e, 'o, '_, 't, 'p> {
+        Lowering::new(
+            self.emitter,
+            self.names,
+            self.imports,
+            self.delegated_events,
+            self.templates,
+            self.source,
+        )
+    }
+
+    /// Lays out a node lowered in place: a template root, a component call or a fragment.
+    pub(crate) fn node(&mut self, node: &'p PlanNode) -> Result<NodeLayout<'p>, Refusal> {
+        match node {
+            PlanNode::Element(element) => self.fresh().root(element).map(NodeLayout::Template),
+            PlanNode::Component(component) => self
+                .component(component)
+                .map(|component| NodeLayout::Component(Box::new(component))),
+            PlanNode::Fragment(fragment) => self.fragment(fragment).map(NodeLayout::Fragment),
+            PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => {
+                unreachable!("not lowered on its own")
+            }
+        }
+    }
+
+    /// Lays out a template root and registers its template, after its children's.
+    pub(crate) fn root(mut self, element: &'p Element) -> Result<RootLayout<'p>, Refusal> {
         let tag = element.tag.as_str();
         let element_id = self.names.fresh("_el$");
         let wrapper = xml_wrapper(element);
@@ -137,17 +177,24 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
             template.html = format!("<{wrapper}>{}</{wrapper}>", template.html);
             template.closed = format!("<{wrapper}>{}</{wrapper}>", template.closed);
         }
-        let declarations = prune_unused_walks(self.declarations, &self.operations);
-        Ok((
-            RootLayout {
-                template: String::new(),
-                element: element_id,
-                declarations,
-                operations: self.operations,
-            },
+        let declarations = std::mem::take(&mut self.declarations);
+        let declarations = prune_unused_walks(declarations, &self.operations);
+        let flag = if wrapper.is_some() {
+            Some(2)
+        } else if needs_import_node(element) {
+            Some(1)
+        } else {
+            None
+        };
+        self.request("template");
+        let template = register(self.templates, self.names, template, flag, element.span);
+        Ok(RootLayout {
+            span: element.span,
             template,
-            wrapper,
-        ))
+            element: element_id,
+            declarations,
+            operations: self.operations,
+        })
     }
 
     /// The custom-element owner context, right after the attribute operations.
@@ -165,7 +212,7 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
     /// walks to the nodes that need one, and an `insert` per hole.
     fn children(
         &mut self,
-        element: &Element,
+        element: &'p Element,
         element_id: &str,
         context: &CloseContext,
         template: &mut TemplateHtml,
@@ -180,7 +227,7 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
 
     fn children_inner(
         &mut self,
-        element: &Element,
+        element: &'p Element,
         element_id: &str,
         context: &CloseContext,
         template: &mut TemplateHtml,
@@ -299,8 +346,37 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
                         node_index += 1;
                     }
                 }
-                PlanNode::Component(_) | PlanNode::Fragment(_) | PlanNode::Foreign(_) => {
-                    return Err(Unsupported::new(element.span, "component child").into());
+                PlanNode::Component(component) => {
+                    in_text_run = false;
+                    self.request("insert");
+                    // The component lowers before its marker is decided, so its names come first.
+                    let node = self.component(component)?;
+                    let marker = self.slot_marker(
+                        children,
+                        index,
+                        index + 1,
+                        per_slot,
+                        element,
+                        element_id,
+                        &mut node_index,
+                        template,
+                    );
+                    self.operations.push(Operation::InsertNode(NodeInsert {
+                        span: element.span,
+                        parent: element_id.to_owned(),
+                        node: NodeLayout::Component(Box::new(node)),
+                        marker,
+                    }));
+                }
+                PlanNode::Fragment(fragment) => {
+                    return Err(Refusal::Error(Diagnostic::error(
+                        "solid/fragment-child",
+                        fragment.span,
+                        "Fragments and spread children are not implemented yet",
+                    )));
+                }
+                PlanNode::Foreign(_) => {
+                    return Err(Unsupported::new(element.span, "foreign child").into());
                 }
             }
             index += 1;
@@ -446,14 +522,7 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
             Hole::Thunk => Shape::Thunk,
             Hole::Callee => Shape::Callee,
             Hole::Condition(condition) => {
-                if let Some(memo) = options.memo_wrapper {
-                    self.imports.request(
-                        helper_rank("memo"),
-                        options.module_name,
-                        memo,
-                        &format!("_${memo}"),
-                    );
-                }
+                self.request_memo();
                 let memoized = condition.memoizes().then(|| self.names.fresh("_c$"));
                 Shape::Condition {
                     condition: condition.clone(),
@@ -488,7 +557,7 @@ impl<'e, 'o, 'n, 't> Lowering<'e, 'o, 'n, 't> {
     /// children's.
     fn dynamic_element(
         &mut self,
-        element: &Element,
+        element: &'p Element,
         context: &CloseContext,
         parent_id: &str,
         node_index: usize,
@@ -638,7 +707,7 @@ fn detect_expressions(emitter: &DomEmitter<'_>, children: &[PlanNode], index: us
 /// back, so a walk that only fed a dropped one goes too). Longer walks always stay.
 fn prune_unused_walks(
     declarations: Vec<Declaration>,
-    operations: &[Operation],
+    operations: &[Operation<'_>],
 ) -> Vec<Declaration> {
     let mut read: Vec<&str> = Vec::new();
     for operation in operations {
@@ -648,9 +717,10 @@ fn prune_unused_walks(
             | Operation::Write(crate::WriteCall { element, .. })
             | Operation::Event(crate::EventCall { element, .. })
             | Operation::Ref(crate::RefCall { element, .. }) => read.push(element),
-            Operation::Insert(call) => {
-                read.push(&call.parent);
-                if let Some(Marker::Node(name)) = &call.marker {
+            Operation::Insert(InsertCall { parent, marker, .. })
+            | Operation::InsertNode(NodeInsert { parent, marker, .. }) => {
+                read.push(parent);
+                if let Some(Marker::Node(name)) = marker {
                     read.push(name);
                 }
             }

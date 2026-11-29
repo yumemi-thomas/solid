@@ -135,7 +135,10 @@ fn main() -> ExitCode {
             .filter(|input| task.applies_to(input))
             .collect();
         let (handled, fallback): (Vec<_>, Vec<_>) = applicable.into_iter().partition(|input| {
-            solid_diff::rebuild_coverage(task, input) == Some(solid_diff::Coverage::Templates)
+            matches!(
+                solid_diff::rebuild_coverage(task, input),
+                Some(solid_diff::Coverage::Templates | solid_diff::Coverage::Components)
+            )
         });
         let time = |compiler: &dyn Compiler, inputs: &[&solid_diff::Input]| {
             let mut best = f64::INFINITY;
@@ -150,7 +153,10 @@ fn main() -> ExitCode {
         };
         println!("{}: best of 15 single-threaded runs", task.name);
         for (label, set) in [
-            ("compiled by the rebuild, with templates", &handled),
+            (
+                "compiled by the rebuild, with templates or components",
+                &handled,
+            ),
             ("falling back to legacy", &fallback),
         ] {
             let bytes: usize = set.iter().map(|input| input.source.len()).sum();
@@ -172,13 +178,13 @@ fn main() -> ExitCode {
             "rebuilt `transform`: inputs compiled by the rebuild (the rest fall back to legacy)"
         );
         println!(
-            "{:<36} {:>7} {:>9} {:>11} {:>7}",
-            "task", "inputs", "templates", "no template", "share"
+            "{:<36} {:>7} {:>9} {:>10} {:>11} {:>7}",
+            "task", "inputs", "templates", "components", "neither", "share"
         );
-        for (task, total, templates, plain) in coverage(&inputs, &tasks, threads) {
+        for (task, total, templates, components, plain) in coverage(&inputs, &tasks, threads) {
             println!(
-                "{task:<36} {total:>7} {templates:>9} {plain:>11} {:>6.1}%",
-                100.0 * (templates + plain) as f64 / total.max(1) as f64
+                "{task:<36} {total:>7} {templates:>9} {components:>10} {plain:>11} {:>6.1}%",
+                100.0 * (templates + components + plain) as f64 / total.max(1) as f64
             );
         }
         // Why `jsx/dom` falls back: the first unported construct of each module.
@@ -262,10 +268,10 @@ fn main() -> ExitCode {
     let dom = coverage(&inputs, &tasks, threads)
         .into_iter()
         .find(|(task, ..)| task == "jsx/dom");
-    if let Some((_, total, templates, plain)) = dom {
+    if let Some((_, total, templates, components, plain)) = dom {
         println!(
-            "rebuilt transform (jsx/dom): {} of {total} inputs, {templates} with templates (--coverage for every task)",
-            templates + plain
+            "rebuilt transform (jsx/dom): {} of {total} inputs, {templates} with templates, {components} with components only (--coverage for every task)",
+            templates + components + plain
         );
     }
     for difference in report.differences.iter().take(show) {

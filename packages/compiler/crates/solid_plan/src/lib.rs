@@ -15,6 +15,7 @@ use rustc_hash::FxHashMap;
 pub use solid_semantic::StaticValue;
 
 mod build;
+mod component;
 pub mod confident;
 mod order;
 mod precheck;
@@ -26,9 +27,14 @@ pub use precheck::precheck;
 
 /// Options that change what a root means (not how a mode prints it).
 #[derive(Clone, Debug, Default)]
-pub struct PlanOptions {
+pub struct PlanOptions<'o> {
     /// Memoize the tests of conditional holes (`wrapConditionals`).
     pub wrap_conditionals: bool,
+    /// The components imported from the runtime when no binding shadows them (`builtIns`).
+    pub built_ins: &'o [String],
+    /// `<Show>` is rewritten to the ternary it renders before the transform (`lowerShow`, with
+    /// `wrapConditionals` and a memo wrapper): the module the runtime is imported from.
+    pub lower_show: Option<&'o str>,
 }
 
 /// Why a module is outside what the rebuild handles: the first construct met that it does not
@@ -122,7 +128,7 @@ pub enum PlanNode {
     /// JSX text, whitespace-trimmed as JSX trims it, entities as written.
     Text(String),
     Insert(Insert),
-    Fragment(Vec<PlanNode>),
+    Fragment(Fragment),
     /// Another renderer's element, left for it to lower.
     Foreign(NodeId),
 }
@@ -291,31 +297,143 @@ pub struct Spread {
 pub struct Component {
     pub node: NodeId,
     pub span: Span,
+    /// The opening element's span: where `sourceNames.locations` points.
+    pub opening_span: Span,
     pub callee: Callee,
+    /// The tag as written (`Home`, `Ui.Button`, `this.Row`), for `sourceNames.components`.
+    pub label: String,
+    /// In source order, children last.
     pub props: Vec<PropEntry>,
-    pub children: ComponentChildren,
+    /// The JSX children, empty text and empty containers dropped.
+    pub children: Vec<ComponentChild>,
+    /// The first JSX child's span (whitespace text included), which an array of several children
+    /// carries.
+    pub children_span: Span,
 }
 
+/// What a component tag calls.
 #[derive(Debug)]
 pub enum Callee {
     /// An unshadowed built-in, imported from the runtime.
     BuiltIn(String),
-    /// The tag as written.
-    Source(ExprRef),
+    /// An identifier tag as written.
+    Identifier(String),
+    /// `object.property` (a property that is not an identifier is read with a string key).
+    Member {
+        object: Box<Callee>,
+        property: String,
+        span: Span,
+    },
+    /// `this`, in the root's own tag (anywhere else it is captured).
+    This(Span),
 }
 
+/// One component prop. Every entry carries its attribute's span.
 #[derive(Debug)]
 pub enum PropEntry {
-    Static { name: String, value: PlanExpr },
-    Getter { name: String, value: PlanExpr },
-    Spread { value: PlanExpr, dynamic: bool },
+    /// Written without a value: `name: true`.
+    Bare { name: String, span: Span },
+    /// A string, entities decoded; `value_span` is the literal's.
+    Text {
+        name: String,
+        span: Span,
+        value: String,
+        value_span: Span,
+    },
+    /// An expression container's value.
+    Value {
+        name: String,
+        span: Span,
+        value: ExprRef,
+        form: PropForm,
+    },
+    /// `{...value}`: flushes the props written so far into their own object.
+    Spread {
+        value: ExprRef,
+        span: Span,
+        /// Read through `() => value`, which forces `mergeProps`.
+        dynamic: bool,
+    },
+    /// `ref`: the container's expression, written without its TypeScript wrappers.
+    Ref {
+        span: Span,
+        value: ExprRef,
+        kind: ComponentRef,
+    },
+}
+
+/// How a prop's expression is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PropForm {
+    /// `name: value` (it reads nothing reactive).
+    Static,
+    /// `get name() { return value; }`.
+    Getter,
+    /// A getter returning the condition with its tests memoized inline (`wrapConditionals`).
+    Condition(Condition),
+    /// A getter whose body is the statements of a zero-argument arrow called in place.
+    InlinedCall,
+}
+
+/// How a component `ref` applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComponentRef {
+    /// A constant, function or array: passed as it is.
+    Direct,
+    /// A call, evaluated once in the component's setup: `ref(r$) { typeof … && applyRef }`.
+    Call,
+    /// An assignable target: `ref(r$) { var _ref$ = v; … ? applyRef : v = r$ }`.
+    Assignable,
+}
+
+/// One child of a component.
+#[derive(Debug)]
+pub enum ComponentChild {
+    /// JSX text, trimmed and with HTML entities decoded.
+    Text { value: String, span: Span },
+    /// An expression container: `span` is the container's.
+    Expression {
+        value: ExprRef,
+        span: Span,
+        /// Reads something reactive, JSX tags included.
+        dynamic: bool,
+        /// A dynamic condition with its tests memoized inline (`wrapConditionals`).
+        condition: Option<Condition>,
+    },
+    /// `{...value}`.
+    Spread { value: ExprRef, dynamic: bool },
+    /// An element, component or fragment, lowered in place.
+    Node(PlanNode),
 }
 
 #[derive(Debug)]
-pub enum ComponentChildren {
-    None,
-    One(Box<PlanNode>),
-    Many(Vec<PlanNode>),
+pub struct Fragment {
+    pub span: Span,
+    /// The first JSX child's span (whitespace text included), which an array carries.
+    pub array_span: Span,
+    pub children: Vec<FragmentChild>,
+}
+
+/// One child of a fragment.
+#[derive(Debug)]
+pub enum FragmentChild {
+    /// JSX text, trimmed and with HTML entities decoded.
+    Text { value: String, span: Span },
+    /// An expression container (`span`): as written when it reads nothing reactive, else behind
+    /// `memo` in the hole shape given.
+    Expression {
+        value: ExprRef,
+        span: Span,
+        hole: Option<Hole>,
+    },
+    /// `{...value}`: behind `memo(() => value)` when dynamic.
+    Spread {
+        value: ExprRef,
+        span: Span,
+        dynamic: bool,
+    },
+    /// An element, component or fragment, lowered in place.
+    Node(PlanNode),
 }
 
 #[derive(Debug)]

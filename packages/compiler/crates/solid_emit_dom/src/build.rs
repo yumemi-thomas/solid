@@ -7,26 +7,28 @@
 use oxc_allocator::{Box as ArenaBox, CloneIn, GetAllocator, TakeIn, Vec as ArenaVec};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::{VisitMut, walk_mut};
+use oxc_ast_visit::VisitMut;
 use oxc_span::{SPAN, Span};
 use oxc_str::{Ident, Str};
 use oxc_syntax::node::NodeId;
 use rustc_hash::FxHashMap;
 use solid_kernel::Imports;
-use solid_plan::{Condition, Root};
+use solid_plan::Condition;
 
 use crate::attrs::numbered_id;
+use crate::build_component::{build_component, build_fragment};
 use crate::{
     AttrValue, Declaration, DeclarationInit, EffectCall, EventCall, EventForm, InsertCall, Label,
-    Layout, Marker, Operation, RefCall, RootLayout, Shape, WriteShape,
+    Layout, Marker, NodeInsert, NodeLayout, Operation, RefCall, RootLayout, Shape, WriteShape,
 };
 use solid_plan::{Confident, RefKind};
 
 /// A root's hole expressions, moved out of its JSX, by node.
 pub type Sources<'a> = FxHashMap<NodeId, Expression<'a>>;
 
-/// Moves every expression of a root's containers and spread children out of its JSX.
-pub fn take_sources<'a>(element: &mut JSXElement<'a>, ast: &AstBuilder<'a>) -> Sources<'a> {
+/// Moves every expression of a root's containers, spread children and spread attributes out of
+/// its JSX (an element or a fragment).
+pub fn take_sources<'a>(root: &mut Expression<'a>, ast: &AstBuilder<'a>) -> Sources<'a> {
     struct Take<'a, 'b> {
         ast: &'b AstBuilder<'a>,
         sources: Sources<'a>,
@@ -44,20 +46,24 @@ pub fn take_sources<'a>(element: &mut JSXElement<'a>, ast: &AstBuilder<'a>) -> S
             self.sources
                 .insert(node, spread.expression.take_in(self.ast));
         }
+        fn visit_jsx_spread_attribute(&mut self, spread: &mut JSXSpreadAttribute<'a>) {
+            let node = spread.argument.node_id();
+            self.sources.insert(node, spread.argument.take_in(self.ast));
+        }
     }
     let mut take = Take {
         ast,
         sources: FxHashMap::default(),
     };
-    walk_mut::walk_jsx_element(&mut take, element);
+    take.visit_expression(root);
     take.sources
 }
 
-fn identifier<'a>(ast: &AstBuilder<'a>, span: Span, name: &str) -> Expression<'a> {
+pub(crate) fn identifier<'a>(ast: &AstBuilder<'a>, span: Span, name: &str) -> Expression<'a> {
     Expression::new_identifier(span, Ident::from_str_in(name, ast), ast)
 }
 
-fn call<'a>(
+pub(crate) fn call<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     callee: Expression<'a>,
@@ -66,7 +72,7 @@ fn call<'a>(
     Expression::new_call_expression(span, callee, None, arguments, false, ast)
 }
 
-fn member<'a>(
+pub(crate) fn member<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     object: Expression<'a>,
@@ -81,7 +87,7 @@ fn member<'a>(
     )
 }
 
-fn var_statement<'a>(
+pub(crate) fn var_statement<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     name: &str,
@@ -104,16 +110,60 @@ fn var_statement<'a>(
     ))
 }
 
-/// A root's value and the setup statements that must run first: `_tmpl$()` alone, or
-/// `var _el$ = _tmpl$();`, its walks and its operations, with `_el$` as the value.
-pub fn build_root<'a>(
+/// A node's value, the setup statements that must run before it, and the span an arrow called
+/// in place around them carries.
+pub struct Built<'a> {
+    pub value: Expression<'a>,
+    pub setup: Vec<Statement<'a>>,
+    pub span: Span,
+}
+
+impl<'a> Built<'a> {
+    pub(crate) fn value(value: Expression<'a>, span: Span) -> Self {
+        Self {
+            value,
+            setup: Vec::new(),
+            span,
+        }
+    }
+
+    /// The value with its setup in an arrow called at once, as a node lowered in an expression.
+    pub fn in_place(self, ast: &AstBuilder<'a>) -> Expression<'a> {
+        if self.setup.is_empty() {
+            self.value
+        } else {
+            iife(ast, self.span, self.setup, self.value)
+        }
+    }
+}
+
+/// Builds a node lowered in place: a template root, a component call or a fragment (whose
+/// children carry their own setup, so it has none).
+pub fn build_node<'a>(
     ast: &AstBuilder<'a>,
-    root: &Root,
-    layout: &RootLayout,
+    node: &NodeLayout<'_>,
     memo: Option<&str>,
     sources: &mut Sources<'a>,
-) -> (Expression<'a>, Vec<Statement<'a>>) {
-    let span = root.span;
+) -> Built<'a> {
+    match node {
+        NodeLayout::Template(layout) => build_template(ast, layout, memo, sources),
+        NodeLayout::Component(layout) => build_component(ast, layout, memo, sources),
+        NodeLayout::Fragment(layout) => {
+            let value = build_fragment(ast, layout, memo, sources).in_place(ast);
+            Built::value(value, layout.plan.span)
+        }
+    }
+}
+
+/// A template root's value and the setup statements that must run first: `_tmpl$()` alone, or
+/// `var _el$ = _tmpl$();`, its walks and its operations, with `_el$` as the value.
+fn build_template<'a>(
+    ast: &AstBuilder<'a>,
+    layout: &RootLayout<'_>,
+    memo: Option<&str>,
+    sources: &mut Sources<'a>,
+) -> Built<'a> {
+    let span = layout.span;
     let template = call(
         ast,
         span,
@@ -121,7 +171,7 @@ pub fn build_root<'a>(
         ArenaVec::new_in(ast),
     );
     if !layout.has_setup() {
-        return (template, Vec::new());
+        return Built::value(template, span);
     }
     let element = &layout.element;
     let mut setup = Vec::with_capacity(1 + layout.declarations.len() + layout.operations.len());
@@ -167,6 +217,7 @@ pub fn build_root<'a>(
                 Statement::new_expression_statement(span, assignment, ast)
             }
             Operation::Insert(insert) => insert_statement(ast, insert, memo, sources),
+            Operation::InsertNode(insert) => node_insert_statement(ast, insert, memo, sources),
             Operation::Write(write) => {
                 let value = attr_value(ast, write.span, &write.value, sources);
                 let element = identifier(ast, write.span, &write.element);
@@ -185,7 +236,11 @@ pub fn build_root<'a>(
             Operation::Effect(effect) => effect_statement(ast, effect, sources),
         });
     }
-    (identifier(ast, span, element), setup)
+    Built {
+        value: identifier(ast, span, element),
+        setup,
+        span,
+    }
 }
 
 fn walk_statement<'a>(ast: &AstBuilder<'a>, declaration: &Declaration) -> Statement<'a> {
@@ -209,6 +264,29 @@ fn walk_statement<'a>(ast: &AstBuilder<'a>, declaration: &Declaration) -> Statem
         lookup = member(ast, walk.span, lookup, "nextSibling");
     }
     var_statement(ast, declaration.span, &declaration.name, lookup)
+}
+
+/// `_$insert(parent, value, marker)` for a component child.
+fn node_insert_statement<'a>(
+    ast: &AstBuilder<'a>,
+    insert: &NodeInsert<'_>,
+    memo: Option<&str>,
+    sources: &mut Sources<'a>,
+) -> Statement<'a> {
+    let span = insert.span;
+    let value = build_node(ast, &insert.node, memo, sources).in_place(ast);
+    let mut arguments = ArenaVec::with_capacity_in(3, ast);
+    arguments.push(Argument::from(identifier(ast, span, &insert.parent)));
+    arguments.push(Argument::from(value));
+    match &insert.marker {
+        Some(Marker::Node(name)) => arguments.push(Argument::from(identifier(ast, span, name))),
+        Some(Marker::Null) => {
+            arguments.push(Argument::from(Expression::new_null_literal(span, ast)));
+        }
+        None => {}
+    }
+    let call = call(ast, span, identifier(ast, span, "_$insert"), arguments);
+    Statement::new_expression_statement(span, call, ast)
 }
 
 fn insert_statement<'a>(
@@ -304,7 +382,7 @@ fn hole_value<'a>(
 
 /// Babel's `transformCondition` on a hole's value. `hoist` names the memo of an outermost test;
 /// nested tests are memoized inline.
-fn condition_value<'a, 'n>(
+pub(crate) fn condition_value<'a, 'n>(
     ast: &AstBuilder<'a>,
     span: Span,
     value: Expression<'a>,
@@ -411,7 +489,7 @@ fn test_call<'a, 'n>(
 }
 
 /// `memo(() => { return value; })`, or the bare thunk when `memoWrapper` is off.
-fn memo_thunk<'a>(
+pub(crate) fn memo_thunk<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     value: Expression<'a>,
@@ -429,7 +507,11 @@ fn memo_thunk<'a>(
     }
 }
 
-fn not_not<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>) -> Expression<'a> {
+pub(crate) fn not_not<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    value: Expression<'a>,
+) -> Expression<'a> {
     let inner = Expression::new_unary_expression(span, UnaryOperator::LogicalNot, value, ast);
     Expression::new_unary_expression(span, UnaryOperator::LogicalNot, inner, ast)
 }
@@ -458,7 +540,7 @@ fn arrow<'a>(
 }
 
 /// `() => { return value; }`, every node spanned `span`.
-fn thunk<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>) -> Expression<'a> {
+pub(crate) fn thunk<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>) -> Expression<'a> {
     arrow(ast, span, return_body(ast, span, Vec::new(), value))
 }
 
@@ -490,7 +572,7 @@ pub fn iife<'a>(
 pub fn build_prelude<'a>(
     ast: &AstBuilder<'a>,
     imports: &Imports,
-    layout: &Layout,
+    layout: &Layout<'_>,
 ) -> Vec<Statement<'a>> {
     let span = Span::new(0, 0);
     let mut statements = Vec::with_capacity(layout.templates.len() + 4);
@@ -563,7 +645,7 @@ pub fn build_prelude<'a>(
 }
 
 /// `{ name, loc }` for `sourceNames.bindings`.
-fn label_object<'a>(ast: &AstBuilder<'a>, span: Span, label: &Label) -> Expression<'a> {
+pub(crate) fn label_object<'a>(ast: &AstBuilder<'a>, span: Span, label: &Label) -> Expression<'a> {
     let mut properties = ArenaVec::with_capacity_in(2, ast);
     properties.push(string_property(ast, span, "name", &label.name));
     if let Some(loc) = &label.loc {
@@ -572,11 +654,11 @@ fn label_object<'a>(ast: &AstBuilder<'a>, span: Span, label: &Label) -> Expressi
     Expression::new_object_expression(span, properties, ast)
 }
 
-fn string<'a>(ast: &AstBuilder<'a>, span: Span, value: &str) -> Expression<'a> {
+pub(crate) fn string<'a>(ast: &AstBuilder<'a>, span: Span, value: &str) -> Expression<'a> {
     Expression::new_string_literal(span, Str::from_str_in(value, ast), None, ast)
 }
 
-fn take<'a>(sources: &mut Sources<'a>, value: solid_plan::ExprRef) -> Expression<'a> {
+pub(crate) fn take<'a>(sources: &mut Sources<'a>, value: solid_plan::ExprRef) -> Expression<'a> {
     sources
         .remove(&value.0)
         .expect("every runtime value was taken from the root")
@@ -605,7 +687,7 @@ fn attr_value<'a>(
     }
 }
 
-fn call_named<'a>(
+pub(crate) fn call_named<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     callee: &str,
@@ -763,7 +845,7 @@ fn strict<'a>(
     call_named(ast, span, "_$strictHandler", vec![thunk])
 }
 
-fn parameter<'a>(
+pub(crate) fn parameter<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     pattern: BindingPattern<'a>,
@@ -782,7 +864,11 @@ fn parameter<'a>(
     )
 }
 
-fn named_pattern<'a>(ast: &AstBuilder<'a>, span: Span, name: &str) -> BindingPattern<'a> {
+pub(crate) fn named_pattern<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    name: &str,
+) -> BindingPattern<'a> {
     BindingPattern::new_binding_identifier(span, Ident::from_str_in(name, ast), ast)
 }
 
@@ -918,7 +1004,7 @@ fn element_expression(element: ArrayExpressionElement<'_>) -> Option<Expression<
         .then(|| element.into_expression())
 }
 
-fn call_with<'a>(
+pub(crate) fn call_with<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     callee: Expression<'a>,
@@ -996,7 +1082,7 @@ fn ref_statements<'a>(
 
 /// `target = element` for an assignable ref, guarded when the member is optional.
 #[allow(clippy::wildcard_enum_match_arm)]
-fn assignment_fallback<'a>(
+pub(crate) fn assignment_fallback<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     value: &Expression<'a>,
@@ -1041,6 +1127,25 @@ fn assignment_fallback<'a>(
             AssignmentTarget::ComputedMemberExpression(member.clone_in(allocator)),
             element,
         ),
+        // `ref={a?.b}` on a component: `!!a && (a.b = r$)`.
+        Expression::ChainExpression(chain) => {
+            let ChainElement::StaticMemberExpression(member) = &chain.expression else {
+                unreachable!("planned only for an optional member");
+            };
+            let Expression::Identifier(object) = &member.object else {
+                unreachable!("planned only with an identifier object");
+            };
+            let test = not_not(ast, span, identifier(ast, span, &object.name));
+            let mut target = member.clone_in(allocator);
+            target.optional = false;
+            let assignment = assign(
+                ast,
+                span,
+                AssignmentTarget::StaticMemberExpression(target),
+                element,
+            );
+            Expression::new_logical_expression(span, test, LogicalOperator::And, assignment, ast)
+        }
         _ => unreachable!("planned as assignable"),
     }
 }
@@ -1281,7 +1386,10 @@ fn wrap_for_effect<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>) 
 }
 
 /// `_$delegateEvents([...])`, appended to the module when an event is delegated.
-pub fn build_delegate_events<'a>(ast: &AstBuilder<'a>, layout: &Layout) -> Option<Statement<'a>> {
+pub fn build_delegate_events<'a>(
+    ast: &AstBuilder<'a>,
+    layout: &Layout<'_>,
+) -> Option<Statement<'a>> {
     if layout.delegated_events.is_empty() {
         return None;
     }

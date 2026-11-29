@@ -1536,6 +1536,7 @@ dependencies = [
  "oxc_span 0.160.0",
  "oxc_syntax 0.160.0",
  "rustc-hash",
+ "solid_compile",
  "solid_kernel",
  "solid_legacy",
  "solid_plan",
@@ -1620,6 +1621,7 @@ dependencies = [
 name = "solid_plan"
 version = "0.0.0"
 dependencies = [
+ "htmlize",
  "oxc_allocator 0.160.0",
  "oxc_ast 0.160.0",
  "oxc_ast_visit 0.160.0",

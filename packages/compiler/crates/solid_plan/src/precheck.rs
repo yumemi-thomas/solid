@@ -1,7 +1,8 @@
 //! A syntactic pass that finds, before any analysis, the constructs [`build`](crate::build)
-//! rejects whatever the facts say: components, fragments, spread attributes, JSX nested in an
-//! expression, object attribute values, the root's `this`, and the positions legacy reaches out
-//! of source order. A module that holds one costs a parse and this walk, not an analysis.
+//! rejects whatever the facts say: spread and object attributes on native elements, JSX nested
+//! in an expression or an attribute value, the root's `this` (in an expression or a nested tag),
+//! the tags `lowerShow` may rewrite, coverage pragmas, and the positions legacy reaches out of
+//! source order. A module that holds one costs a parse and this walk, not an analysis.
 //!
 //! It only ever rejects what the builder rejects too (the builder checks everything again), so
 //! it changes no outcome, only how fast the refusal comes.
@@ -11,54 +12,62 @@ use oxc_ast_visit::Visit;
 use oxc_span::GetSpan;
 use solid_syntax::Module;
 
-use crate::Unsupported;
+use crate::component::{has_coverage_pragma, is_component_tag, show_tags};
+use crate::{PlanOptions, Unsupported};
 
 /// The first construct the builder will reject on syntax alone.
-pub fn precheck(module: &Module<'_>) -> Result<(), Unsupported> {
-    let mut check = Precheck(None);
+pub fn precheck(module: &Module<'_>, options: &PlanOptions<'_>) -> Result<(), Unsupported> {
+    let mut check = Precheck {
+        source: module.source(),
+        show_tags: show_tags(module, options),
+        found: None,
+    };
     check.visit_program(&module.program);
-    match check.0 {
+    match check.found {
         Some(unsupported) => Err(unsupported),
         None => Ok(()),
     }
 }
 
-struct Precheck(Option<Unsupported>);
+struct Precheck<'m> {
+    source: &'m str,
+    show_tags: Vec<&'m str>,
+    found: Option<Unsupported>,
+}
 
-impl Precheck {
+impl Precheck<'_> {
     fn fail(&mut self, span: oxc_span::Span, reason: &'static str) {
-        if self.0.is_none() {
-            self.0 = Some(Unsupported::new(span, reason));
+        if self.found.is_none() {
+            self.found = Some(Unsupported::new(span, reason));
         }
     }
 
-    /// The structural checks of `Builder::element`.
-    fn element(&mut self, element: &JSXElement<'_>) {
-        if self.0.is_some() {
+    /// The structural checks of `Builder::element` and `Builder::component`.
+    fn element(&mut self, element: &JSXElement<'_>, root: bool) {
+        if self.found.is_some() {
             return;
         }
         let name = &element.opening_element.name;
-        let component = match name {
-            JSXElementName::Identifier(_) | JSXElementName::NamespacedName(_) => false,
-            JSXElementName::IdentifierReference(identifier) => identifier
-                .name
-                .chars()
-                .next()
-                .is_some_and(|first| first.is_ascii_uppercase() || first == '_' || first == '$'),
-            JSXElementName::MemberExpression(_) | JSXElementName::ThisExpression(_) => true,
-        };
+        let component = is_component_tag(name);
         if component {
-            return self.fail(name.span(), "component");
+            self.tag(name, root);
         }
         for item in &element.opening_element.attributes {
-            let JSXAttributeItem::Attribute(attribute) = item else {
-                return self.fail(item.span(), "spread attribute");
+            let attribute = match item {
+                JSXAttributeItem::Attribute(attribute) => attribute,
+                JSXAttributeItem::SpreadAttribute(spread) => {
+                    if !component {
+                        return self.fail(item.span(), "spread attribute");
+                    }
+                    self.expression(&spread.argument, spread.span);
+                    continue;
+                }
             };
             match &attribute.value {
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
                     if let Some(expression) = container.expression.as_expression() {
                         self.expression(expression, container.span);
-                        if matches!(expression, Expression::ObjectExpression(_)) {
+                        if !component && matches!(expression, Expression::ObjectExpression(_)) {
                             self.fail(expression.span(), "object attribute");
                         }
                     }
@@ -69,13 +78,54 @@ impl Precheck {
                 Some(JSXAttributeValue::StringLiteral(_)) | None => {}
             }
         }
-        for child in &element.children {
+        self.children(&element.children);
+    }
+
+    /// `Builder::callee`: the tags it refuses.
+    fn tag(&mut self, name: &JSXElementName<'_>, root: bool) {
+        match name {
+            JSXElementName::IdentifierReference(identifier) => {
+                if self.show_tags.contains(&identifier.name.as_str()) {
+                    self.fail(identifier.span, "Show lowering");
+                }
+            }
+            JSXElementName::MemberExpression(member) => {
+                let mut member = member;
+                loop {
+                    match &member.object {
+                        JSXMemberExpressionObject::MemberExpression(inner) => member = inner,
+                        JSXMemberExpressionObject::ThisExpression(this) => {
+                            if !root {
+                                self.fail(this.span, "this in a root");
+                            }
+                            break;
+                        }
+                        JSXMemberExpressionObject::IdentifierReference(_) => break,
+                    }
+                }
+            }
+            JSXElementName::ThisExpression(this) => {
+                if !root {
+                    self.fail(this.span, "this in a root");
+                }
+            }
+            JSXElementName::Identifier(_) | JSXElementName::NamespacedName(_) => {}
+        }
+    }
+
+    fn children(&mut self, children: &[JSXChild<'_>]) {
+        for child in children {
             match child {
-                JSXChild::Element(child) => self.element(child),
-                JSXChild::Fragment(fragment) => self.fail(fragment.span, "fragment child"),
+                JSXChild::Element(child) => self.element(child, false),
+                JSXChild::Fragment(fragment) => self.children(&fragment.children),
                 JSXChild::ExpressionContainer(container) => {
-                    if let Some(expression) = container.expression.as_expression() {
-                        self.expression(expression, container.span);
+                    match container.expression.as_expression() {
+                        Some(expression) => self.expression(expression, container.span),
+                        None => {
+                            if has_coverage_pragma(self.source, container.span) {
+                                self.fail(container.span, "coverage pragma");
+                            }
+                        }
                     }
                 }
                 JSXChild::Spread(spread) => self.expression(&spread.expression, spread.span),
@@ -128,19 +178,21 @@ impl<'a> Visit<'a> for Find {
     }
 }
 
-impl<'a> Visit<'a> for Precheck {
+impl<'a> Visit<'a> for Precheck<'_> {
     fn visit_statement(&mut self, statement: &Statement<'a>) {
-        if self.0.is_none() {
+        if self.found.is_none() {
             oxc_ast_visit::walk::walk_statement(self, statement);
         }
     }
 
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
-        self.element(element);
+        self.element(element, true);
     }
 
     fn visit_jsx_fragment(&mut self, fragment: &JSXFragment<'a>) {
-        self.fail(fragment.span, "fragment");
+        if self.found.is_none() {
+            self.children(&fragment.children);
+        }
     }
 
     fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {

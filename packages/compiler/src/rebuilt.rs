@@ -169,13 +169,22 @@ pub fn transform_or_reason(
         _ => filename.is_some_and(|name| name.ends_with(".tsrx")),
     };
     let dev = options.dev.unwrap_or(false);
-    let (bindings, locations) = match &options.source_names {
-        None => (dev, dev),
-        Some(Either::A(enabled)) => (*enabled, *enabled),
+    let (components, bindings, locations) = match &options.source_names {
+        None => (dev, dev, dev),
+        Some(Either::A(enabled)) => (*enabled, *enabled, *enabled),
         Some(Either::B(picked)) => (
+            picked.components.unwrap_or(dev),
             picked.bindings.unwrap_or(dev),
             picked.locations.unwrap_or(dev),
         ),
+    };
+    let default_built_ins;
+    let built_ins = match &options.built_ins {
+        Some(built_ins) => built_ins.as_slice(),
+        None => {
+            default_built_ins = solid_compile::default_built_ins();
+            default_built_ins.as_slice()
+        }
     };
     let location_base = filename
         .filter(|_| locations)
@@ -199,6 +208,8 @@ pub fn transform_or_reason(
         tsrx,
         source_map: options.source_map.unwrap_or(false),
         static_marker: options.static_marker.as_deref().unwrap_or("@static"),
+        built_ins,
+        lower_show: options.lower_show.unwrap_or(!dev),
         dom: solid_compile::DomOptions {
             module_name: options.module_name.as_deref().unwrap_or("@solidjs/web"),
             hydratable: options.hydratable.unwrap_or(false),
@@ -217,6 +228,7 @@ pub fn transform_or_reason(
             memo_wrapper,
             binding_names: bindings,
             location_base: location_base.as_deref(),
+            component_names: components,
         },
     };
     match solid_compile::transform(code, &transform_options) {

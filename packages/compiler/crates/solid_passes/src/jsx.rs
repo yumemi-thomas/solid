@@ -15,7 +15,7 @@ use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_span::Span;
 use solid_emit_dom::{
-    DomEmitter, DomOptions, Layout, Refusal, build_delegate_events, build_prelude, build_root,
+    DomEmitter, DomOptions, Layout, Refusal, build_delegate_events, build_node, build_prelude,
     iife, return_body, take_sources,
 };
 use solid_kernel::{Imports, Names};
@@ -35,7 +35,11 @@ impl Pass for Jsx<'_> {
     }
 
     fn needs(&self) -> Needs {
-        Needs::JSX | Needs::STATIC_VALUES | Needs::TAKEN_NAMES | Needs::PLANS
+        Needs::JSX
+            | Needs::STATIC_VALUES
+            | Needs::TAKEN_NAMES
+            | Needs::BUILTIN_SHADOWING
+            | Needs::PLANS
     }
 
     fn run<'a>(&self, module: &mut Module<'a>, cx: &mut PassCx<'a, '_>) {
@@ -96,7 +100,7 @@ struct Built<'a> {
 struct Splicer<'a, 'f> {
     ast: &'f AstBuilder<'a>,
     plans: &'f Plans,
-    layout: &'f Layout,
+    layout: &'f Layout<'f>,
     memo: Option<&'f str>,
     spliced: usize,
 }
@@ -104,20 +108,22 @@ struct Splicer<'a, 'f> {
 impl<'a> Splicer<'a, '_> {
     /// Builds the root `expression` is, moving its hole expressions out of it.
     fn take(&mut self, expression: &mut Expression<'a>) -> Option<Built<'a>> {
-        let Expression::JSXElement(element) = expression else {
-            return None;
+        let node = match expression {
+            Expression::JSXElement(element) => element.node_id(),
+            Expression::JSXFragment(fragment) => fragment.node_id(),
+            _ => return None,
         };
-        let key = RootKey::Jsx(element.node_id());
+        let key = RootKey::Jsx(node);
         let layout = self.layout.roots.get(&key)?;
         let root = self.plans.root(key);
-        let mut sources = take_sources(element, self.ast);
-        let (value, setup) = build_root(self.ast, root, layout, self.memo, &mut sources);
+        let mut sources = take_sources(expression, self.ast);
+        let built = build_node(self.ast, layout, self.memo, &mut sources);
         self.spliced += 1;
         Some(Built {
             site: root.site,
-            span: root.span,
-            value,
-            setup,
+            span: built.span,
+            value: built.value,
+            setup: built.setup,
         })
     }
 
@@ -221,7 +227,7 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
     fn visit_property_definition(&mut self, property: &mut PropertyDefinition<'a>) {
         let span = property.span;
         match &mut property.value {
-            Some(value @ Expression::JSXElement(_)) => {
+            Some(value @ (Expression::JSXElement(_) | Expression::JSXFragment(_))) => {
                 if let Some(built) = self.take(value) {
                     debug_assert!(matches!(built.site, RootSite::ClassField { .. }));
                     *value = self.in_place(built, span);

@@ -325,7 +325,7 @@ fn rebuilt_directives_honor_a_custom_directive() {
 }
 
 /// The rebuilt `transform` is exercised: under every DOM option variant it compiles real inputs
-/// (not just probes) with templates, and agrees with legacy on every input it compiles.
+/// (not just probes) with templates and with component calls, and agrees with legacy on every input it compiles.
 #[test]
 fn rebuilt_transform_compiles_real_inputs() {
     use solid_diff::{Coverage, rebuild_coverage};
@@ -340,6 +340,7 @@ fn rebuilt_transform_compiles_real_inputs() {
             let inputs = &inputs;
             scope.spawn(move || {
                 let mut templates = 0;
+                let mut components = 0;
                 for input in inputs.iter().filter(|input| task.applies_to(input)) {
                     let coverage = rebuild_coverage(task, input).expect("a transform task");
                     if matches!(coverage, Coverage::Fallback(_)) {
@@ -356,14 +357,22 @@ fn rebuilt_transform_compiles_real_inputs() {
                     if coverage == Coverage::Templates && !probe {
                         templates += 1;
                     }
+                    if coverage == Coverage::Components && !probe {
+                        components += 1;
+                    }
                 }
                 if task.name == "jsx/dom/require-import-source" {
                     // No real input opts in with `@jsxImportSource solid-js`: each is returned
                     // as written.
-                    assert_eq!(templates, 0, "{}", task.name);
+                    assert_eq!(templates + components, 0, "{}", task.name);
                 } else {
                     assert!(
-                        templates >= 150,
+                        components >= 1_000,
+                        "{}: only {components} real inputs compiled with components only",
+                        task.name
+                    );
+                    assert!(
+                        templates >= 900,
                         "{}: only {templates} real inputs compiled with templates",
                         task.name
                     );
@@ -406,7 +415,7 @@ fn rebuilt_transform_falls_back_per_module() {
     assert_eq!(coverage("dom-static-invalid.tsx"), Coverage::NoTemplates);
     assert_eq!(
         coverage("dom-static-mixed.tsx"),
-        Coverage::Fallback("component")
+        Coverage::Fallback("nested root")
     );
     // A reassigned name never folds: it is inserted as a hole.
     assert_eq!(coverage("dom-holes-reassigned.tsx"), Coverage::Templates);
@@ -418,9 +427,34 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-attrs-runtime.tsx",
         "dom-attrs-events.tsx",
         "dom-attrs-refs.tsx",
+        "dom-components-children.tsx",
+        "dom-components-in-elements.tsx",
+        "dom-fragments.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
+    for probe in [
+        "dom-components-callees.tsx",
+        "dom-components-props.tsx",
+        "dom-components-spreads.tsx",
+        "dom-components-refs.tsx",
+        "dom-components-sites.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Components, "{probe}");
+    }
+    // A fragment child of a native element is legacy's compile error, reported by the rebuild.
+    assert_eq!(
+        coverage("dom-fragments-child-error.tsx"),
+        Coverage::NoTemplates
+    );
+    assert_eq!(
+        coverage("dom-components-pragma.tsx"),
+        Coverage::Fallback("coverage pragma")
+    );
+    assert_eq!(
+        coverage("dom-components-show.tsx"),
+        Coverage::Fallback("Show lowering")
+    );
     for probe in [
         "dom-static-fallback-split.tsx",
         "dom-static-fallback-namespace.tsx",
@@ -439,6 +473,12 @@ fn rebuilt_transform_falls_back_per_module() {
 fn precheck_refuses_only_what_the_builder_refuses() {
     use solid_semantic::{Needs, Options};
     let inputs = solid_diff::inputs::discover();
+    let built_ins = solid_compile::default_built_ins();
+    let options = solid_plan::PlanOptions {
+        wrap_conditionals: true,
+        built_ins: &built_ins,
+        lower_show: Some("@solidjs/web"),
+    };
     let mut refused = 0;
     for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
         let allocator = oxc_allocator::Allocator::default();
@@ -446,23 +486,25 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         let Ok(module) = solid_syntax::parse(&allocator, &document) else {
             continue;
         };
-        if solid_plan::precheck(&module).is_ok() {
+        if solid_plan::precheck(&module, &options).is_ok() {
             continue;
         }
         refused += 1;
+        let built_ins = solid_compile::DEFAULT_BUILT_INS;
         let facts = solid_semantic::analyze(
             &module,
-            Needs::JSX | Needs::STATIC_VALUES,
-            &Options::default(),
+            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING,
+            &Options {
+                built_ins: &built_ins,
+                ..Options::default()
+            },
         );
-        let options = solid_plan::PlanOptions {
-            wrap_conditionals: true,
-        };
         assert!(
             solid_plan::build(&module, &facts, &options).is_err(),
             "precheck refused {:?}, the builder did not",
             input.path
         );
     }
-    assert!(refused > 3_000, "only {refused} refused");
+    eprintln!("precheck refused {refused}");
+    assert!(refused > 1_500, "only {refused} refused");
 }

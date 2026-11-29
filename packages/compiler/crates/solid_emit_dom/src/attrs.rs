@@ -212,7 +212,7 @@ impl DomEmitter<'_> {
     }
 }
 
-impl Lowering<'_, '_, '_, '_> {
+impl<'p> Lowering<'_, '_, '_, '_, 'p> {
     /// The attributes of an element with its own reference: the template's, then its runtime
     /// writes in legacy's order (event handlers, last first; writes; refs; the element claim).
     /// Returns whether a dynamic `textContent` needs a placeholder text node.
@@ -274,9 +274,9 @@ impl Lowering<'_, '_, '_, '_> {
         plan: &PlannedAttribute<'_>,
         element: &Element,
         element_id: &str,
-        writes: &mut Vec<Operation>,
-        events: &mut Vec<Operation>,
-        refs: &mut Vec<Operation>,
+        writes: &mut Vec<Operation<'p>>,
+        events: &mut Vec<Operation<'p>>,
+        refs: &mut Vec<Operation<'p>>,
         placeholder: &mut bool,
     ) -> Result<(), Refusal> {
         let options = self.emitter.options;

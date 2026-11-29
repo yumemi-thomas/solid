@@ -1,0 +1,144 @@
+//! Lays out component calls and fragments: the helpers and built-ins they import, the `_ref$`
+//! names of their refs, and the layouts of the elements, components and fragments they lower in
+//! place, in the order legacy allocates them (callee, props in source order, then children).
+
+use solid_plan::{
+    Callee, Component, ComponentChild, ComponentRef, Fragment, FragmentChild, Hole, PropEntry,
+    PropForm,
+};
+
+use crate::lower::Lowering;
+use crate::{ComponentLayout, FragmentLayout, HELPERS, Label, Refusal};
+
+impl<'p> Lowering<'_, '_, '_, '_, 'p> {
+    pub(crate) fn component(
+        &mut self,
+        component: &'p Component,
+    ) -> Result<ComponentLayout<'p>, Refusal> {
+        self.request("createComponent");
+        if let Callee::BuiltIn(name) = &component.callee {
+            // Built-ins print after every helper, in the order they are first used.
+            let module = self.emitter.options.module_name;
+            self.imports
+                .request(HELPERS.len() as u32, module, name, &format!("_${name}"));
+        }
+        let mut ref_ids = Vec::new();
+        for prop in &component.props {
+            match prop {
+                PropEntry::Value {
+                    form: PropForm::Condition(_),
+                    ..
+                } => self.request_memo(),
+                PropEntry::Ref {
+                    kind: ComponentRef::Call | ComponentRef::Assignable,
+                    ..
+                } => {
+                    self.request("applyRef");
+                    ref_ids.push(self.names.fresh("_ref$"));
+                }
+                PropEntry::Bare { .. }
+                | PropEntry::Text { .. }
+                | PropEntry::Value { .. }
+                | PropEntry::Spread { .. }
+                | PropEntry::Ref { .. } => {}
+            }
+        }
+        let several = component.children.len() > 1;
+        let mut children = Vec::new();
+        for child in &component.children {
+            match child {
+                ComponentChild::Expression {
+                    dynamic, condition, ..
+                } => {
+                    if condition.is_some() {
+                        self.request_memo();
+                    }
+                    // Several children read a dynamic one through `memo`.
+                    if several && *dynamic {
+                        self.request_memo();
+                    }
+                }
+                ComponentChild::Spread { dynamic, .. } => {
+                    if several && *dynamic {
+                        self.request_memo();
+                    }
+                }
+                ComponentChild::Node(node) => children.push(self.node(node)?),
+                ComponentChild::Text { .. } => {}
+            }
+        }
+        let (objects, forced) = props_objects(component);
+        let merge = objects > 1 || forced;
+        if merge {
+            self.request("mergeProps");
+        }
+        let options = self.emitter.options;
+        let label = options.component_names.then(|| Label {
+            name: component.label.clone(),
+            loc: options.location_base.map(|base| {
+                let (line, column) =
+                    solid_kernel::location::line_column(self.source, component.opening_span.start);
+                format!("{base}:{line}:{}", column + 1)
+            }),
+        });
+        Ok(ComponentLayout {
+            plan: component,
+            ref_ids,
+            children,
+            label,
+            merge,
+        })
+    }
+
+    pub(crate) fn fragment(
+        &mut self,
+        fragment: &'p Fragment,
+    ) -> Result<FragmentLayout<'p>, Refusal> {
+        let mut children = Vec::new();
+        for child in &fragment.children {
+            match child {
+                FragmentChild::Expression {
+                    hole: Some(hole), ..
+                } => {
+                    if matches!(hole, Hole::Condition(_)) {
+                        self.request_memo();
+                    }
+                    self.request_memo();
+                }
+                FragmentChild::Spread { dynamic: true, .. } => self.request_memo(),
+                FragmentChild::Node(node) => children.push(self.node(node)?),
+                FragmentChild::Text { .. }
+                | FragmentChild::Expression { hole: None, .. }
+                | FragmentChild::Spread { .. } => {}
+            }
+        }
+        Ok(FragmentLayout {
+            plan: fragment,
+            children,
+        })
+    }
+}
+
+/// How many objects a component's props are written as (a spread flushes the props before it
+/// into their own object; the children are the last prop), and whether a dynamic spread forces
+/// `mergeProps` even around one.
+pub(crate) fn props_objects(component: &Component) -> (usize, bool) {
+    let mut objects = 0;
+    let mut running = false;
+    let mut forced = false;
+    for prop in &component.props {
+        match prop {
+            PropEntry::Spread { dynamic, .. } => {
+                objects += usize::from(running) + 1;
+                running = false;
+                forced |= *dynamic;
+            }
+            PropEntry::Bare { .. }
+            | PropEntry::Text { .. }
+            | PropEntry::Value { .. }
+            | PropEntry::Ref { .. } => running = true,
+        }
+    }
+    running |= !component.children.is_empty();
+    (objects + usize::from(running), forced)
+}

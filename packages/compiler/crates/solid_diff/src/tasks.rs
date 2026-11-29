@@ -421,6 +421,7 @@ pub fn rebuild_coverage(task: &Task, input: &Input) -> Option<Coverage> {
         match solidjs_compiler::rebuilt::transform_or_reason(&input.source, Some(&options)) {
             Err(reason) => Coverage::Fallback(reason),
             Ok(Ok(out)) if out.code.contains("_$template(") => Coverage::Templates,
+            Ok(Ok(out)) if out.code.contains("_$createComponent(") => Coverage::Components,
             Ok(_) => Coverage::NoTemplates,
         },
     )
@@ -432,6 +433,8 @@ pub enum Coverage {
     Fallback(&'static str),
     /// The rebuild compiles it, and emits templates.
     Templates,
+    /// The rebuild compiles it, and emits component calls but no template.
+    Components,
     /// The rebuild compiles it without a template: no JSX, an import-source skip, or the
     /// compile error legacy reports.
     NoTemplates,

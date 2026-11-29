@@ -1,10 +1,10 @@
 //! Builds the plans of a module's JSX roots.
 //!
-//! Implemented: native elements whose content is known at compile time. Their attributes are
-//! valueless, strings, or expressions that fold (literals and bindings with a known value);
-//! their children are text, expressions that fold to a string or number, and elements of the
-//! same kind. Everything else (components, fragments, dynamic expressions, spreads, nested
-//! roots, positions the legacy transform reaches out of source order) is [`Unsupported`].
+//! Implemented: native elements (static and runtime attributes, text, holes, nested elements),
+//! components (`component.rs`) and fragments, at every site legacy lowers a root at. Everything
+//! else (JSX nested in an expression, spreads and object values on native elements, the root's
+//! `this` outside its own tag, `<Show>` while `lowerShow` rewrites it, coverage pragmas,
+//! positions the legacy transform reaches out of source order) is [`Unsupported`].
 
 use std::cell::Cell;
 
@@ -15,9 +15,10 @@ use oxc_span::Span;
 use oxc_syntax::node::NodeId;
 use rustc_hash::FxHashMap;
 use solid_semantic::static_value::{Resolve, StaticValue, Unbound, static_jsx_expression};
-use solid_semantic::{Dynamic, Facts, JsxFacts, StaticValues, Visible};
+use solid_semantic::{BuiltinShadowing, Dynamic, Facts, JsxFacts, StaticValues, Visible};
 use solid_syntax::Module;
 
+use crate::component::show_tags;
 use crate::confident::{ConfidentValue, evaluate_confident};
 use crate::text::{decode_jsx_attribute_entities, trim_jsx_text};
 use crate::{
@@ -31,12 +32,15 @@ use crate::{
 pub fn build(
     module: &Module<'_>,
     facts: &Facts,
-    options: &PlanOptions,
+    options: &PlanOptions<'_>,
 ) -> Result<Plans, Unsupported> {
     let mut builder = Builder {
         values: facts.static_values(),
         jsx: facts.jsx(),
+        shadowing: facts.builtin_shadowing(),
         options,
+        source: module.source(),
+        show_tags: show_tags(module, options),
         sites: FxHashMap::default(),
         plans: Plans::default(),
         error: None,
@@ -48,17 +52,21 @@ pub fn build(
     }
 }
 
-struct Builder<'f> {
+pub(crate) struct Builder<'f, 'm> {
     values: &'f StaticValues,
     jsx: &'f JsxFacts,
-    options: &'f PlanOptions,
+    pub(crate) shadowing: &'f BuiltinShadowing,
+    pub(crate) options: &'f PlanOptions<'f>,
+    pub(crate) source: &'m str,
+    /// Tags `lowerShow` may rewrite (see [`show_tags`]).
+    pub(crate) show_tags: Vec<&'m str>,
     /// Roots in statement positions, found before their statement is walked.
     sites: FxHashMap<NodeId, RootSite>,
     plans: Plans,
     error: Option<Unsupported>,
 }
 
-impl Builder<'_> {
+impl Builder<'_, '_> {
     fn fail(&mut self, error: Unsupported) {
         if self.error.is_none() {
             self.error = Some(error);
@@ -126,21 +134,27 @@ impl Builder<'_> {
         }
     }
 
-    fn root(&mut self, element: &JSXElement<'_>) {
-        let site = self
-            .sites
-            .remove(&element.node_id())
-            .unwrap_or(RootSite::Expression);
-        match self.element(element) {
-            Ok(node) => {
-                let key = RootKey::Jsx(element.node_id());
+    fn root(&mut self, node: NodeId, span: Span, plan: Result<PlanNode, Unsupported>) {
+        let site = self.sites.remove(&node).unwrap_or(RootSite::Expression);
+        let plan = plan.and_then(|plan| {
+            // Legacy lowers a class arrow's fragment body after the class, out of source order.
+            if matches!(plan, PlanNode::Fragment(_))
+                && matches!(site, RootSite::ArrowClassField { .. })
+            {
+                return Err(Unsupported::new(span, "fragment class arrow"));
+            }
+            Ok(plan)
+        });
+        match plan {
+            Ok(plan) => {
+                let key = RootKey::Jsx(node);
                 self.plans.top_level.push(key);
                 self.plans.roots.insert(
                     key,
                     Root {
                         key,
-                        span: element.span,
-                        node: PlanNode::Element(node),
+                        span,
+                        node: plan,
                         site,
                         this_capture: None,
                         nested: Vec::new(),
@@ -151,10 +165,9 @@ impl Builder<'_> {
         }
     }
 
-    fn element(&self, element: &JSXElement<'_>) -> Result<Element, Unsupported> {
+    pub(crate) fn element(&self, element: &JSXElement<'_>) -> Result<Element, Unsupported> {
         let opening = &element.opening_element;
-        let tag = native_tag(&opening.name)
-            .ok_or_else(|| Unsupported::new(opening.name.span(), "component"))?;
+        let tag = native_tag(&opening.name).expect("a native tag");
         let mut flags = ElementFlags::default();
         let mut attrs = Vec::with_capacity(opening.attributes.len());
         let mut xmlns = None;
@@ -252,6 +265,7 @@ impl Builder<'_> {
                 }
                 JSXChild::ExpressionContainer(container) => {
                     let Some(expression) = container.expression.as_expression() else {
+                        self.check_pragma(container)?;
                         continue;
                     };
                     let follows_expression = follows_expression(&element.children, index);
@@ -261,9 +275,10 @@ impl Builder<'_> {
                         follows_expression,
                     )?));
                 }
-                JSXChild::Element(child) => children.push(PlanNode::Element(self.element(child)?)),
+                JSXChild::Element(child) => children.push(self.node(child, false)?),
+                // An error in legacy, which the emitter reports.
                 JSXChild::Fragment(fragment) => {
-                    return Err(Unsupported::new(fragment.span, "fragment child"));
+                    children.push(PlanNode::Fragment(self.fragment(fragment)?));
                 }
                 JSXChild::Spread(spread) => {
                     self.check_expression(&spread.expression, spread.span)?;
@@ -342,7 +357,7 @@ impl Builder<'_> {
     }
 
     /// Babel's `transformCondition` decisions for a conditional or logical hole.
-    fn condition(&self, expression: &Expression<'_>) -> Result<Condition, Unsupported> {
+    pub(crate) fn condition(&self, expression: &Expression<'_>) -> Result<Condition, Unsupported> {
         match expression {
             Expression::ConditionalExpression(conditional) => {
                 let branch_dynamic = self
@@ -404,7 +419,7 @@ impl Builder<'_> {
         })
     }
 
-    fn dynamic(&self, expression: &Expression<'_>) -> Result<Dynamic, Unsupported> {
+    pub(crate) fn dynamic(&self, expression: &Expression<'_>) -> Result<Dynamic, Unsupported> {
         self.jsx
             .get(expression.node_id())
             .ok_or_else(|| Unsupported::new(expression.span(), "unclassified expression"))
@@ -412,7 +427,11 @@ impl Builder<'_> {
 
     /// Expressions the plan can carry as they are: no JSX inside (a nested root) and no
     /// `this` of the root's function (captured as `_self$`).
-    fn check_expression(&self, expression: &Expression<'_>, span: Span) -> Result<(), Unsupported> {
+    pub(crate) fn check_expression(
+        &self,
+        expression: &Expression<'_>,
+        span: Span,
+    ) -> Result<(), Unsupported> {
         if contains_jsx(|find| find.visit_expression(expression)) {
             return Err(Unsupported::new(span, "nested root"));
         }
@@ -569,7 +588,7 @@ impl Builder<'_> {
     }
 
     /// The binding an identifier of the root sees (no module-constant fallback).
-    fn binding(
+    pub(crate) fn binding(
         &self,
         identifier: &IdentifierReference<'_>,
     ) -> Result<Option<&solid_semantic::BindingFacts>, Unsupported> {
@@ -808,7 +827,7 @@ fn is_function_shaped(mut expression: &Expression<'_>) -> bool {
     }
 }
 
-fn is_condition_shape(expression: &Expression<'_>) -> bool {
+pub(crate) fn is_condition_shape(expression: &Expression<'_>) -> bool {
     matches!(
         expression,
         Expression::ConditionalExpression(_) | Expression::LogicalExpression(_)
@@ -816,7 +835,7 @@ fn is_condition_shape(expression: &Expression<'_>) -> bool {
 }
 
 /// `{f()}` inserts `f` itself when the callee is neither a call nor a member access.
-fn is_plain_zero_arg_call(expression: &Expression<'_>) -> bool {
+pub(crate) fn is_plain_zero_arg_call(expression: &Expression<'_>) -> bool {
     let Expression::CallExpression(call) = expression else {
         return false;
     };
@@ -861,7 +880,7 @@ impl<'a> Visit<'a> for FindJsx {
     }
 }
 
-impl<'a> Visit<'a> for Builder<'_> {
+impl<'a> Visit<'a> for Builder<'_, '_> {
     fn visit_statements(&mut self, statements: &oxc_allocator::Vec<'a, Statement<'a>>) {
         for statement in statements {
             if self.error.is_some() {
@@ -937,11 +956,15 @@ impl<'a> Visit<'a> for Builder<'_> {
 
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
         if self.error.is_none() {
-            self.root(element);
+            let plan = self.node(element, true);
+            self.root(element.node_id(), element.span, plan);
         }
     }
 
     fn visit_jsx_fragment(&mut self, fragment: &JSXFragment<'a>) {
-        self.fail(Unsupported::new(fragment.span, "fragment"));
+        if self.error.is_none() {
+            let plan = self.fragment(fragment).map(PlanNode::Fragment);
+            self.root(fragment.node_id(), fragment.span, plan);
+        }
     }
 }

@@ -26,4 +26,5 @@ name = "solid-diff"
 path = "src/main.rs"
 
 [dev-dependencies]
+solid_compile.workspace = true
 solid_plan.workspace = true

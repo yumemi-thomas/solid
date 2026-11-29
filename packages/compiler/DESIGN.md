@@ -215,7 +215,7 @@ pub struct Root {
 }
 
 pub enum PlanNode { Element(Element), Component(Component), Text(CompactStr), Insert(Insert),
-                    Fragment(Vec<PlanNode>), Foreign(NodeId) }
+                    Fragment(Fragment), Foreign(NodeId) }
 
 pub struct Element {
     pub node: NodeId,
@@ -234,8 +234,11 @@ pub enum AttrSlot {
     Ref(RefShape),
 }
 
-pub struct Component { pub node: NodeId, pub callee: Callee, pub props: Vec<PropEntry>,
-                       pub children: ComponentChildren }
+pub struct Component { pub node: NodeId, pub callee: Callee, pub label: String,
+                       pub props: Vec<PropEntry>,          // source order: bare, text, value
+                       pub children: Vec<ComponentChild> } // (static, getter, inline condition,
+                                                           // inlined call), spread, ref
+pub struct Fragment { pub children: Vec<FragmentChild>, pub array_span: Span }
 
 pub struct Insert { pub value: PlanExpr, pub kind: InsertKind }  // Static | Dynamic{condition} | …
 

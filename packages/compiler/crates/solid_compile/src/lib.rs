@@ -301,7 +301,24 @@ pub struct TransformOptions<'o> {
     pub source_map: bool,
     /// The comment that marks an expression static (`@static`).
     pub static_marker: &'o str,
+    /// The components imported from the runtime unless a binding shadows them (`builtIns`).
+    pub built_ins: &'o [String],
+    /// Rewrite `<Show>` before the transform (`lowerShow`; it takes effect with
+    /// `wrapConditionals` and a memo wrapper).
+    pub lower_show: bool,
     pub dom: DomOptions<'o>,
+}
+
+/// The control-flow components imported from the runtime by default (`builtIns`).
+pub const DEFAULT_BUILT_INS: [&str; 10] = [
+    "For", "Show", "Switch", "Match", "Loading", "Reveal", "Portal", "Repeat", "Dynamic", "Errored",
+];
+
+pub fn default_built_ins() -> Vec<String> {
+    DEFAULT_BUILT_INS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 /// What the rebuilt JSX transform makes of a module.
@@ -341,26 +358,30 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
     {
         return Ok(Transformed::Output(Output::source(source)));
     }
+    let plan_options = PlanOptions {
+        wrap_conditionals: options.dom.wrap_conditionals,
+        built_ins: options.built_ins,
+        lower_show: (options.lower_show
+            && options.dom.wrap_conditionals
+            && options.dom.memo_wrapper.is_some())
+        .then_some(options.dom.module_name),
+    };
     // Refuse before analysis what the plan would refuse on syntax alone.
-    if let Err(unsupported) = solid_plan::precheck(&module) {
+    if let Err(unsupported) = solid_plan::precheck(&module, &plan_options) {
         return Ok(Transformed::Unsupported(unsupported));
     }
     let jsx = Jsx {
         dom: DomOptions { ..options.dom },
     };
+    let built_ins: Vec<&str> = options.built_ins.iter().map(String::as_str).collect();
     let analysis = Options {
         static_marker: options.static_marker,
         collect_at: CollectAt::StatementEnd,
+        built_ins: &built_ins,
         ..Options::default()
     };
     let facts = solid_semantic::analyze(&module, jsx.needs(), &analysis);
-    let plans = match solid_plan::build(
-        &module,
-        &facts,
-        &PlanOptions {
-            wrap_conditionals: options.dom.wrap_conditionals,
-        },
-    ) {
+    let plans = match solid_plan::build(&module, &facts, &plan_options) {
         Ok(plans) => plans,
         Err(unsupported) => return Ok(Transformed::Unsupported(unsupported)),
     };

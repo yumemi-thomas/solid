@@ -18,7 +18,11 @@
 //! custom-element owner and element claim of a root, and dynamic children: `insert` with its
 //! markers (a following node's walk, a dedicated or shared `<!>`, `null`), positional walks and
 //! their pruning, conditional holes (`wrapConditionals`, hoisted `_c$` memos), spread children
-//! and `sourceNames.bindings` labels.
+//! and `sourceNames.bindings` labels. Component calls (built-in aliases, props in source order
+//! with getters, inline conditions, inlined calls, spreads and `mergeProps`, refs, children as a
+//! getter or an array, `sourceNames.components` labels) and fragments are laid out as a tree
+//! ([`NodeLayout`]): a component's element children are template roots of their own, laid out
+//! (and their templates registered) where legacy lowers them, between the parent's names.
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
@@ -26,19 +30,22 @@ use oxc_span::{SPAN, Span};
 use rustc_hash::FxHashMap;
 use solid_kernel::{Diagnostic, Imports, Names};
 use solid_plan::{
-    Condition, EmitOrder, ExprRef, NestedOrder, Phase, PlanNode, Plans, Root, RootKey, Unsupported,
+    Component, Condition, EmitOrder, ExprRef, Fragment, NestedOrder, Phase, Plans, Root, RootKey,
+    Unsupported,
 };
 
 mod attrs;
 pub mod build;
+mod build_component;
+mod component;
 mod html;
 mod lower;
 mod validate;
 
 pub use build::{
-    build_delegate_events, build_prelude, build_root, iife, return_body, take_sources,
+    Built, build_delegate_events, build_node, build_prelude, iife, return_body, take_sources,
 };
-use lower::{Lowering, TemplateHtml, needs_import_node};
+use lower::Lowering;
 
 pub struct DomOptions<'o> {
     pub module_name: &'o str,
@@ -66,6 +73,8 @@ pub struct DomOptions<'o> {
     pub binding_names: bool,
     /// `sourceNames.locations`: the root-relative path each binding's `loc` starts with.
     pub location_base: Option<&'o str>,
+    /// `sourceNames.components`: name each component call.
+    pub component_names: bool,
 }
 
 /// Why the DOM emitter does not produce output for a module.
@@ -165,7 +174,7 @@ pub struct Walk {
 
 /// A creation-time statement of a root's setup.
 #[derive(Debug)]
-pub enum Operation {
+pub enum Operation<'p> {
     /// `_$claimElement(element)`.
     ClaimElement {
         element: String,
@@ -177,6 +186,9 @@ pub enum Operation {
     },
     /// `_$insert(parent, value, marker)`.
     Insert(InsertCall),
+    /// `_$insert(parent, createComponent(...), marker)`: a component child, inserted as the
+    /// value its call returns.
+    InsertNode(NodeInsert<'p>),
     /// An attribute written once.
     Write(WriteCall),
     Event(EventCall),
@@ -306,6 +318,15 @@ pub struct InsertCall {
     pub label: Option<Label>,
 }
 
+#[derive(Debug)]
+pub struct NodeInsert<'p> {
+    /// The parent element's span, which the call carries.
+    pub span: Span,
+    pub parent: String,
+    pub node: NodeLayout<'p>,
+    pub marker: Option<Marker>,
+}
+
 /// How a hole's value is wrapped.
 #[derive(Debug)]
 pub enum Shape {
@@ -332,18 +353,50 @@ pub struct Label {
     pub loc: Option<String>,
 }
 
-/// What one root emits.
+/// What one native template root emits.
 #[derive(Debug)]
-pub struct RootLayout {
+pub struct RootLayout<'p> {
+    /// The root element's span, which its template call and setup carry.
+    pub span: Span,
     /// The `_tmpl$` the root clones.
     pub template: String,
     /// The root element's `_el$`, allocated for every native root.
     pub element: String,
     pub declarations: Vec<Declaration>,
-    pub operations: Vec<Operation>,
+    pub operations: Vec<Operation<'p>>,
 }
 
-impl RootLayout {
+/// What one JSX node lowered in place emits: an expression, with setup statements for a
+/// template root or a component.
+#[derive(Debug)]
+pub enum NodeLayout<'p> {
+    Template(RootLayout<'p>),
+    Component(Box<ComponentLayout<'p>>),
+    Fragment(FragmentLayout<'p>),
+}
+
+/// A component call: what its plan says, and the names and nested layouts decided for it.
+#[derive(Debug)]
+pub struct ComponentLayout<'p> {
+    pub plan: &'p Component,
+    /// The `_ref$` of each ref that is not passed as it is, in prop order.
+    pub ref_ids: Vec<String>,
+    /// The layout of each element, component or fragment child, in order.
+    pub children: Vec<NodeLayout<'p>>,
+    /// `sourceNames.components`: the tag and its location.
+    pub label: Option<Label>,
+    /// The props are merged with `mergeProps`.
+    pub merge: bool,
+}
+
+/// A fragment's value: what its plan says, and the layout of each node child in order.
+#[derive(Debug)]
+pub struct FragmentLayout<'p> {
+    pub plan: &'p Fragment,
+    pub children: Vec<NodeLayout<'p>>,
+}
+
+impl RootLayout<'_> {
     /// Whether the root needs setup statements, or is just its template call.
     pub fn has_setup(&self) -> bool {
         !self.declarations.is_empty() || !self.operations.is_empty()
@@ -351,8 +404,8 @@ impl RootLayout {
 }
 
 #[derive(Debug, Default)]
-pub struct Layout {
-    pub roots: FxHashMap<RootKey, RootLayout>,
+pub struct Layout<'p> {
+    pub roots: FxHashMap<RootKey, NodeLayout<'p>>,
     pub templates: Vec<Template>,
     /// Delegated events in first-registration order, for `_$delegateEvents([...])`.
     pub delegated_events: Vec<String>,
@@ -378,47 +431,29 @@ impl<'o> DomEmitter<'o> {
     }
 
     /// Lays out every root in `order`, then validates the templates in registration order.
-    pub fn layout(
+    pub fn layout<'p>(
         &self,
-        plans: &Plans,
+        plans: &'p Plans,
         order: &EmitOrder,
         names: &mut Names<'_>,
         imports: &mut Imports,
         source: &str,
-    ) -> Result<Layout, Refusal> {
+    ) -> Result<Layout<'p>, Refusal> {
         if self.options.hydratable {
             return Err(Unsupported::new(SPAN, "hydratable output").into());
         }
         let mut layout = Layout::default();
         for &key in &order.0 {
             let root = plans.root(key);
-            let element = match &root.node {
-                PlanNode::Element(element) => element,
-                PlanNode::Component(_)
-                | PlanNode::Text(_)
-                | PlanNode::Insert(_)
-                | PlanNode::Fragment(_)
-                | PlanNode::Foreign(_) => {
-                    return Err(Unsupported::new(root.span, "non-element root").into());
-                }
-            };
-            let (mut laid_out, template, wrapper) =
-                Lowering::new(self, names, imports, &mut layout.delegated_events, source)
-                    .root(element)?;
-            let flag = if wrapper.is_some() {
-                Some(2)
-            } else if needs_import_node(element) {
-                Some(1)
-            } else {
-                None
-            };
-            imports.request(
-                helper_rank("template"),
-                self.options.module_name,
-                "template",
-                "_$template",
-            );
-            laid_out.template = register(&mut layout.templates, names, template, flag, root.span);
+            let laid_out = Lowering::new(
+                self,
+                names,
+                imports,
+                &mut layout.delegated_events,
+                &mut layout.templates,
+                source,
+            )
+            .node(&root.node)?;
             layout.roots.insert(key, laid_out);
         }
         if self.options.validate {
@@ -445,10 +480,10 @@ impl<'o> DomEmitter<'o> {
 
 /// Registers a template, deduplicated on its markup (the first registration keeps its name,
 /// flag and location).
-fn register(
+pub(crate) fn register(
     templates: &mut Vec<Template>,
     names: &mut Names<'_>,
-    template: TemplateHtml,
+    template: lower::TemplateHtml,
     flag: Option<u8>,
     span: Span,
 ) -> String {
