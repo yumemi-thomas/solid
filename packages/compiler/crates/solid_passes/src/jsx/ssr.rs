@@ -13,11 +13,13 @@ use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_span::GetSpan;
 use oxc_syntax::node::NodeId;
 use oxc_syntax::scope::ScopeFlags;
+use rustc_hash::FxHashMap;
 use solid_emit_ssr::{
-    Builder, Built, Layout, Refusal, SsrEmitter, SsrOptions, build_node, build_prelude,
+    Builder, Built, Layout, Refusal, SsrEmitter, SsrOptions, build_node, build_prelude, const_this,
+    iife,
 };
 use solid_kernel::{Imports, Names};
-use solid_plan::{Plans, RootKey, RootSite};
+use solid_plan::{CapturePlacement, Plans, RootKey};
 use solid_syntax::Module;
 
 use crate::PassCx;
@@ -43,18 +45,40 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
     };
 
     let memo = options.memo_wrapper.map(|memo| format!("_${memo}"));
+    let mut wont_escape = rustc_hash::FxHashSet::default();
+    // The lowered `<Show>` elements whose children are a root of their own, and the callback
+    // bodies that are, by span.
+    let mut shows = rustc_hash::FxHashSet::default();
+    let mut callback_bodies = FxHashMap::default();
+    for (key, root) in &plans.roots {
+        match key {
+            RootKey::ShowBody { show } => {
+                shows.insert(*show);
+            }
+            RootKey::ShowCallbackBody { .. } => {
+                callback_bodies.insert((root.span.start, root.span.end), *key);
+            }
+            RootKey::Jsx(_) => {}
+        }
+    }
     let mut splicer = Splicer {
         builder: Builder {
             ast: &cx.ast,
             imports: &mut imports,
             module_name: options.module_name,
             memo: memo.as_deref(),
+            wont_escape: &mut wont_escape,
+            shows: &shows,
+            this_names: &layout.this_names,
         },
         plans,
         layout: &layout,
         frames: Vec::new(),
         program_vars: Vec::new(),
         callees: Vec::new(),
+        built_shows: rustc_hash::FxHashSet::default(),
+        callback_bodies: &callback_bodies,
+        captures: Captures::of(&layout),
         spliced: 0,
     };
     splicer.visit_program(&mut module.program);
@@ -106,35 +130,150 @@ struct Splicer<'a, 'f> {
     program_vars: Vec<(usize, &'a str)>,
     /// The functions called in place being walked, by node.
     callees: Vec<NodeId>,
+    /// The lowered `<Show>` elements that are roots themselves, built.
+    built_shows: rustc_hash::FxHashSet<NodeId>,
+    /// The `<Show>` callback bodies a consequent is, by span.
+    callback_bodies: &'f FxHashMap<(u32, u32), RootKey>,
+    captures: Captures<'f>,
     spliced: usize,
 }
 
+/// Where each `const _self$ = this;` goes, by place.
+#[derive(Default)]
+struct Captures<'f> {
+    function_tops: FxHashMap<NodeId, &'f str>,
+    before_statements: FxHashMap<NodeId, &'f str>,
+    wraps: FxHashMap<RootKey, &'f str>,
+}
+
+impl<'f> Captures<'f> {
+    fn of(layout: &'f Layout<'_>) -> Self {
+        let mut captures = Self::default();
+        for capture in &layout.captures {
+            let name = capture.name.as_str();
+            match capture.placement {
+                CapturePlacement::FunctionTop(node) => {
+                    captures.function_tops.insert(node, name);
+                }
+                CapturePlacement::BeforeStatement(node) => {
+                    captures.before_statements.insert(node, name);
+                }
+                CapturePlacement::Wrap(root) => {
+                    captures.wraps.insert(root, name);
+                }
+                // SSR lowers a class property arrow's body as the arrow's: its capture is the
+                // arrow's own.
+                CapturePlacement::ArrowField(_) => unreachable!("not an SSR placement"),
+            }
+        }
+        captures
+    }
+}
+
+/// A root built at its site.
+struct Taken<'a> {
+    key: RootKey,
+    /// It holds other roots.
+    nested: bool,
+    built: Built<'a>,
+}
+
 impl<'a, 'f> Splicer<'a, 'f> {
-    /// Builds the root `expression` is, if it is one, moving its hole expressions out of it;
-    /// the temps of the templates it lowers in place are declared where `Scope.push` puts them.
-    fn take(&mut self, expression: &mut Expression<'a>) -> Option<(RootSite, Built<'a>)> {
-        let node = match expression {
-            Expression::JSXElement(element) => element.node_id(),
-            Expression::JSXFragment(fragment) => fragment.node_id(),
+    /// Builds the root `expression` is, if it is one, moving its hole expressions out of it
+    /// (the roots nested in them stay raw, for the walk over the output to lower); the temps of
+    /// the templates it lowers in place are declared where `Scope.push` puts them.
+    fn take(&mut self, expression: &mut Expression<'a>) -> Option<Taken<'a>> {
+        let (node, span) = match expression {
+            Expression::JSXElement(element) => (element.node_id(), element.span),
+            Expression::JSXFragment(fragment) => (fragment.node_id(), fragment.span),
             _ => return None,
         };
-        let key = RootKey::Jsx(node);
+        // A lowered `<Show>` left in its ternary's consequent stands for the root of its
+        // children (once the root it is itself, its wrapper fragment, was built); a callback's
+        // body there is a root of its own.
+        let show = !self.builder.shows.is_empty() && self.builder.shows.contains(&node);
+        let show_body = show
+            && (self.built_shows.contains(&node)
+                || !self.layout.roots.contains_key(&RootKey::Jsx(node)));
+        let key = if show_body {
+            RootKey::ShowBody { show: node }
+        } else if !self.callback_bodies.is_empty()
+            && let Some(&key) = self.callback_bodies.get(&(span.start, span.end))
+        {
+            key
+        } else {
+            RootKey::Jsx(node)
+        };
         let layout = self.layout.roots.get(&key)?;
+        if show && !show_body {
+            self.built_shows.insert(node);
+        }
         self.spliced += 1;
-        let site = self.plans.root(key).site;
-        let built = build_node(&mut self.builder, layout, expression);
+        let nested = !self.plans.root(key).nested.is_empty();
+        let built = build_node(&mut self.builder, layout, expression, show_body);
         for name in &built.bare {
             self.declare(built.order, name);
         }
-        Some((site, built))
+        Some(Taken { key, nested, built })
     }
 
-    /// A root's value where it is, its temps declared where `Scope.push` puts them.
-    fn in_place(&mut self, built: Built<'a>) -> Expression<'a> {
+    /// A root's value where it is, its temps declared where `Scope.push` puts them, in its
+    /// `this` capture when it makes one: `(() => { const _self$ = this; return value; })()`.
+    fn in_place(&mut self, key: RootKey, built: Built<'a>) -> Expression<'a> {
         for (name, _) in &built.temps {
             self.declare(built.order, name);
         }
-        built.in_place(self.builder.ast)
+        let span = built.span;
+        let value = built.in_place(self.builder.ast);
+        match self.captures.wraps.get(&key) {
+            Some(name) => iife(
+                self.builder.ast,
+                span,
+                vec![const_this(self.builder.ast, span, name)],
+                value,
+            ),
+            None => value,
+        }
+    }
+
+    /// A statement root's value, and the temps to declare before its statement (walked for the
+    /// roots left raw in them). A root that makes a `this` capture wraps its value in it, whose
+    /// arrow, the first function body legacy's walk enters, takes the temps: at its top, before
+    /// the capture.
+    fn hoisted(
+        &mut self,
+        key: RootKey,
+        nested: bool,
+        mut built: Built<'a>,
+    ) -> (Expression<'a>, Option<Statement<'a>>) {
+        let ast = self.builder.ast;
+        let mut temps = built.declaration(ast);
+        match self.captures.wraps.get(&key) {
+            // The capture's arrow takes the temps: the roots left raw in them lower in place
+            // there, their temps declared at its top.
+            Some(&name) => {
+                let span = built.span;
+                let mut statements: Vec<Statement<'a>> = Vec::with_capacity(3);
+                if let Some(mut temps) = temps {
+                    if nested {
+                        self.enter(Scope::FunctionBody);
+                        self.visit_statement(&mut temps);
+                        let names = self.leave();
+                        statements.extend(solid_emit_ssr::build::bare_vars(ast, &names));
+                    }
+                    statements.push(temps);
+                }
+                statements.push(const_this(ast, span, name));
+                (iife(ast, span, statements, built.value), None)
+            }
+            None => {
+                // The roots left raw in the temps, lowered where they are declared.
+                if nested && let Some(temps) = &mut temps {
+                    self.visit_statement(temps);
+                }
+                (built.value, temps)
+            }
+        }
     }
 
     /// Lowers the roots initializing `declaration`'s declarators; returns the statements to
@@ -153,9 +292,9 @@ impl<'a, 'f> Splicer<'a, 'f> {
                 Some(init) => self.take(init),
                 None => None,
             };
-            if let Some((site, mut built)) = built {
-                debug_assert!(matches!(site, RootSite::VarInit { .. }));
-                if let Some(temps) = built.declaration(ast) {
+            if let Some(Taken { key, nested, built }) = built {
+                let (value, temps) = self.hoisted(key, nested, built);
+                if let Some(temps) = temps {
                     if index > 0 {
                         let mut split = ArenaVec::with_capacity_in(index, ast);
                         split.extend(declaration.declarations.drain(..index));
@@ -179,11 +318,19 @@ impl<'a, 'f> Splicer<'a, 'f> {
                     }
                     before.push(temps);
                 }
-                declaration.declarations[index].init = Some(built.value);
+                declaration.declarations[index].init = Some(value);
             }
             index += 1;
         }
         before
+    }
+
+    /// The capture placed at the top of this function, if any.
+    fn function_top(&self, function: NodeId) -> Option<&'f str> {
+        if self.captures.function_tops.is_empty() {
+            return None;
+        }
+        self.captures.function_tops.get(&function).copied()
     }
 
     fn enter(&mut self, scope: Scope) {
@@ -305,8 +452,12 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                 return;
             }
         }
-        if let Some((_, built)) = self.take(expression) {
-            *expression = self.in_place(built);
+        if let Some(Taken { key, nested, built }) = self.take(expression) {
+            *expression = self.in_place(key, built);
+            // The deferred walk over the output lowers the roots left raw in it.
+            if nested {
+                walk_mut::walk_expression(self, expression);
+            }
             return;
         }
         walk_mut::walk_expression(self, expression);
@@ -316,26 +467,36 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
         let ast = self.builder.ast;
         let mut body = ArenaVec::with_capacity_in(statements.len(), ast);
         for mut statement in statements.drain(..) {
-            match &mut statement {
-                Statement::VariableDeclaration(declaration) => {
-                    body.extend(self.var_inits(declaration, false));
-                }
-                Statement::ExportDeclaration(export) => {
-                    if let Declaration::VariableDeclaration(declaration) = &mut export.declaration {
-                        body.extend(self.var_inits(declaration, true));
-                    }
-                }
-                Statement::ReturnStatement(statement) => {
-                    if let Some(argument) = &mut statement.argument
-                        && let Some((site, mut built)) = self.take(argument)
-                    {
-                        debug_assert!(matches!(site, RootSite::Return { .. }));
-                        body.extend(built.declaration(ast));
-                        statement.argument = Some(built.value);
-                    }
-                }
-                _ => {}
+            // A class method's capture goes before the statement and the temps hoisted before it.
+            if !self.captures.before_statements.is_empty()
+                && let Some(name) = self.captures.before_statements.get(&statement.node_id())
+            {
+                body.push(const_this(ast, statement.span(), name));
             }
+            // The statements placed before it: declarators split off and the hoisted temps.
+            let before = match &mut statement {
+                Statement::VariableDeclaration(declaration) => self.var_inits(declaration, false),
+                Statement::ExportDeclaration(export) => match &mut export.declaration {
+                    Declaration::VariableDeclaration(declaration) => {
+                        self.var_inits(declaration, true)
+                    }
+                    _ => Vec::new(),
+                },
+                // A `return` of a root (in source or in a generated function) hoists its temps.
+                Statement::ReturnStatement(statement) => match &mut statement.argument {
+                    Some(argument) => match self.take(argument) {
+                        Some(Taken { key, nested, built }) => {
+                            let (value, temps) = self.hoisted(key, nested, built);
+                            statement.argument = Some(value);
+                            temps.into_iter().collect()
+                        }
+                        None => Vec::new(),
+                    },
+                    None => Vec::new(),
+                },
+                _ => Vec::new(),
+            };
+            body.extend(before);
             self.visit_statement(&mut statement);
             body.push(statement);
         }
@@ -351,7 +512,14 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
             self.visit_function_body(body);
         }
         let names = self.leave();
+        let capture = self.function_top(function.node_id());
+        let span = function.span;
         if let Some(body) = &mut function.body {
+            // The capture goes at the top, and the temps above it.
+            if let Some(name) = capture {
+                body.statements
+                    .insert(0, const_this(self.builder.ast, span, name));
+            }
             self.unshift(&mut body.statements, &names);
         }
     }
@@ -367,7 +535,25 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
             Scope::FunctionBody
         });
         self.visit_arrow_function_body(&mut arrow.body);
-        let names = self.leave();
+        let mut names = self.leave();
+        if let Some(name) = self.function_top(arrow.node_id()) {
+            // Babel's `ensureBlock`, the capture at the top, and the temps above it.
+            if let Some(value) = arrow.get_expression_mut() {
+                let span = value.span();
+                let value = value.take_in(self.builder.ast);
+                arrow.body = ArrowFunctionBody::FunctionBody(return_body(
+                    self.builder.ast,
+                    span,
+                    ArenaVec::new_in(self.builder.ast),
+                    value,
+                ));
+            }
+            if let ArrowFunctionBody::FunctionBody(body) = &mut arrow.body {
+                body.statements
+                    .insert(0, const_this(self.builder.ast, arrow.span, name));
+                self.unshift(&mut body.statements, &std::mem::take(&mut names));
+            }
+        }
         if names.is_empty() {
             return;
         }
@@ -479,7 +665,11 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                 self.visit_expression(value);
                 let names = self.leave();
                 let value = value.take_in(self.builder.ast);
-                let mut statements = ArenaVec::with_capacity_in(2, self.builder.ast);
+                let mut statements = ArenaVec::with_capacity_in(3, self.builder.ast);
+                // `lower_class_field_value`: the capture, then the temps.
+                if let Some(name) = self.function_top(arrow.node_id()) {
+                    statements.push(const_this(self.builder.ast, span, name));
+                }
                 statements.extend(solid_emit_ssr::build::bare_vars(self.builder.ast, &names));
                 arrow.body = ArrowFunctionBody::FunctionBody(return_body(
                     self.builder.ast,

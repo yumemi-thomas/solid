@@ -15,7 +15,7 @@ use crate::{
 
 /// Babel's `isComponent` on a tag: a capitalized, `_` or `$` initial, a member expression or
 /// `this`.
-pub(crate) fn is_component_tag(name: &JSXElementName<'_>) -> bool {
+pub fn is_component_tag(name: &JSXElementName<'_>) -> bool {
     match name {
         JSXElementName::Identifier(_) | JSXElementName::NamespacedName(_) => false,
         JSXElementName::IdentifierReference(identifier) => identifier

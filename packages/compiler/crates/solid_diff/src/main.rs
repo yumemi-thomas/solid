@@ -5,7 +5,7 @@
 //! solid-diff --record <file>                                         # snapshot this build's outputs
 //! solid-diff --against <file>                                        # compare this build with a snapshot
 //! solid-diff --dump <task> <path>                                    # print one outcome
-//! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task, and why `jsx/dom` and `jsx/ssr` fall back
+//! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task, and why `jsx/dom`, `jsx/ssr` and `jsx/ssr/hoist-props-off` fall back
 //! solid-diff --bench [--task <prefix>] [--plain]                      # time rebuilt vs legacy `transform` where the rebuild compiles
 //! solid-diff --try <file> [--task <prefix>]                          # legacy's output and the rebuild's verdict, per DOM task
 //! ```
@@ -294,8 +294,9 @@ fn main() -> ExitCode {
                 100.0 * (templates + components + plain) as f64 / total.max(1) as f64
             );
         }
-        // Why `jsx/dom` and `jsx/ssr` fall back: the first unported construct of each module.
-        for name in ["jsx/dom", "jsx/ssr"] {
+        // Why `jsx/dom` and `jsx/ssr` fall back: the first unported construct of each module;
+        // and SSR's without `hoistProps`, which it refuses props getters under.
+        for name in ["jsx/dom", "jsx/ssr", "jsx/ssr/hoist-props-off"] {
             let Some(task) = tasks.iter().find(|task| task.name == name) else {
                 continue;
             };

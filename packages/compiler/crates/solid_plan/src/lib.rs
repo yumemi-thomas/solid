@@ -25,8 +25,10 @@ pub mod show;
 pub mod text;
 
 pub use build::build;
+pub use component::is_component_tag;
 pub use order::{
-    Body, Capture, CapturePlacement, EmitOrder, Lower, Mode, Out, Shape, Step, Stmt, traverse,
+    Body, Capture, CapturePlacement, EmitOrder, Lower, Mode, Out, Placement, Shape, Step, Stmt,
+    traverse,
 };
 pub use precheck::precheck;
 

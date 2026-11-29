@@ -588,7 +588,12 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
         self.names.fresh("_self$")
     }
 
-    fn lower(&mut self, key: RootKey, shape: bool) -> Result<solid_plan::Shape, Refusal> {
+    fn lower(
+        &mut self,
+        key: RootKey,
+        _placement: solid_plan::Placement,
+        shape: bool,
+    ) -> Result<solid_plan::Shape, Refusal> {
         let root = self.plans.root(key);
         let laid_out = Lowering::new(
             self.emitter,

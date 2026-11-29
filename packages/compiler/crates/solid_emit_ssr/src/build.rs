@@ -4,21 +4,22 @@
 //! Every generated node carries the span legacy gives it, which places comments and source-map
 //! segments.
 
-use oxc_allocator::{TakeIn, Vec as ArenaVec};
+use oxc_allocator::{CloneIn, GetAllocator, TakeIn, Vec as ArenaVec};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::VisitMut;
 use oxc_span::{GetSpan, SPAN, Span};
 use oxc_str::{Ident, Str};
 use oxc_syntax::node::NodeId;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use solid_kernel::Imports;
-use solid_plan::{Confident, ConfidentValue, ExprRef, Fold, ObjectKey, ObjectValue};
+use solid_plan::{Confident, ConfidentValue, ExprRef, Fold, ObjectKey, ObjectValue, ShowTernary};
 
+use crate::condition::{hoisted_condition_value, memo_thunk};
 use crate::escape::{Escaper, Literals};
 use crate::{
-    Attribute, AttributeForm, Init, Layout, NodeLayout, RootLayout, TemplateLayout, Value,
-    build_component, helper_rank,
+    Attribute, AttributeForm, ChildForm, ChildValue, Init, Layout, NodeLayout, RootLayout,
+    TemplateLayout, Value, build_component, helper_rank,
 };
 
 /// A root's value, and the temps it assigns first (`name = init`), in order: declared before
@@ -93,6 +94,14 @@ pub struct Builder<'b, 'a> {
     pub module_name: &'b str,
     /// `_$memo` (after the configured name); `None` when `memoWrapper` is off.
     pub memo: Option<&'b str>,
+    /// The native elements escaping left as they are, by node: a template of one part there
+    /// is its name alone (Babel's `wontEscape`).
+    pub wont_escape: &'b mut FxHashSet<NodeId>,
+    /// The lowered `<Show>` elements, by node: each is left in its ternary's consequent as it is,
+    /// its children for the root `ShowBody` built where the output puts it.
+    pub shows: &'b FxHashSet<NodeId>,
+    /// The `_self$` each captured `this` is written as, by node.
+    pub this_names: &'b FxHashMap<NodeId, String>,
 }
 
 /// What building one root reads and writes.
@@ -101,28 +110,40 @@ pub(crate) struct Cx<'c, 'a> {
     pub(crate) sources: Sources<'a>,
     pub(crate) escaper: Escaper<'c, 'a>,
     pub(crate) memo: Option<&'c str>,
+    /// Whether an `_$ssr` call was written.
+    pub(crate) ssr: bool,
+    pub(crate) this_names: &'c FxHashMap<NodeId, String>,
 }
 
-/// Builds a laid-out root, moving its hole expressions out of `root` (its JSX).
+/// Builds a laid-out root, moving its hole expressions out of `root` (its JSX). `show_body`
+/// builds the consequent of a lowered `<Show>`, `root` being its element.
 pub fn build_node<'a>(
     builder: &mut Builder<'_, 'a>,
     layout: &RootLayout<'_>,
     root: &mut Expression<'a>,
+    show_body: bool,
 ) -> Built<'a> {
     let ast = builder.ast;
+    let span = root.span();
+    let (expressions, shows) =
+        take_sources(root, ast, builder.shows, builder.this_names, show_body);
     let mut cx = Cx {
         ast,
-        sources: Sources {
-            expressions: take_sources(root, ast),
-        },
+        sources: Sources { expressions, shows },
         escaper: Escaper {
             ast,
             wrapped: false,
+            wont_escape: Vec::new(),
+            shows: builder.shows,
         },
         memo: builder.memo,
+        ssr: false,
+        this_names: builder.this_names,
     };
+    let wont_escape = matches!(root, Expression::JSXElement(element)
+        if builder.wont_escape.contains(&element.node_id()));
     let (value, temps) = match &layout.node {
-        NodeLayout::Template(template) => build_template(&mut cx, template),
+        NodeLayout::Template(template) => build_template(&mut cx, template, wont_escape),
         NodeLayout::Component(component) => {
             (build_component::component(&mut cx, component), Vec::new())
         }
@@ -138,6 +159,12 @@ pub fn build_node<'a>(
             "_$escape",
         );
     }
+    if cx.ssr {
+        builder
+            .imports
+            .request(helper_rank("ssr"), builder.module_name, "ssr", "_$ssr");
+    }
+    builder.wont_escape.extend(cx.escaper.wont_escape);
     Built {
         value,
         temps,
@@ -146,14 +173,16 @@ pub fn build_node<'a>(
             .iter()
             .map(|name| Ident::from_str_in(name, ast).as_str())
             .collect(),
-        span: root.span(),
+        span,
         order: layout.order,
     }
 }
 
-/// A root's container expressions, moved out of its JSX, by node.
+/// A root's container expressions, moved out of its JSX, by node, and the lowered `<Show>`
+/// elements in it, moved out whole (their own containers but their children taken).
 pub(crate) struct Sources<'a> {
     expressions: FxHashMap<NodeId, Expression<'a>>,
+    shows: FxHashMap<NodeId, Expression<'a>>,
 }
 
 impl<'a> Sources<'a> {
@@ -162,42 +191,129 @@ impl<'a> Sources<'a> {
             .remove(&value.0)
             .expect("every runtime value was taken from the root")
     }
+
+    /// A lowered `<Show>` element, for its ternary's consequent.
+    pub(crate) fn take_show(&mut self, show: NodeId) -> Expression<'a> {
+        self.shows.remove(&show).expect("a lowered Show is taken")
+    }
 }
 
 /// Moves every expression of a root's containers, spread children and spread attributes out of
-/// its JSX.
+/// its JSX, and the lowered `<Show>` elements in it (a root that is one too, unless its children
+/// are what is built), their children left in them.
+// Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
+#[allow(clippy::type_complexity, clippy::wildcard_enum_match_arm)]
 fn take_sources<'a>(
     root: &mut Expression<'a>,
     ast: &AstBuilder<'a>,
-) -> FxHashMap<NodeId, Expression<'a>> {
+    lowered: &FxHashSet<NodeId>,
+    this_names: &FxHashMap<NodeId, String>,
+    show_body: bool,
+) -> (
+    FxHashMap<NodeId, Expression<'a>>,
+    FxHashMap<NodeId, Expression<'a>>,
+) {
     struct Take<'a, 'b> {
         ast: &'b AstBuilder<'a>,
+        lowered: &'b FxHashSet<NodeId>,
+        this_names: &'b FxHashMap<NodeId, String>,
         sources: FxHashMap<NodeId, Expression<'a>>,
+        shows: FxHashMap<NodeId, Expression<'a>>,
+    }
+    impl<'a> Take<'a, '_> {
+        /// A lowered `<Show>`: its attributes' expressions, then the element itself.
+        fn show(&mut self, element: &mut JSXElement<'a>) {
+            self.visit_jsx_opening_element(&mut element.opening_element);
+        }
+
+        /// An expression moved out, each `this` the root's pre-pass replaces written as its
+        /// capture.
+        fn moved(&mut self, node: NodeId, mut expression: Expression<'a>) {
+            if !self.this_names.is_empty() {
+                substitute_this(self.ast, self.this_names, &mut expression);
+            }
+            self.sources.insert(node, expression);
+        }
     }
     impl<'a> VisitMut<'a> for Take<'a, '_> {
+        fn visit_jsx_child(&mut self, child: &mut JSXChild<'a>) {
+            if let JSXChild::Element(element) = child
+                && !self.lowered.is_empty()
+                && self.lowered.contains(&element.node_id())
+            {
+                self.show(element);
+                let JSXChild::Element(element) = child.take_in(self.ast) else {
+                    unreachable!("matched above");
+                };
+                let node = element.node_id();
+                self.shows.insert(node, Expression::JSXElement(element));
+                return;
+            }
+            oxc_ast_visit::walk_mut::walk_jsx_child(self, child);
+        }
         fn visit_jsx_expression_container(&mut self, container: &mut JSXExpressionContainer<'a>) {
             if let Some(expression) = container.expression.as_expression() {
                 let node = expression.node_id();
                 let expression = container.expression.take_in(self.ast).into_expression();
-                self.sources.insert(node, expression);
+                self.moved(node, expression);
             }
         }
         fn visit_jsx_spread_child(&mut self, spread: &mut JSXSpreadChild<'a>) {
             let node = spread.expression.node_id();
-            self.sources
-                .insert(node, spread.expression.take_in(self.ast));
+            let expression = spread.expression.take_in(self.ast);
+            self.moved(node, expression);
         }
         fn visit_jsx_spread_attribute(&mut self, spread: &mut JSXSpreadAttribute<'a>) {
             let node = spread.argument.node_id();
-            self.sources.insert(node, spread.argument.take_in(self.ast));
+            let expression = spread.argument.take_in(self.ast);
+            self.moved(node, expression);
         }
     }
     let mut take = Take {
         ast,
+        lowered,
+        this_names,
         sources: FxHashMap::default(),
+        shows: FxHashMap::default(),
     };
-    take.visit_expression(root);
-    take.sources
+    match root {
+        // A root that is a lowered `<Show>` (its wrapper fragment) holds its element whole.
+        Expression::JSXElement(element) if !show_body && lowered.contains(&element.node_id()) => {
+            take.show(element);
+            let node = element.node_id();
+            let element = root.take_in(ast);
+            take.shows.insert(node, element);
+        }
+        root => take.visit_expression(root),
+    }
+    (take.sources, take.shows)
+}
+
+/// Writes each `this` of `expression` that a capture replaces as the capture's name.
+fn substitute_this<'a>(
+    ast: &AstBuilder<'a>,
+    names: &FxHashMap<NodeId, String>,
+    expression: &mut Expression<'a>,
+) {
+    struct Substitute<'s, 'b, 'a> {
+        ast: &'b AstBuilder<'a>,
+        names: &'s FxHashMap<NodeId, String>,
+    }
+    impl<'a> VisitMut<'a> for Substitute<'_, '_, 'a> {
+        fn visit_expression(&mut self, expression: &mut Expression<'a>) {
+            if let Expression::ThisExpression(this) = expression
+                && let Some(name) = self.names.get(&this.node_id())
+            {
+                let node = this.node_id();
+                let replacement = identifier(self.ast, this.span, name);
+                replacement.set_node_id(node);
+                *expression = replacement;
+                return;
+            }
+            oxc_ast_visit::walk_mut::walk_expression(self, expression);
+        }
+    }
+    Substitute { ast, names }.visit_expression(expression);
 }
 
 /// A template lowered in place: `(a = init, …, _$ssr(...))`.
@@ -205,15 +321,17 @@ pub(crate) fn template_in_place<'a>(
     cx: &mut Cx<'_, 'a>,
     layout: &TemplateLayout<'_>,
 ) -> Expression<'a> {
-    let (value, temps) = build_template(cx, layout);
+    let (value, temps) = build_template(cx, layout, false);
     sequence(cx.ast, layout.span, temps, value)
 }
 
-/// `_$ssr(_tmpl$N, ...values)` (values only for a template of several parts), and its temps.
+/// `_$ssr(_tmpl$N, ...values)` (values only for a template of several parts), and its temps;
+/// where escaping left the element as it is, a template of one part is `_tmpl$N` alone.
 #[allow(clippy::type_complexity)]
 fn build_template<'a>(
     cx: &mut Cx<'_, 'a>,
     layout: &TemplateLayout<'_>,
+    wont_escape: bool,
 ) -> (Expression<'a>, Vec<(&'a str, Expression<'a>)>) {
     let ast = cx.ast;
     let span = layout.span;
@@ -226,13 +344,14 @@ fn build_template<'a>(
                 Init::Child {
                     value,
                     span,
-                    thunk,
+                    form,
                     escape,
                 } => {
-                    let mut value = cx.sources.take(*value);
-                    if *thunk {
-                        value = thunk_of(ast, *span, value);
-                    }
+                    let value = match value {
+                        ChildValue::Source(value) => cx.sources.take(*value),
+                        ChildValue::Show(ternary) => show_ternary(cx, ternary),
+                    };
+                    let mut value = child_form(cx, *span, value, form);
                     if *escape {
                         cx.escaper.escape(&mut value, false, Literals::Top);
                     }
@@ -272,6 +391,10 @@ fn build_template<'a>(
             (Ident::from_str_in(&temp.name, ast).as_str(), init)
         })
         .collect();
+    if wont_escape && layout.parts == 1 {
+        return (identifier(ast, span, &layout.template), temps);
+    }
+    cx.ssr = true;
     let mut arguments = ArenaVec::with_capacity_in(1 + layout.values.len(), ast);
     arguments.push(Argument::from(identifier(ast, span, &layout.template)));
     if layout.parts > 1 {
@@ -283,6 +406,148 @@ fn build_template<'a>(
         }
     }
     (call(ast, span, "_$ssr", arguments), temps)
+}
+
+/// A child hole's value as its form writes it.
+fn child_form<'a>(
+    cx: &mut Cx<'_, 'a>,
+    span: Span,
+    value: Expression<'a>,
+    form: &ChildForm<'_>,
+) -> Expression<'a> {
+    let ast = cx.ast;
+    match form {
+        ChildForm::Raw => value,
+        ChildForm::Thunk => thunk_of(ast, span, value),
+        ChildForm::Condition { condition, memo } => {
+            let mut hoisted = None;
+            let value = hoisted_condition_value(
+                ast,
+                span,
+                value,
+                condition,
+                memo.as_deref(),
+                cx.memo,
+                &mut hoisted,
+            );
+            let thunk = thunk_of(ast, span, value);
+            match hoisted {
+                // `(() => { var _c$ = memo(() => test); return () => value; })()`.
+                Some((name, test)) => {
+                    let init = memo_thunk(ast, span, test, cx.memo);
+                    let declaration = var_declaration(
+                        ast,
+                        span,
+                        [(Ident::from_str_in(name, ast).as_str(), Some(init))],
+                    );
+                    let mut statements = ArenaVec::with_capacity_in(2, ast);
+                    statements.push(declaration);
+                    statements.push(Statement::new_return_statement(span, Some(thunk), ast));
+                    let body = FunctionBody::boxed(span, ArenaVec::new_in(ast), statements, ast);
+                    let arrow = arrow(
+                        ast,
+                        span,
+                        ArenaVec::new_in(ast),
+                        ArrowFunctionBody::FunctionBody(body),
+                    );
+                    call_expression(ast, span, arrow, ArenaVec::new_in(ast))
+                }
+                None => thunk,
+            }
+        }
+    }
+}
+
+/// A lowered `<Show>`'s ternary, `when ? consequent : fallback` (`void 0` for a missing part),
+/// every generated node spanned like the element; the consequent is the element itself, left
+/// for the root `ShowBody` to be built where the output puts it.
+// Matches on oxc's `Expression` fall back for every other shape; the lint is for plan enums.
+#[allow(clippy::wildcard_enum_match_arm)]
+pub(crate) fn show_ternary<'a>(cx: &mut Cx<'_, 'a>, ternary: &ShowTernary) -> Expression<'a> {
+    let ast = cx.ast;
+    let span = ternary.span;
+    let void = || {
+        let zero = Expression::new_numeric_literal(span, 0.0, None, ast);
+        Expression::new_unary_expression(span, UnaryOperator::Void, zero, ast)
+    };
+    let test = cx.sources.take(ternary.when);
+    let consequent = match (ternary.body, &ternary.callback) {
+        // A callback's body, each `u()` a copy of `when`, for the root `ShowCallbackBody`.
+        (Some(_), Some(callback)) => {
+            let Expression::ArrowFunctionExpression(arrow) =
+                without_wrappers(cx.sources.take(callback.callback))
+            else {
+                unreachable!("planned as an arrow");
+            };
+            let mut body = match arrow.unbox().body {
+                ArrowFunctionBody::FunctionBody(_) => unreachable!("planned with a JSX body"),
+                body => without_wrappers(body.into_expression()),
+            };
+            substitute_calls(ast, &test, &callback.calls, &mut body);
+            body
+        }
+        (Some(_), None) => cx.sources.take_show(ternary.show),
+        (None, _) => void(),
+    };
+    let alternate = match ternary.fallback {
+        Some(fallback) => cx.sources.take(fallback),
+        None => void(),
+    };
+    Expression::new_conditional_expression(span, test, consequent, alternate, ast)
+}
+
+/// Replaces each of `calls` in `expression` by a copy of `when`, which keeps the call's node:
+/// the plan's references to it hold.
+fn substitute_calls<'a>(
+    ast: &AstBuilder<'a>,
+    when: &Expression<'a>,
+    calls: &[NodeId],
+    expression: &mut Expression<'a>,
+) {
+    struct Substitute<'s, 'b, 'a> {
+        ast: &'b AstBuilder<'a>,
+        when: &'s Expression<'a>,
+        calls: &'s [NodeId],
+    }
+    impl<'a> VisitMut<'a> for Substitute<'_, '_, 'a> {
+        fn visit_expression(&mut self, expression: &mut Expression<'a>) {
+            if let Expression::CallExpression(call) = expression
+                && self.calls.contains(&call.node_id())
+            {
+                let copy = self.when.clone_in(self.ast.allocator());
+                copy.set_node_id(call.node_id());
+                *expression = copy;
+                return;
+            }
+            oxc_ast_visit::walk_mut::walk_expression(self, expression);
+        }
+    }
+    Substitute { ast, when, calls }.visit_expression(expression);
+}
+
+/// An expression through parentheses and the TypeScript wrappers a `<Show>` callback may
+/// carry.
+#[allow(clippy::wildcard_enum_match_arm)]
+fn without_wrappers(mut expression: Expression<'_>) -> Expression<'_> {
+    loop {
+        expression = match expression {
+            Expression::ParenthesizedExpression(inner) => inner.unbox().expression,
+            Expression::TSAsExpression(inner) => inner.unbox().expression,
+            Expression::TSSatisfiesExpression(inner) => inner.unbox().expression,
+            Expression::TSNonNullExpression(inner) => inner.unbox().expression,
+            other => return other,
+        };
+    }
+}
+
+/// `callee(...arguments)`.
+pub(crate) fn call_expression<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    callee: Expression<'a>,
+    arguments: ArenaVec<'a, Argument<'a>>,
+) -> Expression<'a> {
+    Expression::new_call_expression(span, callee, None, arguments, false, ast)
 }
 
 /// An attribute's value as written in place (or as a thunk's body).
@@ -768,6 +1033,48 @@ pub fn var_declaration<'a>(
         false,
         ast,
     ))
+}
+
+/// `const name = this;` (Babel's `transformThis`), every node spanned `span`.
+pub fn const_this<'a>(ast: &AstBuilder<'a>, span: Span, name: &str) -> Statement<'a> {
+    let declarator = VariableDeclarator::new(
+        span,
+        BindingPattern::new_binding_identifier(span, Ident::from_str_in(name, ast), ast),
+        None,
+        Some(Expression::new_this_expression(span, ast)),
+        false,
+        ast,
+    );
+    Statement::VariableDeclaration(VariableDeclaration::boxed(
+        span,
+        VariableDeclarationKind::Const,
+        ArenaVec::from_value_in(declarator, ast),
+        false,
+        ast,
+    ))
+}
+
+/// `(() => { ...statements; return value; })()`, every node spanned `span`.
+pub fn iife<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    mut statements: Vec<Statement<'a>>,
+    value: Expression<'a>,
+) -> Expression<'a> {
+    statements.push(Statement::new_return_statement(span, Some(value), ast));
+    let body = FunctionBody::boxed(
+        span,
+        ArenaVec::new_in(ast),
+        ArenaVec::from_iter_in(statements, ast),
+        ast,
+    );
+    let arrow = arrow(
+        ast,
+        span,
+        ArenaVec::new_in(ast),
+        ArrowFunctionBody::FunctionBody(body),
+    );
+    call_expression(ast, span, arrow, ArenaVec::new_in(ast))
 }
 
 /// `var a, b;`: the temps a scope declares bare, in the order they were pushed (Babel's

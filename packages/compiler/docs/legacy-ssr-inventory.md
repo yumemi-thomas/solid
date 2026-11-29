@@ -451,7 +451,12 @@ The fragment code is shared (`shared/fragment.rs:14-80`):
   - a class method puts `const _self$ = this;` before the statement, before its setup;
   - a function puts it at the top of the body;
   - with no function parent it wraps the root `(() => { const _self$ = this; return …; })()`,
-    recorded in `module_capture_iifes` for `hoistProps` (shared/transform.rs:743-747);
+    recorded in `module_capture_iifes` for `hoistProps` (shared/transform.rs:743-747). For a
+    statement root, that arrow is the first function body the deferred walk enters, so it takes
+    the root's pending temps: `(() => { var _v$ = …; const _self$ = this; return _$ssr(…); })()`
+    (§3.3), and the earlier declarators do not split off;
+  - a function's bare temps are unshifted when its frame closes, so they come above its capture
+    (`{ var _v$; const _self$ = this; … }`); only a class property arrow puts the capture first;
   - in a class field it is an IIFE, or the top of the arrow body (4064-4130).
 - Events and `prop:` are dropped. Refs on native elements are evaluated into `_ref$`. Removed 1.x
   forms (`classList`, `on:`, `use:`, …) are errors (shared/removed.rs).
@@ -792,6 +797,16 @@ Until slice 6, `hydratable` is refused, as DOM does today.
    - `wont_escape` handed down to nested roots; group arrows and getters as `var` targets.
    - `ShowBody` and callback roots; `_self$` placement.
    - Estimate, from DOM's +934 for nested roots and +269 for `<Show>`: about 4100 inputs.
+   - Built: 4320 of 4681 inputs on `ssr/hoist-props-off` and its two variants (2098 with
+     templates, 1533 with component calls only), 2250 on `ssr`, `ssr/source-names` and
+     `ssr/source-map` (`hoistProps` refuses 2170 first), 2172 on `ssr/no-wrap-conditionals`
+     (`<Show>` stays a component there, its getters `hoistProps`'). Memoized conditions came with it: `<Show>` in a
+     native element needs the hoisted `_c$`. Escaping stayed a build-time rewrite: a single-part
+     nested template's bare `_tmpl$` affects only the `ssr` import, which the builder requests.
+     Found on the way (§4): legacy returns a nested single-part template's name before placing
+     its temps, dropping a ref's (refused); one wrapped dynamic component child without a memo
+     helper unwraps a call by shape (refused, no SSR task has the helper off); a module-level
+     statement root's temps go into its `this` capture's arrow (§5.7).
 5. **Spreads and the SSR-only elements.**
    - `ssrElement` (props arrays, tail, `_sk$`, ref thunk, children), `<select>`/`<option>`,
      link claims, foreign `<script>`/`<style>`.

@@ -160,9 +160,15 @@ pub enum Mode {
 pub trait Lower {
     type Error: From<Unsupported>;
 
-    /// Lowers `key` (allocating its names now) and describes its output; when `shape` is
-    /// false (the root holds no other root) only whether it has setup matters.
-    fn lower(&mut self, key: RootKey, shape: bool) -> Result<Shape, Self::Error>;
+    /// Lowers `key` (allocating its names now), its setup going where `placement` says, and
+    /// describes its output; when `shape` is false (the root holds no other root) only whether
+    /// it has setup matters.
+    fn lower(
+        &mut self,
+        key: RootKey,
+        placement: Placement,
+        shape: bool,
+    ) -> Result<Shape, Self::Error>;
 
     /// Allocates the name of a new `this` capture (`_self$`), before the root that makes it
     /// is lowered.
@@ -231,7 +237,7 @@ pub fn traverse<L: Lower>(
         && !out_of_order
     {
         for &key in &plans.top_level {
-            lower.lower(key, false)?;
+            lower.lower(key, Placement::of_site(plans.root(key).site, mode), false)?;
         }
         return Ok(EmitOrder {
             roots: plans.top_level.clone(),
@@ -315,11 +321,29 @@ struct Lowered {
     value: Out,
 }
 
-#[derive(Clone, Copy)]
-enum Placement {
+/// Where a root's setup goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    /// In an expression: inside an arrow called at once (DOM), or as the assignments of a
+    /// sequence before the value, their names declared elsewhere (SSR).
     InPlace,
+    /// Before the statement the root is a `var` initializer or `return` argument of.
     Hoisted,
+    /// In the body of the class property arrow the root is the expression body of.
     ArrowBody,
+}
+
+impl Placement {
+    /// Where a root that no other root holds goes, from its site.
+    pub fn of_site(site: crate::RootSite, mode: Mode) -> Self {
+        match site {
+            crate::RootSite::VarInit { .. } | crate::RootSite::Return { .. } => Placement::Hoisted,
+            crate::RootSite::ArrowClassField { .. } if mode == Mode::Dom => Placement::ArrowBody,
+            crate::RootSite::Expression
+            | crate::RootSite::ClassField { .. }
+            | crate::RootSite::ArrowClassField { .. } => Placement::InPlace,
+        }
+    }
 }
 
 /// A function the transform walk processed, so the deferred walk skips it.
@@ -610,7 +634,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
         }
         let shape = match self
             .lower
-            .lower(key, !self.plans.root(key).nested.is_empty())
+            .lower(key, placement, !self.plans.root(key).nested.is_empty())
         {
             Ok(shape) => shape,
             Err(error) => {
@@ -622,6 +646,9 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
         self.pending_roots.remove(&pending_key(self.plans, key));
         // A class property arrow's root takes the capture at once; any other root, with no
         // function around it, wraps its value in it.
+        let wrapped = self.pending.is_some()
+            && self.frames.is_empty()
+            && matches!(placement, Placement::InPlace | Placement::Hoisted);
         match placement {
             Placement::ArrowBody => self.place(CapturePlacement::ArrowField(key)),
             Placement::InPlace | Placement::Hoisted if self.frames.is_empty() => {
@@ -630,6 +657,16 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             Placement::InPlace | Placement::Hoisted => {}
         }
         let lowered = Rc::new(match placement {
+            // SSR: the capture's arrow is the first function body the deferred walk enters
+            // after the statement, which takes the setup (lowering its JSX in place there).
+            Placement::Hoisted if wrapped && self.mode == Mode::Ssr && !shape.setup.is_empty() => {
+                let mut statements = shape.setup;
+                statements.push(Stmt::Return(shape.value));
+                Lowered {
+                    setup: Vec::new(),
+                    value: Out::Function(Body::Statements(statements)),
+                }
+            }
             Placement::Hoisted => Lowered {
                 setup: shape.setup,
                 value: shape.value,
@@ -954,13 +991,16 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
                     return self.returned(value, list, || Item::Generated(statement));
                 }
             }
-            Stmt::Var(out) => {
+            // SSR walks a generated declaration (a hole's temp) as an expression: its JSX
+            // lowers in place.
+            Stmt::Var(out) if self.mode == Mode::Dom => {
                 if let Some(value) = direct_source(out, containers)
                     && Jsx::of(value.get_inner_expression()).is_some()
                 {
                     return self.unsupported(value.span(), "JSX in a generated declaration");
                 }
             }
+            Stmt::Var(_) => {}
             Stmt::Expression(_) => {}
         }
         self.walk_stmt(statement, containers, false);

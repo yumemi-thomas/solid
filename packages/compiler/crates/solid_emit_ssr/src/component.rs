@@ -40,10 +40,10 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 self.imports
                     .request(HELPERS.len() as u32, module, name, &format!("_${name}"));
             }
-            Callee::CapturedThis { span, .. } => {
-                return Err(Unsupported::new(*span, "SSR this capture").into());
-            }
-            Callee::Identifier(_) | Callee::Member { .. } | Callee::This(_) => {}
+            Callee::Identifier(_)
+            | Callee::Member { .. }
+            | Callee::This(_)
+            | Callee::CapturedThis { .. } => {}
         }
         let mut ref_ids = Vec::new();
         for prop in &component.props {
@@ -68,6 +68,18 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         }
         // Babel wraps a dynamic child by the children `filterChildren` keeps.
         let wrap = component.several_children;
+        // Without the memo helper, the getter of one wrapped child takes the body of any call
+        // whose first argument is a function, which the shape does not tell.
+        if wrap
+            && options.memo_wrapper.is_none()
+            && matches!(
+                component.children.as_slice(),
+                [ComponentChild::Expression { dynamic: true, .. }
+                    | ComponentChild::Spread { dynamic: true, .. }]
+            )
+        {
+            return Err(Unsupported::new(component.span, "SSR one child without a memo").into());
+        }
         let mut children = Vec::new();
         for child in &component.children {
             match child {
@@ -114,6 +126,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
             children,
             label,
             merge,
+            memo: options.memo_wrapper.is_some(),
         })
     }
 
@@ -134,8 +147,13 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 }
                 FragmentChild::Spread { dynamic: true, .. } => self.request_memo(),
                 FragmentChild::Node(node) => children.push(self.node(node)?),
-                FragmentChild::Show { span, .. } => {
-                    return Err(Unsupported::new(*span, "SSR lowered Show").into());
+                FragmentChild::Show { hole, .. } => {
+                    if let Some(hole) = hole {
+                        if matches!(hole, Hole::Condition(_)) {
+                            self.request_memo();
+                        }
+                        self.request_memo();
+                    }
                 }
                 FragmentChild::Text { .. }
                 | FragmentChild::Expression { hole: None, .. }

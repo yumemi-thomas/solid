@@ -13,12 +13,14 @@ use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_span::{GetSpan, SPAN, Span};
 use oxc_str::Ident;
-use solid_plan::{
-    Callee, ComponentChild, ComponentRef, Condition, FragmentChild, Hole, PropEntry, PropForm,
-};
+use solid_plan::{Callee, ComponentChild, ComponentRef, FragmentChild, Hole, PropEntry, PropForm};
 
-use crate::build::{Cx, arrow, identifier, string, template_in_place, thunk_of};
+use crate::build::{
+    Cx, arrow, call_expression as call, identifier, show_ternary, string, template_in_place,
+    thunk_of,
+};
 use crate::component::children_getter;
+use crate::condition::{condition_value, not_not};
 use crate::{ComponentLayout, FragmentLayout, Label, NodeLayout};
 
 /// A node lowered in place, as the value its parent holds.
@@ -36,7 +38,7 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
     let ast = cx.ast;
     let plan = layout.plan;
     let span = plan.span;
-    let callee = build_callee(ast, &plan.callee);
+    let callee = build_callee(ast, &plan.callee, cx.this_names);
     let mut setup = Vec::new();
     let mut objects: Vec<Expression<'a>> = Vec::new();
     let mut running = ArenaVec::new_in(ast);
@@ -386,7 +388,23 @@ pub(crate) fn fragment<'a>(cx: &mut Cx<'_, 'a>, layout: &FragmentLayout<'_>) -> 
             FragmentChild::Node(_) => {
                 node(cx, nodes.next().expect("a layout for every node child"))
             }
-            FragmentChild::Show { .. } => unreachable!("refused when laid out"),
+            FragmentChild::Show {
+                ternary,
+                span,
+                hole,
+            } => {
+                let value = show_ternary(cx, ternary);
+                match hole {
+                    None => value,
+                    Some(Hole::Condition(condition)) => {
+                        let value = condition_value(ast, *span, value, condition, cx.memo);
+                        memo_wrap(ast, *span, thunk_of(ast, *span, value), cx.memo)
+                    }
+                    Some(Hole::Thunk | Hole::Raw | Hole::Callee) => {
+                        memo_wrap(ast, *span, thunk_of(ast, *span, value), cx.memo)
+                    }
+                }
+            }
         };
         values.push(value);
     }
@@ -423,93 +441,6 @@ fn memo_call<'a>(
     call_named(ast, span, memo, vec![value])
 }
 
-/// Babel's `transformCondition` with its memos inline: a memoized test becomes
-/// `memo(() => test)()`, a branch that is itself a condition is transformed too.
-fn condition_value<'a>(
-    ast: &AstBuilder<'a>,
-    span: Span,
-    value: Expression<'a>,
-    condition: &Condition,
-    memo: Option<&str>,
-) -> Expression<'a> {
-    match (condition, value) {
-        (
-            Condition::Ternary {
-                booleanize,
-                consequent,
-                alternate,
-            },
-            Expression::ConditionalExpression(conditional),
-        ) => {
-            let conditional = conditional.unbox();
-            let test = if *booleanize {
-                not_not(ast, span, conditional.test)
-            } else {
-                conditional.test
-            };
-            let test = memoized(ast, span, test, memo);
-            let consequent = branch(ast, span, conditional.consequent, consequent, memo);
-            let alternate = branch(ast, span, conditional.alternate, alternate, memo);
-            Expression::new_conditional_expression(span, test, consequent, alternate, ast)
-        }
-        (Condition::Chain(inner), Expression::LogicalExpression(logical)) => {
-            let logical = logical.unbox();
-            let left = condition_value(ast, span, logical.left, inner, memo);
-            Expression::new_logical_expression(span, left, logical.operator, logical.right, ast)
-        }
-        (Condition::And { bool_left }, Expression::LogicalExpression(logical)) => {
-            let logical = logical.unbox();
-            if *bool_left {
-                let test = memoized(ast, span, logical.left, memo);
-                Expression::new_logical_expression(
-                    span,
-                    test,
-                    LogicalOperator::And,
-                    logical.right,
-                    ast,
-                )
-            } else {
-                let left = logical.left.clone_in(ast.allocator());
-                let test = memoized(ast, span, not_not(ast, span, logical.left), memo);
-                Expression::new_conditional_expression(span, test, logical.right, left, ast)
-            }
-        }
-        (Condition::Unchanged, value) => value,
-        (condition, value) => {
-            unreachable!("condition {condition:?} planned for another shape: {value:?}")
-        }
-    }
-}
-
-fn branch<'a>(
-    ast: &AstBuilder<'a>,
-    span: Span,
-    value: Expression<'a>,
-    condition: &Option<Box<Condition>>,
-    memo: Option<&str>,
-) -> Expression<'a> {
-    match condition {
-        Some(condition) => condition_value(ast, span, value, condition, memo),
-        None => value,
-    }
-}
-
-/// `memo(() => { return test; })()`, the bare thunk called when `memoWrapper` is off.
-fn memoized<'a>(
-    ast: &AstBuilder<'a>,
-    span: Span,
-    test: Expression<'a>,
-    memo: Option<&str>,
-) -> Expression<'a> {
-    let thunk = memo_wrap(ast, span, thunk_of(ast, span, test), memo);
-    call(ast, span, thunk, ArenaVec::new_in(ast))
-}
-
-fn not_not<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>) -> Expression<'a> {
-    let inner = Expression::new_unary_expression(span, UnaryOperator::LogicalNot, value, ast);
-    Expression::new_unary_expression(span, UnaryOperator::LogicalNot, inner, ast)
-}
-
 /// The statements of a zero-argument arrow called in place, for a getter's body: its block, or
 /// `return` of its expression.
 #[allow(clippy::wildcard_enum_match_arm)]
@@ -530,7 +461,11 @@ fn inlined<'a>(ast: &AstBuilder<'a>, span: Span, value: Expression<'a>) -> Vec<S
     }
 }
 
-fn build_callee<'a>(ast: &AstBuilder<'a>, callee: &Callee) -> Expression<'a> {
+fn build_callee<'a>(
+    ast: &AstBuilder<'a>,
+    callee: &Callee,
+    this_names: &rustc_hash::FxHashMap<oxc_syntax::node::NodeId, String>,
+) -> Expression<'a> {
     match callee {
         Callee::BuiltIn(name) => identifier(ast, SPAN, &format!("_${name}")),
         Callee::Identifier(name) => identifier(ast, SPAN, name),
@@ -539,7 +474,7 @@ fn build_callee<'a>(ast: &AstBuilder<'a>, callee: &Callee) -> Expression<'a> {
             property,
             span,
         } => {
-            let object = build_callee(ast, object);
+            let object = build_callee(ast, object, this_names);
             if is_identifier_key(property) {
                 member(ast, *span, object, property)
             } else {
@@ -553,7 +488,8 @@ fn build_callee<'a>(ast: &AstBuilder<'a>, callee: &Callee) -> Expression<'a> {
             }
         }
         Callee::This(span) => Expression::new_this_expression(*span, ast),
-        Callee::CapturedThis { .. } => unreachable!("refused when laid out"),
+        // A tag's `this` the root's pre-pass replaced: an identifier like any other tag's.
+        Callee::CapturedThis { node, .. } => identifier(ast, SPAN, &this_names[node]),
     }
 }
 
@@ -692,16 +628,6 @@ fn member<'a>(
         false,
         ast,
     )
-}
-
-/// `callee(...arguments)`.
-fn call<'a>(
-    ast: &AstBuilder<'a>,
-    span: Span,
-    callee: Expression<'a>,
-    arguments: ArenaVec<'a, Argument<'a>>,
-) -> Expression<'a> {
-    Expression::new_call_expression(span, callee, None, arguments, false, ast)
 }
 
 /// `callee(...arguments)`, the callee an identifier, every node spanned `span`.

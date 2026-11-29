@@ -55,7 +55,12 @@ impl Lower for Holes<'_> {
     fn capture_name(&mut self) -> String {
         "_self$".to_owned()
     }
-    fn lower(&mut self, key: RootKey, _shape: bool) -> Result<Shape, Unsupported> {
+    fn lower(
+        &mut self,
+        key: RootKey,
+        _placement: solid_plan::Placement,
+        _shape: bool,
+    ) -> Result<Shape, Unsupported> {
         let setup = match &self.0.root(key).node {
             PlanNode::Element(element) => element
                 .children

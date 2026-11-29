@@ -680,9 +680,12 @@ fn rebuilt_ssr_transform_compiles_real_inputs() {
                 );
                 // Props getters compile only without `hoistProps` (not ported yet).
                 let (template_floor, component_floor) = if task.name.contains("hoist-props-off") {
-                    (1_000, 1_200)
+                    (1_950, 1_450)
+                } else if task.name == "jsx/ssr/no-wrap-conditionals" {
+                    // `<Show>` is not lowered: its getters are `hoistProps`'.
+                    (750, 600)
                 } else {
-                    (650, 600)
+                    (780, 650)
                 };
                 assert!(
                     templates >= template_floor,
@@ -769,10 +772,16 @@ fn rebuilt_ssr_transform_probes() {
         .into_iter()
         .find(|t| t.name == "jsx/ssr/hoist-props-off")
         .unwrap();
+    assert_eq!(coverage("ssr-nested-plain.tsx"), Coverage::Templates);
+    assert_eq!(coverage("ssr-nested-places.tsx"), Coverage::Templates);
     for (probe, compiled) in [
         ("ssr-components-props.tsx", Coverage::Components),
         ("ssr-components-children.tsx", Coverage::Templates),
         ("ssr-components-in-elements.tsx", Coverage::Templates),
+        ("ssr-nested-holes.tsx", Coverage::Templates),
+        ("ssr-nested-components.tsx", Coverage::Templates),
+        ("ssr-nested-show.tsx", Coverage::Templates),
+        ("ssr-nested-this.tsx", Coverage::Templates),
     ] {
         assert_eq!(
             coverage(probe),
@@ -789,4 +798,12 @@ fn rebuilt_ssr_transform_probes() {
             "{probe}"
         );
     }
+    let input = inputs
+        .iter()
+        .find(|input| input.path.ends_with("probes/ssr-nested-stolen-setup.tsx"))
+        .unwrap();
+    assert_eq!(
+        rebuild_coverage(&hoist_off, input).unwrap(),
+        Coverage::Fallback("SSR setup a function body takes")
+    );
 }

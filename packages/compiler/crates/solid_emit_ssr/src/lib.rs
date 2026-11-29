@@ -27,18 +27,21 @@ use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use solid_kernel::{Diagnostic, Imports, Names};
 use solid_plan::{
-    Component, ExprRef, Fragment, Lower, ObjectValue, PlanNode, Plans, RootKey, Unsupported,
+    Component, Condition, ExprRef, Fragment, Lower, ObjectValue, PlanNode, Plans, RootKey,
+    ShowTernary, Unsupported,
 };
 
 mod attrs;
 pub mod build;
 mod build_component;
 mod component;
+mod condition;
 mod escape;
 mod lower;
+mod shape;
 mod template;
 
-pub use build::{Builder, Built, build_node, build_prelude};
+pub use build::{Builder, Built, build_node, build_prelude, const_this, iife};
 
 pub struct SsrOptions<'o> {
     pub module_name: &'o str,
@@ -158,6 +161,8 @@ pub struct ComponentLayout<'p> {
     pub label: Option<Label>,
     /// The props objects are merged (several, or a dynamic spread).
     pub merge: bool,
+    /// A dynamic child of several is behind `memo` (the helper is on).
+    pub memo: bool,
 }
 
 #[derive(Debug)]
@@ -195,9 +200,9 @@ pub enum Init<'p> {
     /// A child expression: escaped unless the element's text is raw, behind a thunk when it
     /// reads something reactive.
     Child {
-        value: ExprRef,
+        value: ChildValue<'p>,
         span: Span,
-        thunk: bool,
+        form: ChildForm<'p>,
         escape: bool,
     },
     /// An attribute that reads something reactive, behind a thunk: `() => { return v; }`, or
@@ -211,6 +216,30 @@ pub enum Init<'p> {
     Component {
         layout: Box<ComponentLayout<'p>>,
         escape: bool,
+    },
+}
+
+/// What a child hole holds.
+#[derive(Debug, Clone, Copy)]
+pub enum ChildValue<'p> {
+    Source(ExprRef),
+    /// A lowered `<Show>`: `when ? consequent : fallback`.
+    Show(&'p ShowTernary),
+}
+
+/// How a child hole's value is written.
+#[derive(Debug)]
+pub enum ChildForm<'p> {
+    /// As it is (it reads nothing reactive).
+    Raw,
+    /// `() => { return value; }`.
+    Thunk,
+    /// Babel's `transformCondition`: `() => { return value; }` with its tests memoized inline,
+    /// or with the outermost one hoisted into `memo`,
+    /// `(() => { var _c$ = memo(() => test); return () => { return value; }; })()`.
+    Condition {
+        condition: &'p Condition,
+        memo: Option<String>,
     },
 }
 
@@ -303,6 +332,10 @@ pub(crate) fn register(
 pub struct Layout<'p> {
     pub roots: FxHashMap<RootKey, RootLayout<'p>>,
     pub templates: Vec<Template>,
+    /// Each `const _self$ = this;` and where it goes.
+    pub captures: Vec<solid_plan::Capture>,
+    /// The `_self$` each captured `this` is written as, by node.
+    pub this_names: FxHashMap<oxc_syntax::node::NodeId, String>,
 }
 
 pub struct SsrEmitter<'o> {
@@ -324,14 +357,6 @@ impl<'o> SsrEmitter<'o> {
         imports: &mut Imports,
         source: &str,
     ) -> Result<Layout<'p>, Refusal> {
-        // Not yet: a root inside another's expressions (its escape position and where its
-        // temps go depend on the parent's output), and the `this` capture.
-        if let Some(root) = plans.roots.values().find(|root| root.parent.is_some()) {
-            return Err(Unsupported::new(root.span, "SSR nested root").into());
-        }
-        if let Some(key) = plans.this_capturers.iter().next() {
-            return Err(Unsupported::new(plans.root(*key).span, "SSR this capture").into());
-        }
         let mut lowering = RootLowering {
             emitter: self,
             plans,
@@ -340,8 +365,27 @@ impl<'o> SsrEmitter<'o> {
             source,
             layout: Layout::default(),
         };
-        solid_plan::traverse(program, plans, &mut lowering, solid_plan::Mode::Ssr)?;
-        Ok(lowering.layout)
+        let order = solid_plan::traverse(program, plans, &mut lowering, solid_plan::Mode::Ssr)?;
+        let mut layout = lowering.layout;
+        if !order.captures.is_empty() {
+            let names: FxHashMap<RootKey, &str> = order
+                .captures
+                .iter()
+                .flat_map(|capture| {
+                    capture
+                        .roots
+                        .iter()
+                        .map(|&root| (root, capture.name.as_str()))
+                })
+                .collect();
+            layout.this_names = plans
+                .this_sites
+                .iter()
+                .filter_map(|(&node, owner)| Some((node, (*names.get(owner)?).to_owned())))
+                .collect();
+            layout.captures = order.captures;
+        }
+        Ok(layout)
     }
 }
 
@@ -362,7 +406,12 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
         self.names.fresh("_self$")
     }
 
-    fn lower(&mut self, key: RootKey, _shape: bool) -> Result<solid_plan::Shape, Refusal> {
+    fn lower(
+        &mut self,
+        key: RootKey,
+        placement: solid_plan::Placement,
+        shape: bool,
+    ) -> Result<solid_plan::Shape, Refusal> {
         let root = self.plans.root(key);
         let order = self.layout.roots.len();
         let mut bare = Vec::new();
@@ -375,28 +424,41 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
             self.source,
         );
         let node = match &root.node {
-            PlanNode::Element(element) => NodeLayout::Template(lowering.root(element, root.site)?),
+            PlanNode::Element(element) => {
+                let template = lowering.root(element, root.site, placement)?;
+                // Where escaping leaves a nested element as it is, legacy writes a template of one
+                // part as its name before placing its temps (a ref's), dropping them.
+                if root.parent.is_some() && template.parts == 1 && !template.temps.is_empty() {
+                    return Err(Unsupported::new(element.span, "SSR nested ref dropped").into());
+                }
+                NodeLayout::Template(template)
+            }
             PlanNode::Component(component) => NodeLayout::Component(lowering.component(component)?),
             PlanNode::Fragment(fragment) => NodeLayout::Fragment(lowering.fragment(fragment)?),
             PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => {
                 unreachable!("not a root")
             }
         };
-        // Only whether a root has setup matters to the traversal of roots that hold none.
-        let setup = match &node {
-            NodeLayout::Template(template) if !template.temps.is_empty() => {
-                vec![solid_plan::Stmt::Var(solid_plan::Out::none())]
-            }
-            NodeLayout::Template(_) | NodeLayout::Component(_) | NodeLayout::Fragment(_) => {
-                Vec::new()
+        let shape = if shape {
+            shape::node(&node)
+        } else {
+            // Only whether a root has setup matters to the traversal of roots that hold none.
+            let setup = match &node {
+                NodeLayout::Template(template) if !template.temps.is_empty() => {
+                    vec![solid_plan::Stmt::Var(solid_plan::Out::none())]
+                }
+                NodeLayout::Template(_) | NodeLayout::Component(_) | NodeLayout::Fragment(_) => {
+                    Vec::new()
+                }
+            };
+            solid_plan::Shape {
+                setup,
+                value: solid_plan::Out::none(),
             }
         };
         self.layout
             .roots
             .insert(key, RootLayout { node, order, bare });
-        Ok(solid_plan::Shape {
-            setup,
-            value: solid_plan::Out::none(),
-        })
+        Ok(shape)
     }
 }

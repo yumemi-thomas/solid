@@ -5,13 +5,14 @@
 use oxc_span::{SPAN, Span};
 use solid_kernel::{Diagnostic, Imports, Names};
 use solid_plan::{
-    AttrSlot, Element, Hole, Insert, InsertKind, PlanExpr, PlanNode, RootSite, Unsupported,
+    AttrSlot, Element, Hole, Insert, InsertKind, Placement, PlanExpr, PlanNode, RootSite,
+    Unsupported,
 };
 
 use crate::template::Parts;
 use crate::{
-    Attribute, Init, Refusal, SsrEmitter, Temp, Template, TemplateLayout, Value, attrs,
-    helper_rank, register,
+    Attribute, ChildForm, ChildValue, Init, Refusal, SsrEmitter, Temp, Template, TemplateLayout,
+    Value, attrs, helper_rank, register,
 };
 
 /// The state of laying out one template, and the state every template of the module shares.
@@ -99,16 +100,22 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         }
     }
 
-    /// Lays out a template root at `site`.
+    /// Lays out a template root at `site`, its temps declared before its statement when
+    /// `placement` hoists them.
     pub(crate) fn root(
         self,
         element: &'p Element,
         site: RootSite,
+        placement: Placement,
     ) -> Result<TemplateLayout<'p>, Refusal> {
+        if placement != Placement::Hoisted {
+            return self.template(element);
+        }
         // Legacy places a statement's setup when the statement is done, and the first function
         // body its walk enters before (a later declarator's, one in a value written in place,
         // or one in the output of another root of the statement) takes it instead, declaring
-        // the temps where the root cannot read them.
+        // the temps where the root cannot read them. A `return` (in source or in a generated
+        // function) holds no other root.
         let (function_follows, jsx_beside, elements_beside) = match site {
             RootSite::VarInit {
                 function_follows,
@@ -116,10 +123,10 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 elements_beside,
                 ..
             } => (function_follows, jsx_beside, elements_beside),
-            RootSite::Return { .. } => (false, false, false),
-            RootSite::Expression
+            RootSite::Return { .. }
+            | RootSite::Expression
             | RootSite::ClassField { .. }
-            | RootSite::ArrowClassField { .. } => return self.template(element),
+            | RootSite::ArrowClassField { .. } => (false, false, false),
         };
         let mut inline_function = false;
         let layout = self.template_with(element, &mut inline_function)?;
@@ -164,7 +171,6 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             self.validate(element, &parts)?;
         }
         let (template, count) = register(self.templates, self.names, parts.parts);
-        self.request("ssr");
         let mut temps: Vec<Temp<'p>> = self.temps.into_iter().flatten().collect();
         temps.extend(self.post);
         Ok(TemplateLayout {
@@ -396,30 +402,31 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
     }
 
     /// A child hole: its value behind a thunk when it reads something reactive (no callee
-    /// unwrap), escaped unless the text is raw, in a temp.
+    /// unwrap), its tests memoized for a condition, escaped unless the text is raw, in a temp.
     fn hole(&mut self, insert: &'p Insert, parts: &mut Parts, raw: bool) -> Result<(), Refusal> {
-        let PlanExpr::Source(value) = &insert.value else {
-            return Err(Unsupported::new(insert.span, "SSR lowered Show").into());
+        let value = match &insert.value {
+            PlanExpr::Source(value) => ChildValue::Source(*value),
+            PlanExpr::Show(ternary) => ChildValue::Show(ternary),
+            PlanExpr::Folded(_) | PlanExpr::Synth(_) => unreachable!("holes come from source"),
         };
-        let thunk = match (&insert.hole, insert.kind) {
-            (_, InsertKind::Static | InsertKind::Once) => false,
-            (Hole::Raw | Hole::Thunk | Hole::Callee, InsertKind::Dynamic) => true,
+        let form = match (&insert.hole, insert.kind) {
+            (_, InsertKind::Static | InsertKind::Once) => ChildForm::Raw,
+            (Hole::Raw | Hole::Thunk | Hole::Callee, InsertKind::Dynamic) => ChildForm::Thunk,
             (Hole::Condition(condition), InsertKind::Dynamic) => {
-                if *condition != solid_plan::Condition::Unchanged {
-                    return Err(Unsupported::new(insert.span, "SSR condition").into());
-                }
-                // Babel's `transformCondition` imports the memo before it knows it needs one.
+                // Babel's `transformCondition` imports the memo before it knows it needs one;
+                // the memo of an outermost test is named before the hole.
                 self.request_memo();
-                true
+                let memo = condition.memoizes().then(|| self.names.fresh("_c$"));
+                ChildForm::Condition { condition, memo }
             }
         };
         self.hoist(
             parts,
             insert.span,
             Init::Child {
-                value: *value,
+                value,
                 span: insert.span,
-                thunk,
+                form,
                 escape: !raw,
             },
             false,

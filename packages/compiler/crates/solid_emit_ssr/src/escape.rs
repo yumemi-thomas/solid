@@ -13,6 +13,8 @@ use oxc_ast::builder::AstBuilder;
 use oxc_span::GetSpan;
 use oxc_str::Str;
 
+use oxc_syntax::node::NodeId;
+
 use crate::build::identifier;
 
 /// How a string literal the rewrite reaches is treated.
@@ -41,6 +43,12 @@ pub(crate) struct Escaper<'b, 'a> {
     pub(crate) ast: &'b AstBuilder<'a>,
     /// Whether a value was wrapped in `_$escape`.
     pub(crate) wrapped: bool,
+    /// The native elements left as they are (roots of their own, lowered later: Babel's
+    /// `wontEscape`), by node.
+    pub(crate) wont_escape: Vec<NodeId>,
+    /// The lowered `<Show>` elements: one left in a consequent stands for its children's
+    /// fragment.
+    pub(crate) shows: &'b rustc_hash::FxHashSet<NodeId>,
 }
 
 impl<'a> Escaper<'_, 'a> {
@@ -188,6 +196,20 @@ impl<'a> Escaper<'_, 'a> {
                     _ => unreachable!("matched above"),
                 }
             }
+            // A native element renders markup that is safe as it is; so does a fragment of one,
+            // a lowered `<Show>`'s consequent among them.
+            Expression::JSXElement(element) if self.shows.contains(&element.node_id()) => {
+                if !self_escapes(&element.children) {
+                    let inner = value.take_in(self.ast);
+                    *value = self.call(inner, attribute);
+                }
+            }
+            Expression::JSXElement(element)
+                if !solid_plan::is_component_tag(&element.opening_element.name) =>
+            {
+                self.wont_escape.push(element.node_id());
+            }
+            Expression::JSXFragment(fragment) if self_escapes(&fragment.children) => {}
             _ => {
                 let inner = value.take_in(self.ast);
                 *value = self.call(inner, attribute);
@@ -304,4 +326,24 @@ impl<'a> Escaper<'_, 'a> {
             quasi.value.raw = Str::from_str_in(&raw, self.ast);
         }
     }
+}
+
+/// A fragment whose one significant child is a native element (Babel's SSR check): its value is
+/// that element's markup, which escapes itself.
+fn self_escapes(children: &[JSXChild<'_>]) -> bool {
+    let mut only = None;
+    for child in children {
+        match child {
+            JSXChild::Text(text) if solid_plan::text::trim_jsx_text(&text.value).is_empty() => {}
+            JSXChild::ExpressionContainer(container)
+                if matches!(container.expression, JSXExpression::EmptyExpression(_)) => {}
+            JSXChild::Element(element) if only.is_none() => only = Some(element),
+            JSXChild::Text(_)
+            | JSXChild::ExpressionContainer(_)
+            | JSXChild::Element(_)
+            | JSXChild::Fragment(_)
+            | JSXChild::Spread(_) => return false,
+        }
+    }
+    only.is_some_and(|element| !solid_plan::is_component_tag(&element.opening_element.name))
 }

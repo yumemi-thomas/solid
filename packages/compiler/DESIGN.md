@@ -350,9 +350,11 @@ properties through `setProperty` (inventory §3.7).
 /// `solid_plan::order`: what an emitter tells the traversal about each root it lays out.
 pub trait Lower {
     type Error: From<Unsupported>;
-    /// Lays out `key` now (allocating its names) and describes its output as a `Shape`: where
-    /// the root's source expressions end up, inside which generated functions and statements.
-    fn lower(&mut self, key: RootKey) -> Result<Shape, Self::Error>;
+    /// Lays out `key` now (allocating its names), its setup going where `placement` says
+    /// (in place, hoisted before its statement, or a class property arrow's body), and
+    /// describes its output as a `Shape`: where the root's source expressions end up, inside
+    /// which generated functions and statements.
+    fn lower(&mut self, key: RootKey, placement: Placement, shape: bool) -> Result<Shape, Self::Error>;
 }
 pub struct Shape { pub setup: Vec<Stmt>, pub value: Out }
 pub enum Out { Source(ExprRef, Vec<Step>), Clone(ExprRef, Vec<Step>), Function(Body), Seq(Vec<Out>) }
@@ -371,7 +373,7 @@ Each emitter matches on the plan enums with no wildcard arm
 three handle it.
 
 **SSR output** (`solid_emit_ssr`, `docs/legacy-ssr-inventory.md`; as built, step 5 slices 1,
-2 and 3a). A native root becomes `_$ssr(_tmpl$N, ...values)`, its template the string parts legacy
+2, 3a and 4). A native root becomes `_$ssr(_tmpl$N, ...values)`, its template the string parts legacy
 writes (`ssr_template`): static attributes after SSR's planning (`$key` as `_key`, `xmlns` kept,
 every stateful default renamed to its attribute, then the dedupe), `prop:` and event handlers
 dropped with their values, text as written, folded values escaped (raw in an HTML
@@ -398,8 +400,43 @@ Escaping (Babel's `escapeExpression`) is a rewrite of each hole's value as it is
 layout decision: it allocates no name and creates no function or statement, so nothing the
 traversal or the names depend on changes; it decides only whether `_$escape` is imported, which
 the builder requests as it wraps (imports print in a fixed rank order, so when a request comes
-does not matter). A nested root in an escape position will need the same answer when it is laid
-out (`wont_escape`, slice 4); that is a layout question to answer then.
+does not matter). It leaves a native element as it is (Babel's `wontEscape`: the element is a
+root of its own, lowered later) and so a fragment of one native element; it records the elements
+it left, and a template of one part is built there as its name alone, `_tmpl$N`, with no `_$ssr`
+call. That answer is still the builder's, not the layout's: the template is registered either
+way, so only the `ssr` import depends on it, and the builder requests that import as it writes a
+call.
+
+Nested roots (slice 4) are lowered where legacy's deferred walk meets them in the output. The
+emitter describes each root's output to the traversal (`shape.rs`, mirroring `build.rs` and
+`build_component.rs` function by function: temps as setup, thunks, getters and memo arrows as
+generated functions, escaping adding none), and the traversal tells the emitter where a root's
+setup goes (`Lower::lower(key, placement, shape)`; `Placement::of_site` for the roots no other root
+holds). The builder leaves the roots in the expressions it moves raw, and the splicer walks each
+built output as legacy's deferred walk does: a root it meets in a statement list's `return` (a
+source function's, or a generated getter's or thunk's) hoists its temps before that `return`, any
+other lowers in place, its temps declared bare in the innermost function the output puts around it
+(a hole's thunk, a getter, a memo's arrow, a callback made a block), which is where Babel's
+`Scope.push` puts them. A generated declaration's JSX (a static `{<b/>}` child's temp) lowers in
+place in SSR (`traverse` refuses it for the DOM). A memoized condition in a child hole hoists its
+outermost test: `(() => { var _c$ = memo(() => test); return () => value; })()`, the `_c$` named
+before the hole's `_v$`.
+
+A lowered `<Show>`'s ternary is built from the moved `when` and `fallback`; its consequent is the
+`<Show>` element itself, moved into the ternary with its children untouched (the sources of a
+root skip a lowered `<Show>`'s children), which the splicer builds as the root `ShowBody` where
+the output puts it: so its temps go to the scope around it, and the escaper treats it as the
+fragment it stands for. A callback child's body is the consequent with each `u()` replaced by a
+copy of `when` (keeping the call's node), the root `ShowCallbackBody`, found by its span.
+
+`this` captures take the DOM's placements (`EmitOrder::captures`) with SSR's two twists: a
+function's bare temps go above its capture, except in a class property arrow, whose body is
+`{ const _self$ = this; var …; return value; }`; and the capture arrow around a statement root
+with no function parent, the first function body legacy's walk enters, takes the root's temps:
+`const a = (() => { var _v$ = …; const _self$ = this; return _$ssr(…); })();`. The roots left
+raw in those temps are then lowered there, in place, while the statement is walked: the traversal
+moves that root's setup into its value's function (SSR only), and the splicer declares their
+temps at the arrow's top.
 
 A component is `Comp(props)`, or `_$createComponent(Comp, props, "Tag"[, "loc"])` under
 `sourceNames.components`; its props object is the one the DOM writes (getters, inline
@@ -442,9 +479,11 @@ a later declarator's (`RootSite::VarInit::function_follows`), one this root writ
 (`Write::function_body`), or one in the output of another root of the statement: anything a
 component, a fragment or a root lowered in place beside it writes (`jsx_beside`), and a function
 a bare element beside it writes in place (`elements_beside`, checked by the root that writes it).
-Also refused: memoized conditions, child properties and the `children` attribute, textarea
-values, bound selects and options outside them, link-claim anchors, spreads, nested roots,
-`this` captures, props getters under `hoistProps`, and `hydratable`.
+Also refused: a nested template of one part with temps (a ref) where escaping may leave it,
+which legacy writes as its name and drops the temps; one dynamic component child wrapped without
+a memo helper, whose getter takes the body of any call with a function first argument; child
+properties and the `children` attribute, textarea values, bound selects and options outside
+them, link-claim anchors, spreads, props getters under `hoistProps`, and `hydratable`.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
 import order and the delegated-event order follow the order legacy lowers roots in. Legacy gets
@@ -469,7 +508,7 @@ the assignments of a sequence before its value (`(_v$ = init, _$ssr(_tmpl$, _v$)
 declared bare elsewhere; and a class property arrow's expression body is lowered at the field,
 whatever it is (its parameters never), while a block body waits for the deferred walk after the
 class (`Plans::block_class_arrows`, against the DOM's `deferred_class_arrows`). A JSX root in a
-generated `var` stays refused in both modes until an SSR shape has one.
+generated `var` lowers in place in SSR and is refused in the DOM (no DOM shape has one).
 
 ## Passes
 
