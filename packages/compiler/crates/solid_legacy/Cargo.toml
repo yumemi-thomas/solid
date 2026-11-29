@@ -15,6 +15,7 @@ node = ["dep:napi", "dep:napi-derive"]
 # cross the boundary (the parse result is a revision-neutral FlatTape).
 tsrx = [
   "dep:oxc_sourcemap",
+  "dep:solid_tsrx",
   "dep:tsrx_parser_engine",
   "dep:tsrx_syntax",
   "dep:tsrx_tape_schema",
@@ -39,6 +40,7 @@ oxc_sourcemap = { version = "10.0", optional = true }
 oxc_span = "0.160"
 oxc_str = "0.160"
 oxc_syntax = "0.160"
+solid_tsrx = { path = "../solid_tsrx", optional = true }
 tsrx_parser_engine = { git = "https://github.com/tsrx-org/oxc", rev = "218e90ed566b4b83d4a23550cb0fc0de2d10fef0", optional = true }
 tsrx_syntax = { git = "https://github.com/tsrx-org/oxc", rev = "218e90ed566b4b83d4a23550cb0fc0de2d10fef0", optional = true }
 tsrx_tape_schema = { git = "https://github.com/tsrx-org/oxc", rev = "218e90ed566b4b83d4a23550cb0fc0de2d10fef0", optional = true }

@@ -359,6 +359,9 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
         )))
     };
     if options.tsrx {
+        // The frontend's errors are legacy's; a module it accepts is not lowered yet.
+        #[cfg(feature = "tsrx")]
+        solid_syntax::tsrx::check(source, options.filename)?;
         return unsupported("TSRX syntax");
     }
     let path = options.filename.unwrap_or("");

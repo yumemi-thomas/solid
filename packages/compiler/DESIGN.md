@@ -41,6 +41,7 @@ above it in this table, never on a sibling in its own row. `tests/structure.rs` 
 | ---------------------------------------------------------- | -------------------------------------------- | ------------------------------ |
 | `solid_kernel`                                             | documents, spans, diagnostics, names, output | oxc_span, oxc_allocator        |
 | `solid_html`                                               | HTML: elements, stateful properties, escaping, markup validation | kernel, html5ever |
+| `solid_tsrx`                                               | the TSRX engine call and diagnostics, tape walker, semantic IR (shared with legacy) | tsrx_parser_engine, tsrx_tape_schema |
 | `solid_syntax`                                             | parsing TSX/JSX and TSRX into one tree       | kernel, oxc*parser, tsrx*\*    |
 | `solid_semantic`                                           | facts about the untouched tree               | kernel, syntax, oxc_semantic   |
 | `solid_plan`                                               | the mode-neutral `RenderPlan`                | kernel, syntax, semantic       |
@@ -902,7 +903,8 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
 4. **JSX DOM**: `solid_plan` and `DomEmitter`. `transform` with `generate: "dom"` switches.
 5. **SSR, universal, dynamic.**
 6. **TSRX** lowered directly (`docs/legacy-tsrx-inventory.md` §8; S1, the span-independent
-   traversal, is built). Decided: legacy's CSS engine moves once into a shared leaf crate,
+   traversal, is built, and S2: the frontend shared with legacy, `solid_tsrx`, reports its
+   errors as legacy does). Decided: legacy's CSS engine moves once into a shared leaf crate,
    `solid_style`, used by legacy and the rebuild; TSRX without source maps stays refused until
    the cutover, where its comment placement changes as an intended ledger change. Then
    `crates/solid_legacy` is deleted. Until then the rebuilt

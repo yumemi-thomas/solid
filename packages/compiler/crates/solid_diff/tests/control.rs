@@ -1071,9 +1071,9 @@ fn rebuilt_errors_match_legacy() {
 }
 
 /// The `.tsrx` probes are TSRX inputs: they get `tsrx-projection` and neither `refresh` nor
-/// `source-names`, the rebuilt `transform` refuses every one of them, and legacy's outcome on
-/// each is either an error or a stylesheet (empty without a `<style>`), so the harness compares
-/// `css` and `css_hash` for TSRX.
+/// `source-names`; the rebuilt `transform` reports the error of every one the TSRX frontend
+/// rejects and refuses the rest (slice S2), and legacy's outcome on each is either an error or a
+/// stylesheet (empty without a `<style>`), so the harness compares `css` and `css_hash` for TSRX.
 #[test]
 fn tsrx_probes_are_tsrx_and_refused() {
     use solid_diff::{Coverage, rebuild_coverage};
@@ -1085,9 +1085,11 @@ fn tsrx_probes_are_tsrx_and_refused() {
         .collect();
     assert!(probes.len() >= 35, "only {} TSRX probes", probes.len());
     let tasks = all_tasks();
-    let (mut errors, mut styled) = (0, 0);
+    let (mut errors, mut styled, mut reported) = (0, 0, 0);
     for probe in &probes {
         assert_eq!(probe.kind, InputKind::Tsrx, "{}", probe.filename);
+        let dom = tasks.iter().find(|task| task.name == "jsx/dom").unwrap();
+        let legacy = Legacy.run(dom, probe);
         for task in &tasks {
             let applies = task.applies_to(probe);
             if task.name == "tsrx-projection" || task.name.starts_with("jsx/") {
@@ -1097,23 +1099,21 @@ fn tsrx_probes_are_tsrx_and_refused() {
                 assert!(!applies, "{} runs on {}", task.name, probe.filename);
             }
             if task.name == "jsx/dom" || task.name == "jsx/ssr" {
-                assert_eq!(
-                    rebuild_coverage(task, probe),
-                    Some(Coverage::Fallback("TSRX syntax")),
-                    "{} on {}",
-                    task.name,
-                    probe.filename
-                );
+                match rebuild_coverage(task, probe) {
+                    Some(Coverage::Fallback("TSRX syntax")) => {}
+                    // The frontend's error, which legacy reports too.
+                    Some(Coverage::NoTemplates) if legacy.error.is_some() => reported += 1,
+                    other => panic!("{} on {}: {other:?}", task.name, probe.filename),
+                }
             }
         }
-        let dom = tasks.iter().find(|task| task.name == "jsx/dom").unwrap();
-        let legacy = Legacy.run(dom, probe);
         match (&legacy.error, &legacy.css) {
             (Some(_), _) => errors += 1,
             (None, Some(_)) => styled += usize::from(legacy.css_hash.is_some()),
             (None, None) => panic!("{}: a TSRX output without css", probe.filename),
         }
     }
+    assert!(reported >= 18, "only {reported} frontend errors reported");
     assert!(errors >= 12, "only {errors} TSRX error probes");
     assert!(styled >= 9, "only {styled} TSRX probes with a scoped style");
 }

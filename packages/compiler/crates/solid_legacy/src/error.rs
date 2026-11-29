@@ -63,5 +63,12 @@ impl fmt::Display for CompileError {
 
 impl std::error::Error for CompileError {}
 
+#[cfg(feature = "tsrx")]
+impl From<solid_tsrx::FrontendError> for CompileError {
+    fn from(error: solid_tsrx::FrontendError) -> Self {
+        Self::parse(error.message)
+    }
+}
+
 pub(crate) type Error = CompileError;
 pub(crate) type Result<T> = std::result::Result<T, CompileError>;
