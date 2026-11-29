@@ -738,6 +738,11 @@ Until slice 6, `hydratable` is refused, as DOM does today.
    - The 687 inputs without JSX should pass immediately.
    - Estimate: about 840 inputs on `ssr`, `ssr/source-map`, `ssr/no-wrap-conditionals` and
      `ssr/hoist-props-off`, in line with DOM slice 1's 840.
+   - Built: 864 inputs on every SSR task but `ssr-hydratable` (194 with templates, 670 without
+     JSX roots or with the compile error legacy reports), `ssr/source-names` too (no component is
+     compiled yet, so its option has nothing to name). The first fallbacks: nested roots 1482,
+     components 1445, holes 241. Moving the helpers came first (step 1, 664 inputs: the modules
+     without roots).
 2. **Holes and attributes on native elements.**
    - Child holes (escape, `_c$` conditions, `_v$` in statement and expression position, `var`
      placement) and dynamic attributes (`ssrAttribute`, nullable, objects, template literals,

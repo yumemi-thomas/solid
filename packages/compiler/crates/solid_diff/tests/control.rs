@@ -635,3 +635,91 @@ fn rebuilt_transform_compiles_real_nested_roots() {
         "only {nested} real inputs compiled with nested roots"
     );
 }
+
+/// The rebuilt SSR `transform` is exercised: under every SSR option variant it compiles real
+/// inputs with templates, and agrees with legacy on every input it compiles.
+#[test]
+fn rebuilt_ssr_transform_compiles_real_inputs() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    let inputs = solid_diff::inputs::discover();
+    let tasks: Vec<_> = all_tasks()
+        .into_iter()
+        .filter(|t| t.name == "jsx/ssr" || t.name.starts_with("jsx/ssr/"))
+        .collect();
+    assert_eq!(tasks.len(), 5);
+    std::thread::scope(|scope| {
+        for task in &tasks {
+            let inputs = &inputs;
+            scope.spawn(move || {
+                let mut templates = 0;
+                for input in inputs.iter().filter(|input| task.applies_to(input)) {
+                    let coverage = rebuild_coverage(task, input).expect("a transform task");
+                    if matches!(coverage, Coverage::Fallback(_)) {
+                        continue;
+                    }
+                    assert_eq!(
+                        solid_diff::Rebuilt.run(task, input),
+                        Legacy.run(task, input),
+                        "{} on {:?}",
+                        task.name,
+                        input.path
+                    );
+                    let probe = input.path.components().any(|c| c.as_os_str() == "probes");
+                    if coverage == Coverage::Templates && !probe {
+                        templates += 1;
+                    }
+                }
+                eprintln!("{}: {templates} real inputs with templates", task.name);
+                assert!(
+                    templates >= 150,
+                    "{}: only {templates} real inputs compiled with templates",
+                    task.name
+                );
+            });
+        }
+    });
+}
+
+/// What the rebuilt SSR `transform` compiles and refuses, on its probes.
+#[test]
+fn rebuilt_ssr_transform_probes() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    let inputs = solid_diff::inputs::discover();
+    let task = all_tasks()
+        .into_iter()
+        .find(|t| t.name == "jsx/ssr")
+        .unwrap();
+    let coverage = |name: &str| {
+        let input = inputs
+            .iter()
+            .find(|input| input.path.ends_with(format!("probes/{name}")))
+            .unwrap_or_else(|| panic!("probe {name}"));
+        rebuild_coverage(&task, input).unwrap()
+    };
+    for probe in [
+        "ssr-static-attributes.tsx",
+        "ssr-static-text.tsx",
+        "ssr-static-links.tsx",
+        "dom-static-sites.tsx",
+        "dom-static-dedup.tsx",
+        "dom-static-unicode.tsx",
+        // The fold DOM refuses: SSR learns `a` before its statement.
+        "dom-static-fallback-split.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
+    }
+    // The compile errors are the rebuild's own.
+    for probe in [
+        "ssr-static-invalid.tsx",
+        "ssr-static-invalid-svg.tsx",
+        "dom-static-invalid.tsx",
+        "dom-fragments-child-error.tsx",
+        "dom-removed-before-fragment.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::NoTemplates, "{probe}");
+    }
+    assert_eq!(
+        coverage("ssr-static-link-claim.tsx"),
+        Coverage::Fallback("SSR link claim")
+    );
+}

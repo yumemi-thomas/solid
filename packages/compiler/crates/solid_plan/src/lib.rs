@@ -18,6 +18,7 @@ pub use solid_semantic::StaticValue;
 mod build;
 mod component;
 pub mod confident;
+mod foreign;
 mod order;
 mod precheck;
 pub mod show;
@@ -244,6 +245,9 @@ pub struct ElementFlags {
     /// A `$ServerOnly` attribute: the element renders on the server only, so a hydrating
     /// client adopts it without a template.
     pub server_only: bool,
+    /// A `<script>` or `<style>` in SVG or MathML content (Babel's `isInForeignContent`): its
+    /// text parses as markup, so markup written as a string escapes it.
+    pub foreign_raw_text: bool,
 }
 
 /// Where an element's children come from.

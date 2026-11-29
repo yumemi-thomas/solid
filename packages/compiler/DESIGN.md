@@ -361,7 +361,7 @@ pub fn traverse<L: Lower>(program: &Program, plans: &Plans, lower: &mut L) -> Re
 ```
 
 - `DomEmitter`: template HTML, walks, effects, delegated events.
-- `SsrEmitter`: string arrays, escaping, hydration keys.
+- `SsrEmitter`: string arrays, escaping, hydration keys (as built so far: see **SSR output**).
 - `UniversalEmitter`: renderer calls.
 - `dynamic` is not a fourth emitter: it routes each `Element` to the DOM or universal emitter by
   tag, using the renderer table.
@@ -369,6 +369,22 @@ pub fn traverse<L: Lower>(program: &Program, plans: &Plans, lower: &mut L) -> Re
 Each emitter matches on the plan enums with no wildcard arm
 (`#![deny(clippy::wildcard_enum_match_arm)]`), so a new variant does not compile until all
 three handle it.
+
+**SSR output** (`solid_emit_ssr`, `docs/legacy-ssr-inventory.md`; as built, step 5 slice 1). A
+native root becomes `_$ssr(_tmpl$N)`, its template the string parts legacy writes
+(`ssr_template`): static attributes after SSR's planning (`$key` as `_key`, `xmlns` kept, every
+stateful default renamed to its attribute, then the dedupe), `prop:` and event handlers dropped
+with their values, text as written, folded values escaped (raw in an HTML `<script>`/`<style>`;
+`ElementFlags::foreign_raw_text`, Babel's `isInForeignContent`, is a plan flag computed by one
+walk only for modules that spell such a tag), closing tags always. Templates are registered
+after the ASCII conversion and deduplicated on the converted parts. Errors come as legacy raises
+them, in lowering order: a removed attribute when its element is reached, a fragment child when
+it is met, `validate` when the root is finished (on the markup's tag skeleton, under `<svg>`/
+`<math>` for a namespaced root, not for an `<html>` shell with a content hole). The splicer
+repeats the SSR walk's own rewrites: every class property arrow's expression body becomes a
+block. Refused for now: holes and runtime attributes, refs, child properties and the `children`
+attribute, textarea values, bound selects and options outside them, link-claim anchors, spreads,
+components, fragments, nested roots, `this` captures and `hydratable`.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
 import order and the delegated-event order follow the order legacy lowers roots in. Legacy gets

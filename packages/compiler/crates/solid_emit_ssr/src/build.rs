@@ -1,4 +1,5 @@
-//! Builds the nodes of a laid-out module: the prelude legacy prepends (`prepend_helpers`).
+//! Builds the nodes of a laid-out module: each root's value and the temps it assigns, and the
+//! prelude legacy prepends (`prepend_helpers`).
 //!
 //! Every generated node carries the span legacy gives it, which places comments and source-map
 //! segments.
@@ -10,7 +11,48 @@ use oxc_span::{SPAN, Span};
 use oxc_str::{Ident, Str};
 use solid_kernel::Imports;
 
-use crate::Layout;
+use crate::{Layout, NodeLayout, RootLayout};
+
+/// A root's value, and the temps it assigns first (`name = init`), in order: declared before
+/// its statement in a statement position, else assigned in a sequence before the value and
+/// declared bare in the scope around it.
+pub struct Built<'a> {
+    pub value: Expression<'a>,
+    pub temps: Vec<(&'a str, Expression<'a>)>,
+    /// The root's span, which the declarations and assignments carry.
+    pub span: Span,
+}
+
+/// Builds a laid-out root.
+pub fn build_node<'a>(ast: &AstBuilder<'a>, node: &NodeLayout) -> Built<'a> {
+    match node {
+        NodeLayout::Template(layout) => build_template(ast, layout),
+    }
+}
+
+/// `_$ssr(_tmpl$N)`.
+fn build_template<'a>(ast: &AstBuilder<'a>, layout: &RootLayout) -> Built<'a> {
+    let span = layout.span;
+    let arguments =
+        ArenaVec::from_value_in(Argument::from(identifier(ast, span, &layout.template)), ast);
+    let value = Expression::new_call_expression(
+        span,
+        identifier(ast, span, "_$ssr"),
+        None,
+        arguments,
+        false,
+        ast,
+    );
+    Built {
+        value,
+        temps: Vec::new(),
+        span,
+    }
+}
+
+pub(crate) fn identifier<'a>(ast: &AstBuilder<'a>, span: Span, name: &str) -> Expression<'a> {
+    Expression::new_identifier(span, Ident::from_str_in(name, ast), ast)
+}
 
 pub(crate) fn string<'a>(ast: &AstBuilder<'a>, span: Span, value: &str) -> Expression<'a> {
     Expression::new_string_literal(span, Str::from_str_in(value, ast), None, ast)

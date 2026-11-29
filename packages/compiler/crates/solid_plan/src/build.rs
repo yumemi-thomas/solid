@@ -50,6 +50,8 @@ pub fn build(
         stack_functions: Vec::new(),
         functions: 0,
         class_arrow_fragments: Default::default(),
+        program: &module.program,
+        foreign_raw_text: std::cell::OnceCell::new(),
         error: None,
     };
     builder.visit_program(&module.program);
@@ -78,6 +80,10 @@ pub(crate) struct Builder<'f, 'm> {
     functions: u32,
     /// The fragment bodies of class property arrows.
     class_arrow_fragments: rustc_hash::FxHashSet<NodeId>,
+    program: &'m Program<'m>,
+    /// The `<script>`/`<style>` elements in SVG or MathML content, found when the first of
+    /// those tags is planned.
+    foreign_raw_text: std::cell::OnceCell<rustc_hash::FxHashSet<NodeId>>,
     error: Option<Unsupported>,
 }
 
@@ -562,6 +568,12 @@ impl Builder<'_, '_> {
         }
         if tag.contains('-') {
             flags.custom_element = true;
+        }
+        if matches!(tag.as_str(), "script" | "style") {
+            flags.foreign_raw_text = self
+                .foreign_raw_text
+                .get_or_init(|| crate::foreign::raw_text_in_foreign_content(self.program))
+                .contains(&element.node_id());
         }
         let promoted = match children_attribute {
             Some(attribute)

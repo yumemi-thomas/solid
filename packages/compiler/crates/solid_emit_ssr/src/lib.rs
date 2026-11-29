@@ -15,17 +15,24 @@
 //!    or bare in the scope Babel's `Scope.push` picks) is the splicer's: it depends on the code
 //!    around the root, which the splicer walks.
 //!
-//! Implemented: modules without JSX roots.
+//! Implemented: native roots without holes at every site (static attributes, text, folded
+//! expressions, nested elements; `prop:` and event handlers dropped), templates deduplicated
+//! after the ASCII conversion, `validate` as each root is lowered, the removed-attribute and
+//! fragment-child errors.
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
+use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use solid_kernel::{Diagnostic, Imports, Names};
-use solid_plan::{Lower, Plans, RootKey, Unsupported};
+use solid_plan::{Lower, PlanNode, Plans, RootKey, Unsupported};
 
+mod attrs;
 pub mod build;
+mod lower;
+mod template;
 
-pub use build::build_prelude;
+pub use build::{Built, build_node, build_prelude};
 
 pub struct SsrOptions<'o> {
     pub module_name: &'o str,
@@ -82,7 +89,6 @@ const HELPERS: &[&str] = &[
     "ssrLinkClaim",
 ];
 
-#[allow(dead_code)]
 fn helper_rank(name: &str) -> u32 {
     HELPERS
         .iter()
@@ -99,7 +105,39 @@ pub struct Template {
 
 /// What one root emits.
 #[derive(Debug)]
-pub enum NodeLayout {}
+pub enum NodeLayout {
+    Template(RootLayout),
+}
+
+/// A native root: `_$ssr(_tmpl$N, ...values)`.
+#[derive(Debug)]
+pub struct RootLayout {
+    /// The root element's span, which its call carries.
+    pub span: Span,
+    pub template: String,
+    /// How many parts the template has: values are passed only to one of several.
+    pub parts: usize,
+}
+
+/// Registers a template's parts after the ASCII conversion, deduplicated on them (the first
+/// registration keeps its name); returns its name and part count.
+pub(crate) fn register(
+    templates: &mut Vec<Template>,
+    names: &mut Names<'_>,
+    parts: Vec<String>,
+) -> (String, usize) {
+    let parts = template::ascii_parts(parts);
+    let count = parts.len();
+    if let Some(existing) = templates.iter().find(|t| t.parts == parts) {
+        return (existing.name.clone(), count);
+    }
+    let name = names.fresh("_tmpl$");
+    templates.push(Template {
+        name: name.clone(),
+        parts,
+    });
+    (name, count)
+}
 
 #[derive(Debug, Default)]
 pub struct Layout {
@@ -117,7 +155,7 @@ impl<'o> SsrEmitter<'o> {
     }
 
     /// Lays out every root of `program` in the order legacy lowers them
-    /// ([`solid_plan::traverse`]).
+    /// ([`solid_plan::traverse`]); a root's compile error is the first in that order.
     pub fn layout(
         &self,
         program: &oxc_ast::ast::Program<'_>,
@@ -126,6 +164,14 @@ impl<'o> SsrEmitter<'o> {
         imports: &mut Imports,
         source: &str,
     ) -> Result<Layout, Refusal> {
+        // Not yet: a root inside another's expressions (its escape position and where its
+        // temps go depend on the parent's output), and the `this` capture.
+        if let Some(root) = plans.roots.values().find(|root| root.parent.is_some()) {
+            return Err(Unsupported::new(root.span, "SSR nested root").into());
+        }
+        if let Some(key) = plans.this_capturers.iter().next() {
+            return Err(Unsupported::new(plans.root(*key).span, "SSR this capture").into());
+        }
         let mut lowering = RootLowering {
             emitter: self,
             plans,
@@ -140,7 +186,6 @@ impl<'o> SsrEmitter<'o> {
 }
 
 /// Lays out each root when the traversal reaches it, and describes its output.
-#[allow(dead_code)]
 struct RootLowering<'e, 'o, 'n, 't, 'p> {
     emitter: &'e SsrEmitter<'o>,
     plans: &'p Plans,
@@ -159,6 +204,30 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
 
     fn lower(&mut self, key: RootKey, _shape: bool) -> Result<solid_plan::Shape, Refusal> {
         let root = self.plans.root(key);
-        Err(Unsupported::new(root.span, "SSR root").into())
+        let layout = match &root.node {
+            PlanNode::Element(element) => lower::Lowering {
+                emitter: self.emitter,
+                names: self.names,
+                imports: self.imports,
+                templates: &mut self.layout.templates,
+                source: self.source,
+            }
+            .root(element)
+            .map(NodeLayout::Template)?,
+            PlanNode::Component(_) => {
+                return Err(Unsupported::new(root.span, "SSR component").into());
+            }
+            PlanNode::Fragment(_) => {
+                return Err(Unsupported::new(root.span, "SSR fragment").into());
+            }
+            PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => {
+                unreachable!("not a root")
+            }
+        };
+        self.layout.roots.insert(key, layout);
+        Ok(solid_plan::Shape {
+            setup: Vec::new(),
+            value: solid_plan::Out::none(),
+        })
     }
 }

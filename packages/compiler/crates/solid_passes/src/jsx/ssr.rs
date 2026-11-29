@@ -13,9 +13,9 @@ use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_span::GetSpan;
 use oxc_syntax::node::NodeId;
 use oxc_syntax::scope::ScopeFlags;
-use solid_emit_ssr::{Layout, Refusal, SsrEmitter, SsrOptions, build_prelude};
+use solid_emit_ssr::{Layout, Refusal, SsrEmitter, SsrOptions, build_node, build_prelude};
 use solid_kernel::{Imports, Names};
-use solid_plan::Plans;
+use solid_plan::{Plans, RootKey};
 use solid_syntax::Module;
 
 use crate::PassCx;
@@ -47,8 +47,10 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
         frames: Vec::new(),
         program_vars: Vec::new(),
         callees: Vec::new(),
+        spliced: 0,
     };
     splicer.visit_program(&mut module.program);
+    debug_assert_eq!(splicer.spliced, plans.roots.len(), "every root is spliced");
 
     let program_vars = splicer.program_vars();
     let prelude = build_prelude(&cx.ast, &imports, &layout, &program_vars);
@@ -91,16 +93,28 @@ struct Splicer<'a, 'f> {
     ast: &'f AstBuilder<'a>,
     #[allow(dead_code)]
     plans: &'f Plans,
-    #[allow(dead_code)]
     layout: &'f Layout,
     frames: Vec<Frame<'f>>,
     /// The temps declared at the top of the program.
     program_vars: Vec<(usize, &'f [String])>,
     /// The functions called in place being walked, by node.
     callees: Vec<NodeId>,
+    spliced: usize,
 }
 
 impl<'a, 'f> Splicer<'a, 'f> {
+    /// Builds the root `expression` is, if it is one.
+    fn take(&mut self, expression: &Expression<'a>) -> Option<solid_emit_ssr::Built<'a>> {
+        let node = match expression {
+            Expression::JSXElement(element) => element.node_id(),
+            Expression::JSXFragment(fragment) => fragment.node_id(),
+            _ => return None,
+        };
+        let layout = self.layout.roots.get(&RootKey::Jsx(node))?;
+        self.spliced += 1;
+        Some(build_node(self.ast, layout))
+    }
+
     fn enter(&mut self, scope: Scope) {
         self.frames.push(Frame {
             scope,
@@ -221,6 +235,10 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                 self.callees.pop();
                 return;
             }
+        }
+        if let Some(built) = self.take(expression) {
+            *expression = built.value;
+            return;
         }
         walk_mut::walk_expression(self, expression);
     }
