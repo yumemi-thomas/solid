@@ -395,9 +395,21 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
 4. **JSX DOM**: `solid_plan` and `DomEmitter`. `transform` with `generate: "dom"` switches.
 5. **SSR, universal, dynamic.**
 6. **TSRX** lowered directly; then `crates/solid_legacy` is deleted.
+7. **Simplification.** Byte-identical replacement carries legacy's quirks over on purpose; each
+   one lives in a named place so it can be removed afterwards. One quirk per change: choose the
+   simpler behavior, accept its output change in its own ledger commit, delete the code that
+   reproduced it. Candidates:
+   - static values that depend on statement position and mode (`solid_semantic` bindings);
+   - numbering in legacy's deferred-lowering order (`solid_plan::traverse`), and with it the
+     emitter's `shape.rs`, which must mirror `build.rs` function by function;
+   - the Babel-compatible printer used only for refresh signatures;
+   - template order, the `xmlns` spread prop, unused SSR `var`s.
+8. **Proof.** Implement one real feature on the new architecture and record everything it had to
+   touch, against what the same feature touches in legacy. This is the check that the rebuild
+   made features cheaper, not just better structured.
 
-Output changes we want (template order, the `xmlns` spread prop, unused SSR `var`s) are separate
-ledger commits after the step that makes them easy, never inside a step.
+Until step 7, output changes are separate ledger commits after the step that makes them easy,
+never inside a step.
 
 ## Open questions
 
