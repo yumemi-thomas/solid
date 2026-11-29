@@ -47,6 +47,15 @@ impl Diagnostic {
             message: message.into(),
         }
     }
+
+    pub fn warning(code: &'static str, span: Span, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            severity: Severity::Warning,
+            span,
+            message: message.into(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
