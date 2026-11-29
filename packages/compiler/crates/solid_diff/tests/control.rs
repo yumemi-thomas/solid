@@ -813,6 +813,7 @@ fn rebuilt_ssr_transform_probes() {
     assert_eq!(coverage("ssr-spreads.tsx"), Coverage::Templates);
     assert_eq!(coverage("ssr-child-properties.tsx"), Coverage::Templates);
     assert_eq!(coverage("ssr-textarea.tsx"), Coverage::Templates);
+    assert_eq!(coverage("ssr-selects.tsx"), Coverage::Templates);
     // Hydratable output compiles too.
     let hydratable = all_tasks()
         .into_iter()
@@ -825,6 +826,7 @@ fn rebuilt_ssr_transform_probes() {
         "ssr-spreads.tsx",
         "ssr-child-properties.tsx",
         "ssr-textarea.tsx",
+        "ssr-selects.tsx",
     ] {
         let input = inputs
             .iter()

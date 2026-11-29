@@ -36,14 +36,24 @@ pub(crate) struct Lowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) inline_function: bool,
 }
 
-/// Whether the select an element sits in (in the same template) binds a value: its options then
-/// get a hole that asks whether they are selected.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// The select an element sits in, in the same template: a bound one's state (`_s$`, from
+/// `_$ssrSelect(value)`) is what its holes render under and its options ask.
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Select {
     /// Outside any select.
     None,
-    /// Inside a select with no `value`.
+    /// Inside a select with no `value`: its options get no hole.
     Unbound,
+    Bound(String),
+}
+
+impl Select {
+    pub(crate) fn state(&self) -> Option<&str> {
+        match self {
+            Select::Bound(name) => Some(name),
+            Select::None | Select::Unbound => None,
+        }
+    }
 }
 
 impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
@@ -377,20 +387,44 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             return Err(Refusal::Error(error));
         }
         let tag = element.tag.as_str();
-        // A bound `<select value>` hands its state to its options; an option outside a select
-        // asks its owner.
-        let select = if tag == "select" {
-            if has_attribute(element, "value") {
-                return Err(Unsupported::new(element.span, "SSR select value").into());
+        // A bound `<select value>` reads its value once into a state its holes render under and
+        // its options ask; its `value` attribute is not written.
+        let mut bound_value = None;
+        let select = match element.selection.as_deref() {
+            Some(solid_plan::Selection::Select { span, value }) if tag == "select" => {
+                bound_value = Some(*span);
+                match value {
+                    solid_plan::SelectionValue::Empty => Select::Unbound,
+                    value @ (solid_plan::SelectionValue::Bare
+                    | solid_plan::SelectionValue::Text { .. }
+                    | solid_plan::SelectionValue::Expression { .. }) => {
+                        let name = self.names.fresh("_s$");
+                        self.request("ssrSelect");
+                        self.declare(
+                            name.clone(),
+                            Init::Select {
+                                span: element.span,
+                                value,
+                            },
+                        );
+                        Select::Bound(name)
+                    }
+                }
             }
-            Select::Unbound
-        } else {
-            select
+            _ if tag == "select" => Select::Unbound,
+            _ => select,
         };
-        if tag == "option" && select != Select::Unbound {
-            return Err(Unsupported::new(element.span, "SSR option").into());
-        }
-        let (attributes, link_claim, textarea) = attrs::plan(element)?;
+        // An option asks whether it is selected, of its select's state or (outside one) of its
+        // owner's.
+        let option = match element.selection.as_deref() {
+            Some(solid_plan::Selection::Option { value, selected })
+                if tag == "option" && select != Select::Unbound =>
+            {
+                attrs::option(self, element.span, value, selected.as_ref(), select.state())
+            }
+            _ => None,
+        };
+        let (attributes, link_claim, textarea) = attrs::plan(element, bound_value)?;
         // A link-claim anchor's link attributes, as its link hole reads them.
         let mut links = link_claim.then(Vec::new);
         let mut content = attrs::Content::default();
@@ -399,6 +433,13 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         }
         if let Some(entries) = links {
             attrs::link_claim(self, element.span, entries, parts);
+        }
+        if let Some((attribute, dynamic)) = option {
+            if dynamic {
+                self.hoist(parts, element.span, Init::Attribute(attribute), true, false);
+            } else {
+                self.inline_attribute(parts, attribute);
+            }
         }
         parts.push_str(">");
         if solid_html::is_void_element(tag) {
@@ -418,17 +459,17 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                     Unsupported::new(element.span, "SSR textarea value and children").into(),
                 );
             }
-            self.textarea_value(&value, parts, raw)?;
+            self.textarea_value(&value, parts, raw, select.state())?;
         } else {
             if element.children_source == solid_plan::ChildrenSource::Jsx {
-                self.children(element, parts, raw, markers, select)?;
+                self.children(element, parts, raw, markers, &select)?;
             }
             // Without JSX children (a `children` attribute the DOM renders counts as none), the
             // last child property is the content.
             let jsx_children = element.flags.has_jsx_children
                 && element.children_source == solid_plan::ChildrenSource::Jsx;
             if !jsx_children && let Some(property) = content.last {
-                self.child_property(property, parts, raw)?;
+                self.child_property(property, parts, raw, select.state())?;
             }
         }
         parts.push_str("</");
@@ -443,7 +484,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         parts: &mut Parts,
         raw: bool,
         markers: bool,
-        select: Select,
+        select: &Select,
     ) -> Result<(), Refusal> {
         let open = |parts: &mut Parts| {
             if markers {
@@ -461,18 +502,17 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 // A spread element is a hole of its own, lowered before the hole takes its name.
                 PlanNode::Element(child) if child.spread.is_some() => {
                     let layout = self.spread_element(child, false)?;
-                    self.hoist(
-                        parts,
-                        child.span,
-                        Init::Spread(Box::new(layout)),
-                        false,
-                        false,
-                    );
+                    self.select_in(select.state());
+                    let init = Init::Spread {
+                        layout: Box::new(layout),
+                        select: select.state().map(str::to_owned),
+                    };
+                    self.hoist(parts, child.span, init, false, false);
                 }
                 PlanNode::Element(child) => {
                     parts.push_str("<");
                     parts.push_str(&child.tag);
-                    self.element(child, parts, select)?;
+                    self.element(child, parts, select.clone())?;
                 }
                 PlanNode::Insert(insert) => match &insert.folded {
                     Some(value) if !insert.spread => {
@@ -485,7 +525,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                     }
                     _ => {
                         open(parts);
-                        self.hole(insert, parts, raw)?;
+                        self.hole(insert, parts, raw, select.state())?;
                         close(parts);
                     }
                 },
@@ -502,6 +542,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 PlanNode::Component(component) => {
                     // Lowered whole before the hole takes its name.
                     let layout = self.component(component)?;
+                    self.select_in(select.state());
                     open(parts);
                     self.hoist(
                         parts,
@@ -509,6 +550,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                         Init::Component {
                             layout: Box::new(layout),
                             escape: !raw,
+                            select: select.state().map(str::to_owned),
                         },
                         false,
                         false,
@@ -524,8 +566,14 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
     }
 
     /// A child hole, in a temp.
-    fn hole(&mut self, insert: &'p Insert, parts: &mut Parts, raw: bool) -> Result<(), Refusal> {
-        let init = self.child(insert, raw);
+    fn hole(
+        &mut self,
+        insert: &'p Insert,
+        parts: &mut Parts,
+        raw: bool,
+        select: Option<&str>,
+    ) -> Result<(), Refusal> {
+        let init = self.child(insert, raw, select)?;
         self.hoist(parts, insert.span, init, false, false);
         Ok(())
     }
@@ -538,6 +586,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         value: &attrs::Planned<'p>,
         parts: &mut Parts,
         raw: bool,
+        select: Option<&str>,
     ) -> Result<(), Refusal> {
         use solid_plan::Confident;
         let text = match &value.value {
@@ -559,7 +608,8 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                     let PlanExpr::Source(source) = &insert.value else {
                         unreachable!("an attribute value comes from source");
                     };
-                    let init = self.child_with(insert, ChildValue::Source(*source), raw, false);
+                    let init =
+                        self.child_with(insert, ChildValue::Source(*source), raw, false, select)?;
                     self.hoist(parts, insert.span, init, false, false);
                     return Ok(());
                 }
@@ -587,6 +637,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         property: attrs::ChildProperty<'p>,
         parts: &mut Parts,
         raw: bool,
+        select: Option<&str>,
     ) -> Result<(), Refusal> {
         use attrs::{ChildKey, ChildPropertyValue};
         use solid_plan::Confident;
@@ -628,7 +679,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 }
                 // Only a `children` attribute renders nodes the client allocates ids for.
                 let scope = property.key == ChildKey::Children;
-                let init = self.child_with(insert, value, raw, scope);
+                let init = self.child_with(insert, value, raw, scope, select)?;
                 let group = property.key == ChildKey::TextContent;
                 self.hoist(parts, insert.span, init, group, false);
                 return Ok(());
@@ -652,13 +703,18 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
     /// A child hole's value: behind a thunk when it reads something reactive (no callee
     /// unwrap), its tests memoized for a condition, escaped unless the text is raw, in
     /// `_$scope(...)` when hydratable output reserves its ids.
-    pub(crate) fn child(&mut self, insert: &'p Insert, raw: bool) -> Init<'p> {
+    pub(crate) fn child(
+        &mut self,
+        insert: &'p Insert,
+        raw: bool,
+        select: Option<&str>,
+    ) -> Result<Init<'p>, Refusal> {
         let value = match &insert.value {
             PlanExpr::Source(value) => ChildValue::Source(*value),
             PlanExpr::Show(ternary) => ChildValue::Show(ternary),
             PlanExpr::Folded(_) | PlanExpr::Synth(_) => unreachable!("holes come from source"),
         };
-        self.child_with(insert, value, raw, true)
+        self.child_with(insert, value, raw, true, select)
     }
 
     /// `child` for `value`; `may_scope` when the hole can reserve hydration ids at all.
@@ -668,7 +724,8 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         value: ChildValue<'p>,
         raw: bool,
         may_scope: bool,
-    ) -> Init<'p> {
+        select: Option<&str>,
+    ) -> Result<Init<'p>, Refusal> {
         let dynamic = insert.kind == InsertKind::Dynamic;
         // Babel's `canChildSlotAllocateIds`: a hole that renders nodes later reserves its ids.
         let scope = may_scope
@@ -689,12 +746,26 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 ChildForm::Condition { condition, memo }
             }
         };
-        Init::Child {
+        // Under a bound select, a function value is unwrapped into `_$ssrIn`'s thunk, where the
+        // roots in it would lower differently.
+        if select.is_some() && matches!(form, ChildForm::Raw) && insert.function {
+            return Err(Unsupported::new(insert.span, "SSR function hole in a select").into());
+        }
+        self.select_in(select);
+        Ok(Init::Child {
             value,
             span: insert.span,
             form,
             escape: !raw,
+            select: select.map(str::to_owned),
             scope,
+        })
+    }
+
+    /// Imports `ssrIn` for a hole rendered under a bound select's state.
+    fn select_in(&mut self, select: Option<&str>) {
+        if select.is_some() {
+            self.request("ssrIn");
         }
     }
 
@@ -713,14 +784,4 @@ pub(crate) fn removed_attribute(element: &Element, source: &str) -> Option<Diagn
         removed.span,
         format!("{} ({line}:{})", removed.message(&element.tag), column + 1),
     ))
-}
-
-/// Whether the element has an attribute named `name` (any value).
-fn has_attribute(element: &Element, name: &str) -> bool {
-    element.attrs.iter().any(|slot| match slot {
-        AttrSlot::Inline { name: key, .. }
-        | AttrSlot::Write { name: key, .. }
-        | AttrSlot::Event { name: key, .. } => key == name,
-        AttrSlot::Ref(_) | AttrSlot::Children(_) => false,
-    })
 }

@@ -639,7 +639,7 @@ answered `Unknown` (refusals); 5,806 of the agreed reads are SSR's.
 | `Lower::lower(key, shape)`                                                           | the placement                                                                                                                       | `Lower::lower(key, placement: Placement, shape)`, with `order::Placement` made public; DOM's emitter does the `in_place` IIFE wrap itself.                                         |
 | `traverse` refuses direct JSX in a generated `var`, and defers non-element class-arrow bodies | in-place lowering at the container end; eager class-arrow bodies (§2.5)                                                        | `traverse_with(program, plans, lower, TraverseMode::{Dom, Ssr})` switching `generated_statement` and `class_field`.                                                                 |
 | foreign `<script>`/`<style>` computed by legacy on the whole program                 | per element                                                                                                                         | `ElementFlags::foreign_raw_text`, computed in the plan from JSX ancestry (a port of ssr/foreign.rs); harmless to DOM.                                                                |
-| option value folds                                                                   | `static_jsx_expression` (string or number only), not confident folding (3276-3288)                                                  | `Element::option_value: Option<Option<StaticValue>>`, or the emitter calls `static_jsx_expression` through the plan's `Lookup`.                                                     |
+| option value folds                                                                   | `static_jsx_expression` (string or number only), not confident folding (3276-3288)                                                  | `Element::option_value: Option<Option<StaticValue>>`, or the emitter calls `static_jsx_expression` through the plan's `Lookup`. Built as `Element::selection` (select and option, both folds). |
 | static values are `CollectAt::StatementEnd`                                          | `StatementStart`, so the plans differ per mode                                                                                      | Already in the fact; `solid_compile` passes it. This also affects the open "Client/SSR sharing" question in DESIGN.md: parse and classification can be shared, static values and plans cannot. |
 
 **Shared helpers that lived in `solid_emit_dom`.** The crate table forbids
@@ -853,6 +853,10 @@ Until slice 6, `hydratable` was refused, as DOM did then.
      one that is not a thunk (its value then runs inside the group, as legacy writes it).
      Textarea values (after child properties): 4568 inputs on `ssr`; a string value is escaped
      before it is trimmed (Babel makes it JSX text), the replacement is never boxed or scoped.
+     Bound selects and options (after textarea values): 4599 inputs on `ssr`. Not in the table
+     above: an option's hole copies its `value`/`selected` expression and its one runtime
+     child, which stay in the output too; a dynamic option hole is groupable like an attribute
+     thunk; a select's `value` string is passed as written (entities not decoded).
    - Not taken yet, each needing more than the emitter: the child properties (`innerHTML`,
      `textContent`, `innerText`) and the `children` attribute need the plan to keep every one of
      the four with its position (SSR's last one wins, where the DOM promotes `children` alone) and

@@ -25,9 +25,9 @@ use crate::text::{decode_jsx_attribute_entities, trim_jsx_text};
 use crate::{
     AttrSlot, BoundHandler, ChildrenAttribute, ChildrenSource, ClassArray, Condition, Confident,
     Element, ElementFlags, ExprRef, Fold, Handler, Hole, InlineValue, Insert, InsertKind,
-    ObjectKey, ObjectProperty, ObjectValue, PlanExpr, PlanNode, PlanOptions, Plans, RefKind,
-    RefShape, RemovedAttribute, Root, RootKey, RootSite, Spread, SpreadEntry, SpreadForm,
-    SpreadValue, Unsupported, WriteKind,
+    ObjectKey, ObjectProperty, ObjectValue, OptionValue, PlanExpr, PlanNode, PlanOptions, Plans,
+    RefKind, RefShape, RemovedAttribute, Root, RootKey, RootSite, Selection, SelectionValue,
+    Spread, SpreadEntry, SpreadForm, SpreadValue, Unsupported, WriteKind,
 };
 
 /// The plans of every JSX root of `module`, or the first construct outside what is implemented.
@@ -622,6 +622,10 @@ impl Builder<'_, '_> {
         if tag == "input" {
             flags.maybe_checkable = input_may_be_checkable(&opening.attributes);
         }
+        let selection = match tag.as_str() {
+            "select" | "option" if spread.is_none() => self.selection(element)?.map(Box::new),
+            _ => None,
+        };
         if tag.contains('-') {
             flags.custom_element = true;
         }
@@ -715,7 +719,124 @@ impl Builder<'_, '_> {
             flags,
             xmlns,
             removed,
+            selection,
         })
+    }
+
+    /// A `<select>`'s first `value` attribute, or an `<option>`'s value and `selected`.
+    fn selection(&self, element: &JSXElement<'_>) -> Result<Option<Selection>, Unsupported> {
+        let attributes = element
+            .opening_element
+            .attributes
+            .iter()
+            .filter_map(|item| match item {
+                JSXAttributeItem::Attribute(attribute) => match &attribute.name {
+                    JSXAttributeName::Identifier(name) => Some((name.name.as_str(), &**attribute)),
+                    JSXAttributeName::NamespacedName(_) => None,
+                },
+                JSXAttributeItem::SpreadAttribute(_) => None,
+            });
+        if matches!(&element.opening_element.name, JSXElementName::Identifier(tag) if tag.name == "select")
+        {
+            return attributes
+                .into_iter()
+                .find(|(name, _)| *name == "value")
+                .map(|(_, attribute)| {
+                    Ok(Selection::Select {
+                        span: attribute.span,
+                        value: self.selection_value(attribute)?,
+                    })
+                })
+                .transpose();
+        }
+        let mut value = None;
+        let mut selected = None;
+        for (name, attribute) in attributes {
+            if name != "value" && name != "selected" {
+                continue;
+            }
+            let written = self.selection_value(attribute)?;
+            if matches!(written, SelectionValue::Empty) {
+                continue;
+            }
+            if name == "value" {
+                value = Some(written);
+            } else {
+                selected = Some(written);
+            }
+        }
+        let value = match value {
+            Some(value) => OptionValue::Attribute(value),
+            None => self.option_text(&element.children)?,
+        };
+        Ok(Some(Selection::Option { value, selected }))
+    }
+
+    fn selection_value(&self, attribute: &JSXAttribute<'_>) -> Result<SelectionValue, Unsupported> {
+        Ok(match &attribute.value {
+            None => SelectionValue::Bare,
+            Some(JSXAttributeValue::StringLiteral(literal)) => SelectionValue::Text {
+                text: literal
+                    .value
+                    .as_str()
+                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?
+                    .to_owned(),
+                span: literal.span,
+            },
+            Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                let Some(expression) = container.expression.as_expression() else {
+                    return Ok(SelectionValue::Empty);
+                };
+                let lookup = Lookup::new(self.values);
+                let folded = static_jsx_expression(&container.expression, &lookup);
+                lookup.check(container.span)?;
+                SelectionValue::Expression {
+                    value: ExprRef(expression.node_id()),
+                    confident: self.fold(expression)?.map(|(value, _)| value),
+                    folded,
+                    boolean: match expression {
+                        Expression::BooleanLiteral(literal) => Some(literal.value),
+                        _ => None,
+                    },
+                }
+            }
+            Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
+                return Err(Unsupported::new(attribute.span, "JSX attribute value"));
+            }
+        })
+    }
+
+    /// An `<option>`'s text, when it has no `value` (Babel's `optionHole`).
+    fn option_text(&self, children: &[JSXChild<'_>]) -> Result<OptionValue, Unsupported> {
+        let mut text = String::new();
+        for child in children {
+            match child {
+                JSXChild::Text(raw) => {
+                    text.push_str(&crate::text::decode_html_entities(&raw.value))
+                }
+                JSXChild::ExpressionContainer(container) => {
+                    let Some(expression) = container.expression.as_expression() else {
+                        continue;
+                    };
+                    let lookup = Lookup::new(self.values);
+                    let folded = static_jsx_expression(&container.expression, &lookup);
+                    lookup.check(container.span)?;
+                    match folded {
+                        Some(folded) => text.push_str(&folded.into_text()),
+                        None if children.len() == 1 => {
+                            return Ok(OptionValue::Child(ExprRef(expression.node_id())));
+                        }
+                        None => return Ok(OptionValue::Unknown),
+                    }
+                }
+                JSXChild::Element(_) | JSXChild::Fragment(_) | JSXChild::Spread(_) => {
+                    return Ok(OptionValue::Unknown);
+                }
+            }
+        }
+        Ok(OptionValue::Text(
+            text.split_ascii_whitespace().collect::<Vec<_>>().join(" "),
+        ))
     }
 
     /// A `children` attribute as the element's child: its expression as a hole, a string as

@@ -178,6 +178,56 @@ pub struct Element {
     pub xmlns: Option<String>,
     /// The first of its attributes that is a form Solid 2.0 removed (left out of `attrs`).
     pub removed: Option<RemovedAttribute>,
+    /// A `<select>`'s or an `<option>`'s selection as its attributes and text write it, on an
+    /// element without a spread.
+    pub selection: Option<Box<Selection>>,
+}
+
+/// What a `<select>` or an `<option>` says of which options are selected, as written: the
+/// server marks them in its markup.
+#[derive(Debug)]
+pub enum Selection {
+    /// A `<select>`'s first `value` attribute (`span` is the attribute's).
+    Select { span: Span, value: SelectionValue },
+    /// An `<option>`: its value, and its last `selected` attribute with a value.
+    Option {
+        value: OptionValue,
+        selected: Option<SelectionValue>,
+    },
+}
+
+#[derive(Debug)]
+pub enum SelectionValue {
+    /// Written without a value.
+    Bare,
+    /// A string, as written (entities not decoded); `span` is the literal's.
+    Text { text: String, span: Span },
+    /// An empty expression container.
+    Empty,
+    /// An expression container's expression.
+    Expression {
+        value: ExprRef,
+        /// What it folds to as an attribute's value.
+        confident: Option<Confident>,
+        /// What it folds to as a child's text.
+        folded: Option<StaticValue>,
+        /// A boolean literal as written.
+        boolean: Option<bool>,
+    },
+}
+
+/// An `<option>`'s value.
+#[derive(Debug)]
+pub enum OptionValue {
+    /// Its last `value` attribute with a value.
+    Attribute(SelectionValue),
+    /// No `value`: its text, entities decoded, whitespace collapsed.
+    Text(String),
+    /// No `value`: its one child, an expression that is not known at compile time.
+    Child(ExprRef),
+    /// No `value`, and children that are not text alone (markup, or several with a runtime
+    /// one).
+    Unknown,
 }
 
 /// A Solid 1.x attribute form 2.0 removed, on a native element (`classList`, `on:`,

@@ -295,7 +295,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                         });
                     }
                     _ => {
-                        let value = self.child(insert, raw);
+                        let value = self.child(insert, raw, None)?;
                         boxed(&mut children, insert.span, value);
                     }
                 },
@@ -304,6 +304,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                     let value = Init::Component {
                         layout: Box::new(layout),
                         escape: !raw,
+                        select: None,
                     };
                     boxed(&mut children, component.span, value);
                 }

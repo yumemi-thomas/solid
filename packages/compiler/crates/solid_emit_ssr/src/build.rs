@@ -17,9 +17,11 @@ use solid_plan::{Confident, ConfidentValue, ExprRef, Fold, ObjectKey, ObjectValu
 
 use crate::condition::{hoisted_condition_value, memo_thunk};
 use crate::escape::{Escaper, Literals};
+use solid_plan::SelectionValue;
+
 use crate::{
     Attribute, AttributeForm, ChildForm, ChildValue, Init, Layout, LinkEntry, NodeLayout,
-    RootLayout, TemplateLayout, Value, build_component, build_spread, helper_rank,
+    OptionArgument, RootLayout, TemplateLayout, Value, build_component, build_spread, helper_rank,
 };
 
 /// A root's value, and the temps it assigns first (`name = init`), in order: declared before
@@ -144,7 +146,11 @@ pub fn build_node<'a>(
     );
     let mut cx = Cx {
         ast,
-        sources: Sources { expressions, shows },
+        sources: Sources {
+            expressions,
+            shows,
+            copies: FxHashMap::default(),
+        },
         escaper: Escaper {
             ast,
             wrapped: false,
@@ -206,6 +212,8 @@ pub fn build_node<'a>(
 pub(crate) struct Sources<'a> {
     expressions: FxHashMap<NodeId, Expression<'a>>,
     shows: FxHashMap<NodeId, Expression<'a>>,
+    /// Copies made before their expressions were taken, by node.
+    copies: FxHashMap<NodeId, Expression<'a>>,
 }
 
 impl<'a> Sources<'a> {
@@ -213,6 +221,16 @@ impl<'a> Sources<'a> {
         self.expressions
             .remove(&value.0)
             .expect("every runtime value was taken from the root")
+    }
+
+    /// Copies `value` for a later [`copy`](Self::copy), before anything takes it.
+    pub(crate) fn reserve(&mut self, value: ExprRef, ast: &AstBuilder<'a>) {
+        let copy = self.expressions[&value.0].clone_in_with_semantic_ids(ast.allocator());
+        self.copies.insert(value.0, copy);
+    }
+
+    pub(crate) fn copy(&mut self, value: ExprRef) -> Expression<'a> {
+        self.copies.remove(&value.0).expect("a copy is reserved")
     }
 
     /// A lowered `<Show>` element, for its ternary's consequent.
@@ -389,6 +407,41 @@ fn build_template<'a>(
 ) -> (Expression<'a>, Vec<(&'a str, Expression<'a>)>) {
     let ast = cx.ast;
     let span = layout.span;
+    // An option's hole copies its value and `selected`, which its attributes and children
+    // keep: copied before anything is taken.
+    for temp in &layout.temps {
+        match &temp.init {
+            Init::Attribute(attribute) => reserve_copies(cx, attribute),
+            Init::Group(members) => {
+                for member in members {
+                    match member {
+                        Init::Attribute(attribute) => reserve_copies(cx, attribute),
+                        Init::Child { .. } => {}
+                        Init::HydrationKey
+                        | Init::Ref(_)
+                        | Init::Group(_)
+                        | Init::Component { .. }
+                        | Init::Spread { .. }
+                        | Init::Select { .. } => {
+                            unreachable!("only attributes and text holes group")
+                        }
+                    }
+                }
+            }
+            Init::Child { .. }
+            | Init::HydrationKey
+            | Init::Ref(_)
+            | Init::Component { .. }
+            | Init::Spread { .. }
+            | Init::Select { .. } => {}
+        }
+    }
+    for value in &layout.values {
+        match value {
+            Value::Attribute(attribute) => reserve_copies(cx, attribute),
+            Value::Temp { .. } => {}
+        }
+    }
     // Temps first: they are evaluated, and so their expressions taken, before the values.
     let temps = layout
         .temps
@@ -415,6 +468,17 @@ fn build_template<'a>(
     (call(ast, span, "_$ssr", arguments), temps)
 }
 
+/// Copies the source expressions an option's hole reads, which its attributes and children take.
+fn reserve_copies<'a>(cx: &mut Cx<'_, 'a>, attribute: &Attribute<'_>) {
+    if let AttributeForm::Option { value, own, .. } = &attribute.form {
+        for argument in std::iter::once(value).chain(own) {
+            if let OptionArgument::Copy(value) = argument {
+                cx.sources.reserve(*value, cx.ast);
+            }
+        }
+    }
+}
+
 /// A temp's value; `span` is its template's.
 pub(crate) fn init<'a>(cx: &mut Cx<'_, 'a>, temp: &Init<'_>, span: Span) -> Expression<'a> {
     let ast = cx.ast;
@@ -424,6 +488,7 @@ pub(crate) fn init<'a>(cx: &mut Cx<'_, 'a>, temp: &Init<'_>, span: Span) -> Expr
             span,
             form,
             escape,
+            select,
             scope,
         } => {
             let value = match value {
@@ -444,6 +509,9 @@ pub(crate) fn init<'a>(cx: &mut Cx<'_, 'a>, temp: &Init<'_>, span: Span) -> Expr
             let mut value = child_form(cx, *span, value, form);
             if *escape {
                 cx.escaper.escape(&mut value, false, Literals::Top);
+            }
+            if let Some(select) = select {
+                value = select_in(ast, *span, select, value);
             }
             if *scope {
                 value = call_with(ast, *span, "_$scope", [value]);
@@ -466,7 +534,10 @@ pub(crate) fn init<'a>(cx: &mut Cx<'_, 'a>, temp: &Init<'_>, span: Span) -> Expr
                     | Init::Ref(_)
                     | Init::Group(_)
                     | Init::Component { .. }
-                    | Init::Spread(_) => unreachable!("only attribute thunks and text holes group"),
+                    | Init::Spread { .. }
+                    | Init::Select { .. } => {
+                        unreachable!("only attribute thunks and text holes group")
+                    }
                 }));
             }
             let array = Expression::new_array_expression(SPAN, bodies, ast);
@@ -480,14 +551,75 @@ pub(crate) fn init<'a>(cx: &mut Cx<'_, 'a>, temp: &Init<'_>, span: Span) -> Expr
             )));
             call(ast, SPAN, "_$ssrGroup", arguments)
         }
-        Init::Spread(layout) => build_spread::spread_element(cx, layout),
-        Init::Component { layout, escape } => {
+        Init::Spread { layout, select } => {
+            let value = build_spread::spread_element(cx, layout);
+            match select {
+                Some(select) => select_in(ast, layout.element.span, select, value),
+                None => value,
+            }
+        }
+        Init::Component {
+            layout,
+            escape,
+            select,
+        } => {
             let mut value = build_component::component(cx, layout);
             if *escape {
                 cx.escaper.escape(&mut value, false, Literals::Top);
             }
-            value
+            match select {
+                Some(select) => select_in(ast, layout.plan.span, select, value),
+                None => value,
+            }
         }
+        Init::Select { span, value } => {
+            let value = match value {
+                SelectionValue::Bare => string(ast, SPAN, ""),
+                SelectionValue::Text { text, span } => string(ast, *span, text),
+                SelectionValue::Expression {
+                    value, confident, ..
+                } => {
+                    let value = cx.sources.take(*value);
+                    match confident {
+                        Some(confident) => folded(ast, value.span(), confident),
+                        None => value,
+                    }
+                }
+                SelectionValue::Empty => unreachable!("an empty value binds nothing"),
+            };
+            call_with(ast, *span, "_$ssrSelect", [value])
+        }
+    }
+}
+
+/// Babel's `selectScoped`: a hole rendered under a bound select's state, `_$ssrIn(_s$, () =>
+/// value)`; a thunk stays one, `() => _$ssrIn(_s$, () => body)`.
+// Matches on oxc's nodes fall back for every other shape; the lint is for plan enums.
+#[allow(clippy::wildcard_enum_match_arm)]
+fn select_in<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    select: &str,
+    value: Expression<'a>,
+) -> Expression<'a> {
+    let thunk = matches!(&value, Expression::ArrowFunctionExpression(arrow)
+        if arrow.params.items.is_empty()
+            && (arrow.is_expression()
+                || arrow.get_function_body().is_some_and(|body| matches!(
+                    body.statements.as_slice(),
+                    [Statement::ReturnStatement(ret)] if ret.argument.is_some()))));
+    let scoped = |body| {
+        call_with(
+            ast,
+            span,
+            "_$ssrIn",
+            [identifier(ast, span, select), thunk_of(ast, span, body)],
+        )
+    };
+    if thunk {
+        thunk_of(ast, span, scoped(unwrapped(ast, value)))
+    } else {
+        scoped(value)
     }
 }
 
@@ -727,6 +859,23 @@ fn attribute_value<'a>(cx: &mut Cx<'_, 'a>, attribute: &Attribute<'_>) -> Expres
             let mut value = link_assignment(ast, span, attribute.link.as_deref(), value);
             cx.escaper.escape(&mut value, true, Literals::Top);
             value
+        }
+        AttributeForm::Option { value, select, own } => {
+            let mut argument = |argument: &OptionArgument| match argument {
+                OptionArgument::Text(text) => string(ast, span, text),
+                OptionArgument::One => Expression::new_numeric_literal(span, 1.0, None, ast),
+                OptionArgument::Copy(value) => cx.sources.copy(*value),
+            };
+            let mut arguments = ArenaVec::with_capacity_in(3, ast);
+            arguments.push(Argument::from(argument(value)));
+            if select.is_some() || own.is_some() {
+                let state = select.as_deref().unwrap_or("undefined");
+                arguments.push(Argument::from(identifier(ast, span, state)));
+            }
+            if let Some(own) = own {
+                arguments.push(Argument::from(argument(own)));
+            }
+            call(ast, span, "_$ssrOption", arguments)
         }
         AttributeForm::LinkClaim { hoisted, entries } => {
             let object = match hoisted {

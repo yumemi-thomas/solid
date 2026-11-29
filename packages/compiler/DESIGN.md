@@ -512,6 +512,23 @@ dynamic under `wrapConditionals` (Babel's `transformCondition` meets the `||`). 
 boolean value, and a hydratable `textContent` whose value is a condition (the `||` would be
 transformed as one).
 
+Selects and options read `Element::selection`, a mode-neutral fact of the attributes as written
+(`Selection::Select`: the first `value` attribute; `Selection::Option`: the last `value` and
+`selected` with a value, else the option's text, entities decoded and whitespace collapsed, its
+one runtime child, or `Unknown` for markup), each value with what it folds to as an attribute's
+and as a child's. A bound `<select value>` declares `_s$ = _$ssrSelect(value)` after its
+template's key (a string as written, a folded value as its literal) and its `value` attribute is
+not planned; every hole of its template below it (a child expression, a component, a spread
+element, a child property, a textarea's value; not a spread element's own children, not another
+template) renders under that state: `_$ssrIn(_s$, () => value)` after the escape and before the
+scope, a thunk staying one (`() => _$ssrIn(_s$, () => body)`). An `<option>` outside an unbound
+select gets `_$ssrOption(value[, select | undefined][, own])` after its attributes, an
+attribute form written in place, or a groupable thunk when it copies a source expression (its
+`value` or `selected` expression, or its one child, which its attribute or child keeps:
+`Sources::reserve` copies them before the template takes anything; a copy holding JSX is the
+traversal's "JSX in a copied expression"). Refused: a folded object as a select's value, a
+function value written as it is in a bound select's hole (`_$ssrIn` would unwrap its body).
+
 A link-claim anchor (Babel's `isLinkClaimCandidate` on the planned attributes) gets one hole
 after its attributes: `_$ssrLinkClaim(_lk$N)` when its link attributes (`href`, `target`, `rel`,
 `download`, `link`, `aria-current`) are static, their object registered once per set of entries
@@ -595,8 +612,8 @@ component, a fragment or a root lowered in place beside it writes (`jsx_beside`)
 a bare element beside it writes in place (`elements_beside`, checked by the root that writes it).
 Also refused: a nested template of one part with temps (a ref) where escaping may leave it,
 which legacy writes as its name and drops the temps; one dynamic component child wrapped without
-a memo helper, whose getter takes the body of any call with a function first argument;
-bound selects and options outside them; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
+a memo helper, whose getter takes the body of any call with a function first argument; a
+textarea's default value beside JSX children; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
 with a binding named `Array`.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in

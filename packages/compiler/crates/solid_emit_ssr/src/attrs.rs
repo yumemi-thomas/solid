@@ -7,7 +7,7 @@ use solid_semantic::static_value::format_number;
 
 use crate::lower::Lowering;
 use crate::template::Parts;
-use crate::{Attribute, AttributeForm, Init, LinkEntry, Refusal};
+use crate::{Attribute, AttributeForm, Init, LinkEntry, OptionArgument, Refusal};
 
 /// An attribute after the SSR planning.
 pub(crate) struct Planned<'p> {
@@ -55,10 +55,12 @@ impl solid_html::NamedAttribute for Planned<'_> {
 /// The SSR attribute planning: `$key` becomes `_key` (server markup identity), the stateful
 /// properties' special case renames every default to its attribute (a textarea's default is
 /// its content, taken out), then the last attribute of a name wins. No style or class
-/// splitting. Also whether the element is a link-claim anchor.
+/// splitting. Also whether the element is a link-claim anchor. The attribute spanned `bound`
+/// (a bound select's `value`) is not planned at all.
 #[allow(clippy::type_complexity)]
 pub(crate) fn plan(
     element: &Element,
+    bound: Option<Span>,
 ) -> Result<(Vec<Planned<'_>>, bool, Option<Planned<'_>>), Refusal> {
     let mut attributes = Vec::with_capacity(element.attrs.len());
     for slot in &element.attrs {
@@ -88,6 +90,18 @@ pub(crate) fn plan(
                 },
             ),
         };
+        if bound == Some(span) {
+            // Legacy folds an object's values into `_$ssrSelect`'s argument.
+            if let AttrSlot::Write {
+                object: Some(object),
+                ..
+            } = slot
+                && object.folds()
+            {
+                return Err(Unsupported::new(span, "SSR folded select value").into());
+            }
+            continue;
+        }
         let key = if key == "$key" { "_key" } else { key };
         attributes.push(Planned {
             key: key.to_owned(),
@@ -148,6 +162,70 @@ impl<'p> Content<'p> {
         self.raw |= key == ChildKey::InnerHtml;
         self.last = Some(ChildProperty { key, value });
     }
+}
+
+/// An option's `_$ssrOption` hole (Babel's `optionHole`), and whether it reads something at
+/// runtime (then a groupable thunk): its value is its `value` attribute (a string as written, an
+/// expression's static text, else a copy of it) or its text, its own `selected` a `1` or a copy;
+/// `None` for an option whose value the markup does not tell.
+pub(crate) fn option<'p>(
+    lowering: &mut Lowering<'_, '_, '_, '_, 'p>,
+    span: Span,
+    value: &'p solid_plan::OptionValue,
+    selected: Option<&'p solid_plan::SelectionValue>,
+    select: Option<&str>,
+) -> Option<(Attribute<'p>, bool)> {
+    use solid_plan::{OptionValue, SelectionValue};
+    let mut dynamic = false;
+    let mut copy = |value: solid_plan::ExprRef| {
+        dynamic = true;
+        OptionArgument::Copy(value)
+    };
+    let value = match value {
+        OptionValue::Attribute(SelectionValue::Bare) => OptionArgument::Text(String::new()),
+        OptionValue::Attribute(SelectionValue::Text { text, .. }) | OptionValue::Text(text) => {
+            OptionArgument::Text(text.clone())
+        }
+        OptionValue::Attribute(SelectionValue::Expression {
+            folded: Some(folded),
+            ..
+        }) => OptionArgument::Text(folded.clone().into_text()),
+        OptionValue::Attribute(SelectionValue::Expression { value, .. })
+        | OptionValue::Child(value) => copy(*value),
+        OptionValue::Attribute(SelectionValue::Empty) => unreachable!("an empty value is skipped"),
+        OptionValue::Unknown => return None,
+    };
+    let own = match selected {
+        None
+        | Some(SelectionValue::Expression {
+            boolean: Some(false),
+            ..
+        }) => None,
+        Some(
+            SelectionValue::Bare
+            | SelectionValue::Text { .. }
+            | SelectionValue::Expression {
+                boolean: Some(true),
+                ..
+            },
+        ) => Some(OptionArgument::One),
+        Some(SelectionValue::Expression { value, .. }) => Some(copy(*value)),
+        Some(SelectionValue::Empty) => unreachable!("an empty selected is skipped"),
+    };
+    lowering.request("ssrOption");
+    let form = AttributeForm::Option {
+        value,
+        select: select.map(str::to_owned),
+        own,
+    };
+    Some((
+        Attribute {
+            span,
+            form,
+            link: None,
+        },
+        dynamic,
+    ))
 }
 
 /// Whether the attribute is one a link claim reads.

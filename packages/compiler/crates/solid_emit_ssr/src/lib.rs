@@ -289,6 +289,9 @@ pub enum Init<'p> {
         span: Span,
         form: ChildForm<'p>,
         escape: bool,
+        /// Rendered under a bound select's state: `_$ssrIn(_s$, () => value)` (after the
+        /// escape, before the scope).
+        select: Option<String>,
         scope: bool,
     },
     /// `_$ssrHydrationKey()`: a hydratable template's key, after its tag.
@@ -305,9 +308,18 @@ pub enum Init<'p> {
     Component {
         layout: Box<ComponentLayout<'p>>,
         escape: bool,
+        select: Option<String>,
     },
     /// A native child with a spread: its `_$ssrElement` call, neither escaped nor boxed.
-    Spread(Box<SpreadLayout<'p>>),
+    Spread {
+        layout: Box<SpreadLayout<'p>>,
+        select: Option<String>,
+    },
+    /// `_s$ = _$ssrSelect(value)`: a bound select's state (`span` is the select's).
+    Select {
+        span: Span,
+        value: &'p solid_plan::SelectionValue,
+    },
 }
 
 /// What a child hole holds.
@@ -403,6 +415,24 @@ pub enum AttributeForm<'p> {
         hoisted: Option<String>,
         entries: Vec<(String, LinkEntry)>,
     },
+    /// `_$ssrOption(value[, select][, own])`: whether an option is selected (Babel's
+    /// `optionHole`), its select's state or `undefined`, `own` for its own `selected`.
+    Option {
+        value: OptionArgument,
+        select: Option<String>,
+        own: Option<OptionArgument>,
+    },
+}
+
+/// An argument of `_$ssrOption`.
+#[derive(Debug)]
+pub enum OptionArgument {
+    /// A string (spanned like the option).
+    Text(String),
+    /// `1`.
+    One,
+    /// A copy of a source expression (the attribute or child keeps it).
+    Copy(ExprRef),
 }
 
 impl AttributeForm<'_> {
@@ -411,7 +441,8 @@ impl AttributeForm<'_> {
         match self {
             AttributeForm::Escaped { .. }
             | AttributeForm::Nullable { .. }
-            | AttributeForm::LinkClaim { .. } => false,
+            | AttributeForm::LinkClaim { .. }
+            | AttributeForm::Option { .. } => false,
             AttributeForm::Quoted(_)
             | AttributeForm::StyleObject { .. }
             | AttributeForm::StyleSpread { .. }

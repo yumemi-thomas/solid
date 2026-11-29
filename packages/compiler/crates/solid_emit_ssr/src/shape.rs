@@ -13,8 +13,8 @@ use solid_plan::{
 
 use crate::{
     Attribute, AttributeForm, ChildForm, ChildValue, ComponentLayout, FragmentLayout, Init,
-    NodeLayout, SourceForm, SpreadChild, SpreadLayout, SpreadSource, TailPart, TemplateLayout,
-    Value,
+    NodeLayout, OptionArgument, SourceForm, SpreadChild, SpreadLayout, SpreadSource, TailPart,
+    TemplateLayout, Value,
 };
 
 /// The output of a root: a template's temps as its setup (assigned in a sequence when it is
@@ -79,7 +79,12 @@ fn template(layout: &TemplateLayout<'_>) -> Shape {
 
 fn init(temp: &Init<'_>) -> Out {
     match temp {
-        Init::Child { value, form, .. } => child(*value, form),
+        Init::Child {
+            value,
+            form,
+            select,
+            ..
+        } => select_in(select.is_some(), child(*value, form)),
         Init::Attribute(attribute) => Out::returning(attribute_value(attribute)),
         Init::Ref(value) => Out::source(*value),
         Init::HydrationKey => Out::none(),
@@ -93,12 +98,41 @@ fn init(temp: &Init<'_>) -> Out {
                     | Init::Ref(_)
                     | Init::Group(_)
                     | Init::Component { .. }
-                    | Init::Spread(_) => unreachable!("only attribute thunks and text holes group"),
+                    | Init::Spread { .. }
+                    | Init::Select { .. } => {
+                        unreachable!("only attribute thunks and text holes group")
+                    }
                 })
                 .collect(),
         )),
-        Init::Component { layout, .. } => component(layout),
-        Init::Spread(layout) => spread(layout),
+        Init::Component { layout, select, .. } => select_in(select.is_some(), component(layout)),
+        Init::Spread { layout, select } => select_in(select.is_some(), spread(layout)),
+        Init::Select { value, .. } => match value {
+            solid_plan::SelectionValue::Expression {
+                value,
+                confident: None,
+                ..
+            } => Out::Seq(vec![Out::source(*value)]),
+            solid_plan::SelectionValue::Expression { .. }
+            | solid_plan::SelectionValue::Bare
+            | solid_plan::SelectionValue::Text { .. }
+            | solid_plan::SelectionValue::Empty => Out::none(),
+        },
+    }
+}
+
+/// `build::select_in`: `_$ssrIn(_s$, () => value)`, a thunk's body moved into it.
+fn select_in(select: bool, out: Out) -> Out {
+    if !select {
+        return out;
+    }
+    let thunk = matches!(&out, Out::Function(Body::Expression(_)))
+        || matches!(&out, Out::Function(Body::Statements(statements))
+            if matches!(statements.as_slice(), [Stmt::Return(_)]));
+    if thunk {
+        Out::returning(Out::Seq(vec![Out::returning(unwrapped(out))]))
+    } else {
+        Out::Seq(vec![Out::returning(out)])
     }
 }
 
@@ -314,6 +348,17 @@ fn hoisted_condition(
 fn attribute_value(attribute: &Attribute<'_>) -> Out {
     let value = match &attribute.form {
         AttributeForm::LinkClaim { .. } => return Out::Seq(vec![Out::none()]),
+        AttributeForm::Option { value, own, .. } => {
+            return Out::Seq(
+                std::iter::once(value)
+                    .chain(own)
+                    .filter_map(|argument| match argument {
+                        OptionArgument::Copy(value) => Some(Out::Clone(*value, Vec::new())),
+                        OptionArgument::Text(_) | OptionArgument::One => None,
+                    })
+                    .collect(),
+            );
+        }
         AttributeForm::Escaped { value, .. }
         | AttributeForm::Nullable { value, .. }
         | AttributeForm::Quoted(value)
