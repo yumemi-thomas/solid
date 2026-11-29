@@ -836,3 +836,41 @@ impl<'b> oxc_ast_visit::Visit<'b> for ShadowScanner<'_> {
         oxc_ast_visit::walk::walk_jsx_element_name(self, name);
     }
 }
+
+/// Recorder for the static values the transforms read at an identifier, keyed by its span: the
+/// `--facts` harness checks each against the static-values fact of the rebuild.
+#[cfg(feature = "trace")]
+pub(crate) mod trace {
+    use std::cell::RefCell;
+
+    use crate::shared::utils::StaticValue;
+
+    /// What was asked at an identifier, and the answer: its string or number (`value`), or its
+    /// boolean (`flag`).
+    pub enum Lookup {
+        Value(Option<StaticValue>),
+        Flag(Option<bool>),
+    }
+
+    /// Each read: the identifier's span, and what was asked and answered.
+    pub(crate) type Read = ((u32, u32), Lookup);
+
+    thread_local! {
+        static TRACE: RefCell<Option<Vec<Read>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn record(span: oxc_span::Span, lookup: Lookup) {
+        TRACE.with(|trace| {
+            if let Some(lookups) = trace.borrow_mut().as_mut() {
+                lookups.push(((span.start, span.end), lookup));
+            }
+        });
+    }
+
+    pub(crate) fn capture<T>(run: impl FnOnce() -> T) -> (T, Vec<Read>) {
+        TRACE.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
+        let result = run();
+        let lookups = TRACE.with(|trace| trace.borrow_mut().take().unwrap_or_default());
+        (result, lookups)
+    }
+}

@@ -18,17 +18,19 @@ pub use solid_semantic::StaticValue;
 mod build;
 mod component;
 pub mod confident;
-pub mod dom;
+mod foreign;
 mod order;
 mod precheck;
 pub mod show;
 pub mod text;
 
 pub use build::build;
+pub use component::is_component_tag;
 pub use order::{
-    Body, Capture, CapturePlacement, EmitOrder, Lower, Out, Shape, Step, Stmt, traverse,
+    Body, Capture, CapturePlacement, EmitOrder, Lower, Mode, Out, Placement, Shape, Step, Stmt,
+    traverse,
 };
-pub use precheck::precheck;
+pub use precheck::{Prechecked, precheck};
 
 /// Options that change what a root means (not how a mode prints it).
 #[derive(Clone, Debug, Default)]
@@ -70,9 +72,12 @@ pub struct Plans {
     /// The roots whose pre-pass captures `this`: where the traversal allocates and places
     /// `_self$`.
     pub this_capturers: rustc_hash::FxHashSet<RootKey>,
-    /// A class property arrow's expression body (not an element) holds JSX, which legacy lowers
-    /// after the class statement, out of document order.
+    /// A class property arrow's expression body (not an element) holds JSX, which the DOM
+    /// transform lowers after the class statement, out of document order.
     pub deferred_class_arrows: bool,
+    /// A class property arrow's block body holds JSX, which the SSR transform lowers after the
+    /// class statement, out of document order.
+    pub block_class_arrows: bool,
 }
 
 impl Plans {
@@ -120,6 +125,16 @@ pub enum RootSite {
     VarInit {
         statement: NodeId,
         declarator: usize,
+        /// A later declarator holds a function whose body has statements, which the SSR
+        /// transform walks (placing the setup it holds) before this root's setup is placed.
+        function_follows: bool,
+        /// Another declarator of the statement holds JSX other than as its bare element
+        /// initializer: a root whose output the SSR transform walks before this root's setup
+        /// is placed.
+        jsx_beside: bool,
+        /// Another declarator's initializer is a bare JSX element (a statement root itself,
+        /// whose value the SSR transform walks before this root's setup is placed).
+        elements_beside: bool,
     },
     /// The argument of a `return` that sits directly in a statement list: setup goes before it.
     Return { statement: NodeId },
@@ -134,8 +149,11 @@ pub enum RootSite {
 pub enum PlanNode {
     Element(Element),
     Component(Component),
-    /// JSX text, whitespace-trimmed as JSX trims it, entities as written.
-    Text(String),
+    /// JSX text, whitespace-trimmed as JSX trims it, entities as written; `span` is the text's.
+    Text {
+        value: String,
+        span: Span,
+    },
     Insert(Insert),
     Fragment(Fragment),
     /// Another renderer's element, left for it to lower.
@@ -160,6 +178,56 @@ pub struct Element {
     pub xmlns: Option<String>,
     /// The first of its attributes that is a form Solid 2.0 removed (left out of `attrs`).
     pub removed: Option<RemovedAttribute>,
+    /// A `<select>`'s or an `<option>`'s selection as its attributes and text write it, on an
+    /// element without a spread.
+    pub selection: Option<Box<Selection>>,
+}
+
+/// What a `<select>` or an `<option>` says of which options are selected, as written: the
+/// server marks them in its markup.
+#[derive(Debug)]
+pub enum Selection {
+    /// A `<select>`'s first `value` attribute (`span` is the attribute's).
+    Select { span: Span, value: SelectionValue },
+    /// An `<option>`: its value, and its last `selected` attribute with a value.
+    Option {
+        value: OptionValue,
+        selected: Option<SelectionValue>,
+    },
+}
+
+#[derive(Debug)]
+pub enum SelectionValue {
+    /// Written without a value.
+    Bare,
+    /// A string, as written (entities not decoded); `span` is the literal's.
+    Text { text: String, span: Span },
+    /// An empty expression container.
+    Empty,
+    /// An expression container's expression.
+    Expression {
+        value: ExprRef,
+        /// What it folds to as an attribute's value.
+        confident: Option<Confident>,
+        /// What it folds to as a child's text.
+        folded: Option<StaticValue>,
+        /// A boolean literal as written.
+        boolean: Option<bool>,
+    },
+}
+
+/// An `<option>`'s value.
+#[derive(Debug)]
+pub enum OptionValue {
+    /// Its last `value` attribute with a value.
+    Attribute(SelectionValue),
+    /// No `value`: its text, entities decoded, whitespace collapsed.
+    Text(String),
+    /// No `value`: its one child, an expression that is not known at compile time.
+    Child(ExprRef),
+    /// No `value`, and children that are not text alone (markup, or several with a runtime
+    /// one).
+    Unknown,
 }
 
 /// A Solid 1.x attribute form 2.0 removed, on a native element (`classList`, `on:`,
@@ -242,6 +310,9 @@ pub struct ElementFlags {
     /// A `$ServerOnly` attribute: the element renders on the server only, so a hydrating
     /// client adopts it without a template.
     pub server_only: bool,
+    /// A `<script>` or `<style>` in SVG or MathML content (Babel's `isInForeignContent`): its
+    /// text parses as markup, so markup written as a string escapes it.
+    pub foreign_raw_text: bool,
 }
 
 /// Where an element's children come from.
@@ -250,8 +321,6 @@ pub enum ChildrenSource {
     Jsx,
     /// A `children` attribute on an element without JSX children.
     ChildrenAttribute,
-    /// A `<textarea>`'s literal `value`.
-    TextareaValue,
 }
 
 #[derive(Debug)]
@@ -272,6 +341,8 @@ pub enum AttrSlot {
         kind: WriteKind,
         /// The value reads something reactive (tags do not count).
         dynamic: bool,
+        /// The value reads something reactive or holds JSX.
+        dynamic_with_tags: bool,
         span: Span,
         /// A static-marker comment precedes the value.
         marked: bool,
@@ -283,6 +354,10 @@ pub enum AttrSlot {
         fresh: bool,
         /// The value is `null`.
         null: bool,
+        /// The value is a template literal whose every part has text (no lone surrogate).
+        template: bool,
+        /// The value holds a function whose body has statements (outside nested JSX).
+        function_body: bool,
         /// The value is a zero-argument call of a function expression (`(() => v)()`): what
         /// reads it can run the function itself.
         called_function: bool,
@@ -291,7 +366,15 @@ pub enum AttrSlot {
         object: Option<Box<ObjectValue>>,
         /// A `class` array of string literals ending in an object literal (`["a", { b: c }]`).
         class_array: Option<Box<ClassArray>>,
+        /// For a child property (`innerHTML`, `textContent`, `innerText`) or a textarea's
+        /// `value` or `defaultValue`, the value planned as a child: a mode may render it as the
+        /// element's content.
+        child: Option<Box<Insert>>,
     },
+    /// A `children` attribute with a value, on an element without a spread: content, not an
+    /// attribute. The DOM renders the one [`ChildrenSource::ChildrenAttribute`] promotes; a
+    /// mode whose last child property is the content reads every one here, in order.
+    Children(Box<ChildrenAttribute>),
     Event {
         name: String,
         handler: Handler,
@@ -299,6 +382,17 @@ pub enum AttrSlot {
         span: Span,
     },
     Ref(RefShape),
+}
+
+/// A `children` attribute's value, as an attribute's (folded) and as a child's.
+#[derive(Debug)]
+pub struct ChildrenAttribute {
+    pub span: Span,
+    /// The value known at compile time: a string (entities decoded), or an expression folded as
+    /// an attribute's is.
+    pub folded: Option<InlineValue>,
+    /// The expression planned as a child (`span` the attribute's), when it does not fold.
+    pub child: Option<Insert>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -427,6 +521,9 @@ pub struct RefShape {
     pub value: PlanExpr,
     pub kind: RefKind,
     pub span: Span,
+    /// Evaluating the value calls something (a call, `new`, a tagged template or `import()`
+    /// outside any function in it): it can run setup.
+    pub calls: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -440,7 +537,7 @@ pub enum RefKind {
 }
 
 /// The attributes of a native element with a spread, in source order: one props value the
-/// runtime's `spread` applies. `ref` stays an attribute slot, `$key` is dropped.
+/// runtime's `spread` applies. `ref` stays an attribute slot.
 #[derive(Debug)]
 pub struct Spread {
     pub entries: Vec<SpreadEntry>,
@@ -455,6 +552,11 @@ pub enum SpreadEntry {
         value: ExprRef,
         span: Span,
         form: SpreadForm,
+        /// The value reads something reactive (tags do not count), a static marker before it
+        /// or not.
+        dynamic: bool,
+        /// The value is a zero-argument call of a plain callee (not a call or a member access).
+        plain_call: bool,
     },
     /// An attribute, as the prop `name` (as written: `prop:x`, `ns:x`).
     Prop {
@@ -462,6 +564,8 @@ pub enum SpreadEntry {
         span: Span,
         value: SpreadValue,
     },
+    /// `$key`, the element's identity among keyed siblings.
+    Key { span: Span, value: SpreadValue },
 }
 
 /// How a spread's source is passed.
@@ -484,7 +588,17 @@ pub enum SpreadValue {
     /// A string, entities decoded.
     Text(String),
     /// An expression; a getter when it reads something reactive.
-    Expression { value: ExprRef, dynamic: bool },
+    Expression {
+        value: ExprRef,
+        /// It reads something reactive (tags do not count), unless a static marker precedes it.
+        dynamic: bool,
+        /// It reads something reactive or holds JSX, unless a static marker precedes it.
+        dynamic_with_tags: bool,
+        /// A `true`, `false`, number or string literal (with text) as written, unfolded.
+        literal: Option<Confident>,
+        /// The container's expression is a JSX element or fragment as written.
+        jsx: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -503,6 +617,10 @@ pub struct Component {
     /// The first JSX child's span (whitespace text included), which an array of several children
     /// carries.
     pub children_span: Span,
+    /// More than one child survives Babel's `filterChildren` (empty containers and text that
+    /// starts with a line break and is all whitespace dropped): the count Babel's SSR
+    /// `transformComponentChildren` wraps dynamic children by, which can exceed `children`.
+    pub several_children: bool,
 }
 
 /// What a component tag calls.
@@ -558,6 +676,16 @@ pub enum PropEntry {
     },
 }
 
+impl PropEntry {
+    /// A `ref` written without an expression (`ref`, `ref="x"`): no ref target.
+    pub fn is_literal_ref(&self) -> bool {
+        match self {
+            PropEntry::Bare { name, .. } | PropEntry::Text { name, .. } => name == "ref",
+            PropEntry::Value { .. } | PropEntry::Spread { .. } | PropEntry::Ref { .. } => false,
+        }
+    }
+}
+
 /// How a prop's expression is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PropForm {
@@ -596,8 +724,12 @@ pub enum ComponentChild {
         /// A dynamic condition with its tests memoized inline (`wrapConditionals`).
         condition: Option<Condition>,
     },
-    /// `{...value}`.
-    Spread { value: ExprRef, dynamic: bool },
+    /// `{...value}` (`span` is the spread child's).
+    Spread {
+        value: ExprRef,
+        span: Span,
+        dynamic: bool,
+    },
     /// An element, component or fragment, lowered in place.
     Node(PlanNode),
 }

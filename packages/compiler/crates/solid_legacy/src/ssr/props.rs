@@ -192,9 +192,50 @@ impl<'a> Visit<'a> for Planner<'_, 'a> {
         if self.function_depth == 0 || !self.sites.contains(&it.span.start) {
             return;
         }
-        if let Some(plan) = self.plan_site(it) {
+        let plan = self.plan_site(it);
+        #[cfg(feature = "trace")]
+        trace::record(it.span, plan.as_ref());
+        if let Some(plan) = plan {
             self.plans.insert(it.node_id.get(), plan);
         }
+    }
+}
+
+/// Recorder for the props literals the planner considers (inside a function, marked) and what
+/// it decides for each: the `--facts` harness checks the rebuild's decisions against them.
+#[cfg(feature = "trace")]
+pub(crate) mod trace {
+    use std::cell::RefCell;
+
+    use super::SitePlan;
+
+    /// A considered literal: its span, and its plan (captured names in order, and each method's
+    /// moved temps), or `None` when it keeps its literal.
+    pub(crate) type Site = ((u32, u32), Option<(Vec<String>, Vec<Vec<String>>)>);
+
+    thread_local! {
+        static TRACE: RefCell<Option<Vec<Site>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn record(span: oxc_span::Span, plan: Option<&SitePlan>) {
+        TRACE.with(|trace| {
+            if let Some(sites) = trace.borrow_mut().as_mut() {
+                let plan = plan.map(|plan| {
+                    (
+                        plan.captures.iter().map(|c| c.name.clone()).collect(),
+                        plan.methods.iter().map(|m| m.temps.clone()).collect(),
+                    )
+                });
+                sites.push(((span.start, span.end), plan));
+            }
+        });
+    }
+
+    pub(crate) fn capture<T>(run: impl FnOnce() -> T) -> (T, Vec<Site>) {
+        TRACE.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
+        let result = run();
+        let sites = TRACE.with(|trace| trace.borrow_mut().take().unwrap_or_default());
+        (result, sites)
     }
 }
 

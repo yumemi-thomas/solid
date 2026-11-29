@@ -16,7 +16,7 @@ pub mod jsx;
 pub mod lazy;
 pub mod refresh;
 
-pub use jsx::Jsx;
+pub use jsx::{Generate, Jsx};
 pub use lazy::Lazy;
 pub mod server_fns;
 pub mod source_names;

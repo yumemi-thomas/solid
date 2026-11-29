@@ -1,0 +1,26 @@
+[package]
+name = "solid_emit_ssr"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "The SSR output mode: template strings, escaped holes and helper imports from the render plan."
+
+[features]
+# Records each props object `hoistProps` considers, for the rebuild's fact comparison.
+trace = []
+
+[dependencies]
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
+oxc_semantic.workspace = true
+oxc_span.workspace = true
+oxc_str.workspace = true
+oxc_syntax.workspace = true
+rustc-hash.workspace = true
+solid_html.workspace = true
+solid_kernel.workspace = true
+solid_plan.workspace = true
+solid_semantic.workspace = true
+solid_syntax.workspace = true

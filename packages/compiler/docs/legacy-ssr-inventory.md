@@ -23,7 +23,9 @@ Output examples come from `__tests__/fixtures/ssr*/output.js`.
 3. **`hoistProps` (on by default) is a post-pass over the lowered program** with its own
    `oxc_semantic` (`ssr/props.rs`). It touches almost every SSR module that has components. It
    does not fit "facts once on the untouched tree". Port it first as a post-step on the spliced
-   output (§10.1).
+   output (§10.1). Built (slice 3b): a walk over the spliced output that answers every binding
+   question from the untouched tree's `Scoping` and what the emitter recorded, with no second
+   semantic analysis.
 4. **Escaping is a recursive rewrite of each hole's value** (`ssr/transform.rs:3408-3586`). It also
    decides the shape of nested roots: a native element in an escape position prints as `_tmpl$N`
    or `_$ssr(...)` with no `_$escape` around it.
@@ -102,7 +104,7 @@ the first name, then `_x$2`, `_x$3`, and so on.
 | Name                | Counter, allocation site                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `_tmpl$N`           | `template_index`, through `register_template_parts` (725-740) and `next_unique_template_id` (utils.rs:704-717). Called at the end of each template root (`finalize_template` 947-953), so templates register in **post-order** (a component child's template comes before its parent's), and for static-text children of spread elements (1964-1969). Dedup is on parts **after** ASCII conversion. Raw-text templates (children of a spread `<script>`/`<style>`, 1944-1946) are not converted.                                                    |
-| `_v$N`              | `value_index` (839-841) through `hoist_expression` (854-873). Every hole gets one, static or not, in this order: the hydration key (2161-2165), each attribute hole in plan order, the link-claim hole, the option hole, then child holes (`append_child_hole` 3079-3095). `ssr_nullable_attribute` **also takes a `_v$` from this counter for its arrow parameter** (2473), before the hole's own: `((_v$11) => _v$11 == null ? "" : …)` (fixture `ssr/attributeExpressions`).                                                                            |
+| `_v$N`              | `value_index` (839-841) through `hoist_expression` (854-873). Every **child** hole gets one, static or not; an **attribute** hole only when its value is dynamic (with tags, honoring the marker): a static one is passed in place (`_$ssr(_tmpl$, _$ssrAttribute("id", _$escape(x, true)))`). In this order: the hydration key (2161-2165), each attribute hole in plan order, the link-claim hole, the option hole, then child holes (`append_child_hole` 3079-3095). `ssr_nullable_attribute` **also takes a `_v$` from this counter for its arrow parameter** (2473), before the hole's own: `((_v$11) => _v$11 == null ? "" : …)` (fixture `ssr/attributeExpressions`).                                                                            |
 | `_ref$N`            | `ref_index` (843). Native refs: `var _ref$N = expr`, no markup (2337-2344). Component refs go through `RefPropertyContext::next_ref_id` (3878) into `shared/refs.rs`. One counter serves both.                                                                                                                                                                                                                                                                                                                                                           |
 | `_g$N`              | `group_index` (847), in `group_attribute_closures` (1025-1132) at the end of a top-level template. **Runs are numbered in reverse** (1080, 1104), so the last run gets the lowest number: `var _g$3 = …, _g$2 = …` (fixture `ssr/attributeExpressions`). The grouped closures keep the `_v$` numbers they already took, which leaves gaps.                                                                                                                                                                                                                |
 | `_c$N`              | `condition_index` (4151). Only the hoisted memo of a dynamic conditional child hole (`dynamic_child_value` 3061-3077 → shared/condition.rs:137). Component props and children inline their memos and take no name.                                                                                                                                                                                                                                                                                                                                        |
@@ -168,10 +170,14 @@ These are what `solid_plan::traverse` must do differently for SSR:
 4. **Class property arrows lower eagerly.** SSR's `lower_class_field_value` (4064-4130) visits
    **any** expression body of a class property arrow at the field. It pushes an `Arrow` frame and
    a `Collector` var scope, and builds the body as `{ const _self$ = this; var …; return expr; }`.
-   DOM lowers only an element body there and leaves the rest to the deferred walk after the class
-   (statements.rs:339-438; `traverse::class_field`, order.rs:949-967,
-   `Plans::deferred_class_arrows`). A block-bodied class property arrow is not visited at the
-   field in either mode.
+   It does so for **every** such arrow, JSX or not, whenever the module is compiled:
+   `class A { f = () => 1 }` prints `f = () => { return 1; };`. Its parameters are not visited
+   there; the deferred walk after the class reaches them, since the arrow is never marked
+   processed. DOM lowers only an element body there and leaves the rest to the deferred walk
+   after the class (statements.rs:339-438; `traverse::class_field`,
+   `Plans::deferred_class_arrows`). A block-bodied class property arrow is visited at the field
+   by the DOM (the generic `value =>` arm), but **not** by SSR, whose deferred walk after the
+   class lowers it (`Plans::block_class_arrows`).
 
 The order inside the replacement also needs care. The deferred walk sees declarations in
 `template.declarations` order, followed by `post_declarations` (stateful attributes, moved to the
@@ -242,6 +248,19 @@ unwrapped from its single-return arrow (3707-3730).
       `((_v$) => …)()` (471-495).
   - A switch statement targets its function. Parameters target outside the function. With no
     frame, the names go to the program prelude (`hoisted_var_names`).
+- **A legacy bug in statement position.** The `var` is placed when `process_statements` is done
+  with the statement (`pending_statements`), but the first function body the walk enters before
+  that (a later declarator's function, `const a = <div>{x}</div>, b = () => { f(); }`, or one in a
+  value written in place, `onclick={() => { f(); }}`, which the deferred walk enters) runs
+  `process_statements` itself and takes the pending declaration: legacy declares the temps at the
+  top of that function, where the root cannot read them. The rebuild refuses such roots.
+  Correction (slice 3a): the deferred walk enters any function the statement's output holds that
+  was not processed yet, not only source ones. The output of another root of the statement takes
+  the setup too: a thunk of a root lowered in place (`const a = <div>{x}</div>, b =
+  foo(<div>{y()}</div>)`, compiled differently by slice 2 and refused since), a component's getters
+  or ref method (`b = <Comp a={y()} />`), and a function a bare element writes in place, before or
+  after the root. A statement root's temps are in its pending declaration, not in the statement,
+  so nothing in them takes it.
 - Component children are never in statement position: `component_child_depth` is raised in
   1425-1440. Their `var` goes to the scope that is current when the component is lowered: the
   scope around the component root, **not** the children getter the assignment ends up in.
@@ -393,6 +412,16 @@ these steps:
   - hydratable output with more than one significant child wraps holes in marker strings;
   - a single node passes alone, several pass as an array;
   - **the children are a thunk when hydratable or when the tag is `select`**.
+- **As built** (DESIGN.md, SSR output): the plan's `Spread` with the mode-neutral bits §9.2 asked
+  for (a source's `dynamic` without the marker and `plain_call`, a prop value's
+  `dynamic_with_tags`, its `literal` as written and `jsx`, `$key` as `SpreadEntry::Key`,
+  `RefShape::calls`, text spans). Two details the list above leaves out: a native child of a
+  spread element is lowered with `top_level = false` (no hydration key, no `ssrGroup`), and under
+  a raw-text element (`raw_text_close`: `script`, `style`, `noscript`, `iframe`, …) a static
+  child's template and a native child's are registered without the ASCII conversion. The
+  `_sk$` predicates print after the link objects. `JSX in a ref` stays refused by the plan; a
+  calling ref is moved, not copied, into the markup thunk (legacy's clone is the only copy left
+  in the output).
 
 ### 5.4 Components
 
@@ -401,9 +430,10 @@ these steps:
 | call            | **`Comp(props)`**. With `sourceNames.components` it is `_$createComponent(Comp, props, "Tag"[, "loc"])`.                                                                                                                                                                                                                                                                                                                                                                                                                         | 1325-1359                              |
 | callee          | shared `component_callee_expression`: built-ins become `_$Name` with the import registered on first use, member tags are kept, `this` is raw only as the root's tag                                                                                                                                                                                                                                                                                                                                                                 | shared/component_callee.rs:26          |
 | props           | Source order. Namespaced keys are `ns:name`. Valueless is `true`. Strings are decoded. Spreads flush, and a dynamic spread forces `mergeProps`. A getter is used when `is_dynamic(check_tags = true)`: with an inline condition, a zero-argument IIFE body inlined, or setup statements. A JSX attribute value is the error "SSR component JSX attribute values are not implemented yet". | 1150-1290; shared/component_props.rs   |
-| `ref`           | Shared `component_ref_property`: const, function or array passes through. A call becomes `_ref$` setup, which wraps the call in `(() => { var _ref$ = …; return Comp(props); })()`. An lvalue becomes `ref(r$) { var _ref$ = v; … }`. Applies only to expression containers. | 1177-1190, 1360-1370; shared/refs.rs:36 |
+| `ref`           | Shared `component_ref_property`: const, function or array passes through. A call becomes `_ref$` setup, which wraps the call in `(() => { var _ref$ = …; return Comp(props); })()`. An lvalue becomes `ref(r$) { var _ref$ = v; … }`. Applies only to expression containers: `ref` and `ref="x"` are props as written (`ref: true`, `ref: "x"`), which the DOM drops. | 1177-1190, 1360-1370; shared/refs.rs:36 |
 | children        | `component_children_expression` (1373-1564):<br>- text is decoded;<br>- elements and fragments are lowered inline (`component_child_depth`);<br>- a dynamic container (with tags) becomes an inline condition, then `() => v`, or `_$memo(() => v)` when there are several filtered children, or the raw value when there are several and `memoWrapper` is off;<br>- one value-like child stays as it is;<br>- one element or fragment child becomes a function whose body is its value;<br>- several children become an array. | 1373-1564                              |
-| children getter | `get children() { … }`, unwrapping `memo(fn)` or a function to its body, else `return v` (3826-3866), at the coverage-pragma span                                                                                                                                                                                                                                                                                                                                                                                                 | 1300-1324                              |
+| children getter | `get children() { … }`, unwrapping `memo(fn)` or a function to its body, else `return v` (3826-3866), at the coverage-pragma span. The unwrap is by shape: any call whose first argument is a function gives that function's body. | 1300-1324 |
+| children counts | Dynamic children are wrapped by `filterChildren`'s count (`wrap`, 1400), not by the values kept: text that does not start with a line break and trims to nothing counts, so `<Comp> \n{x()}</Comp>` imports the memo for one child whose getter unwraps it. Spans: a dynamic child's thunk and memo carry its container's (the DOM's its expression's), a text prop its attribute's (the DOM's the literal's), a single node child's `return` the node's. | 1385-1404, 1469-1480 |
 | hoistProps      | Every props literal is marked by the element's span (1142), and a spread element's sources by the spread's or element's span (1741, 1778). A literal is rewritten into `new _P$N(captures…, data…)` with shared descriptors when it is inside a function, has a getter, and closes only over constant bindings declared earlier. | ssr/props.rs                           |
 
 ### 5.5 Fragments and expression roots
@@ -433,7 +463,12 @@ The fragment code is shared (`shared/fragment.rs:14-80`):
   - a class method puts `const _self$ = this;` before the statement, before its setup;
   - a function puts it at the top of the body;
   - with no function parent it wraps the root `(() => { const _self$ = this; return …; })()`,
-    recorded in `module_capture_iifes` for `hoistProps` (shared/transform.rs:743-747);
+    recorded in `module_capture_iifes` for `hoistProps` (shared/transform.rs:743-747). For a
+    statement root, that arrow is the first function body the deferred walk enters, so it takes
+    the root's pending temps: `(() => { var _v$ = …; const _self$ = this; return _$ssr(…); })()`
+    (§3.3), and the earlier declarators do not split off;
+  - a function's bare temps are unshifted when its frame closes, so they come above its capture
+    (`{ var _v$; const _self$ = this; … }`); only a class property arrow puts the capture first;
   - in a class field it is an IIFE, or the top of the arrow body (4064-4130).
 - Events and `prop:` are dropped. Refs on native elements are evaluated into `_ref$`. Removed 1.x
   forms (`classList`, `on:`, `use:`, …) are errors (shared/removed.rs).
@@ -550,8 +585,11 @@ declarations, a subset of those. Using the DOM rule in SSR can therefore only ad
 answers, and so fallbacks. It never gives a wrong fold. A mode-specific rule would recover a few
 fragment cases.
 
-`solid-diff --facts` compares SSR-mode classification (facts.rs:27-28). I found no corpus check
-of `StatementStart` static values against legacy SSR, only the unit test.
+`solid-diff --facts` compares SSR-mode classification (facts.rs:27-28), and now also every static
+value legacy reads at a source identifier inside JSX, recorded behind legacy's `trace` feature
+(`capture_static_values`), against the fact computed with the mode's timing: `StatementEnd` for
+the DOM modes, `StatementStart` for SSR. On the corpus: 27,130 reads, 0 disagreements, 37
+answered `Unknown` (refusals); 5,806 of the agreed reads are SSR's.
 
 ## 9. Reuse map
 
@@ -593,20 +631,23 @@ of `StatementStart` static values against legacy SSR, only the unit test.
 | Today                                                                                | SSR needs                                                                                                                           | Proposed shape                                                                                                                                                                   |
 | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AttrSlot::Write.dynamic` is without tags                                            | with tags (2367)                                                                                                                    | Store `solid_semantic::Dynamic` (both bits plus `marked`) instead of `dynamic: bool`; DOM reads `without_tags`.                                                                     |
-| `SpreadEntry::Source.form` (`Marked` hides dynamic)                                  | dynamic without tags, marker ignored (1721, 1752)                                                                                   | Add `dynamic: bool` beside `form`.                                                                                                                                                  |
-| `SpreadValue::Expression { dynamic }` is without tags                                | with tags plus marker (1869-1871), and the literal **as written** for tail baking                                                   | `Expression { value, dynamic: Dynamic, written: Option<Confident> }`, where `written` is set only for a `{true}`/`{false}`/string/number literal container.                         |
-| `$key` dropped in `spread_attribute`                                                 | `_key` source or tail (1832-1837)                                                                                                   | Keep `SpreadEntry::Prop { name: "$key" }`; the DOM emitter drops it.                                                                                                                |
-| `children` attribute pulled out by DOM's rule (`ChildrenSource::ChildrenAttribute`, later `textContent` resets it) | the last of `innerHTML`/`textContent`/`innerText`/`children` in plan order wins, even if `children` comes first (2352-2365) | Keep every `children` attribute as an attribute slot as well, with `ChildrenSource` still DOM's answer, or record `ChildrenAttribute { slot: u32 }`.                                  |
-| textarea default value refused (plan and `precheck`)                                 | always moved into the content, any value (attr_plan.rs:481-490)                                                                     | Plan the slot as it is and let each emitter decide (DOM refuses or folds a literal; SSR moves it). Drop the precheck refusal for SSR.                                                |
+| `SpreadEntry::Source.form` (`Marked` hides dynamic)                                  | dynamic without tags, marker ignored (1721, 1752)                                                                                   | Add `dynamic: bool` beside `form`. Built, with `plain_call`.                                                                                                                         |
+| `SpreadValue::Expression { dynamic }` is without tags                                | with tags plus marker (1869-1871), and the literal **as written** for tail baking                                                   | `Expression { value, dynamic: Dynamic, written: Option<Confident> }`, where `written` is set only for a `{true}`/`{false}`/string/number literal container. Built as `dynamic_with_tags`, `literal` and `jsx` beside `dynamic`. |
+| `$key` dropped in `spread_attribute`                                                 | `_key` source or tail (1832-1837)                                                                                                   | Built as `SpreadEntry::Key { span, value }`, which the DOM emitter drops.                                                                                                           |
+| `children` attribute pulled out by DOM's rule (`ChildrenSource::ChildrenAttribute`, later `textContent` resets it) | the last of `innerHTML`/`textContent`/`innerText`/`children` in plan order wins, even if `children` comes first (2352-2365) | Keep every `children` attribute as an attribute slot as well, with `ChildrenSource` still DOM's answer, or record `ChildrenAttribute { slot: u32 }`. Built as `AttrSlot::Children` (folded as an attribute, else planned as a child), and `AttrSlot::Write::child` for the other three. |
+| textarea default value refused (plan and `precheck`)                                 | always moved into the content, any value (attr_plan.rs:481-490)                                                                     | Plan the slot as it is and let each emitter decide (DOM refuses or folds a literal; SSR moves it). Drop the precheck refusal for SSR. Built: the plan and precheck refusals dropped for both modes, the DOM emitter's kept, `Write::child` for a runtime one. |
 | `Lower::lower(key, shape)`                                                           | the placement                                                                                                                       | `Lower::lower(key, placement: Placement, shape)`, with `order::Placement` made public; DOM's emitter does the `in_place` IIFE wrap itself.                                         |
 | `traverse` refuses direct JSX in a generated `var`, and defers non-element class-arrow bodies | in-place lowering at the container end; eager class-arrow bodies (§2.5)                                                        | `traverse_with(program, plans, lower, TraverseMode::{Dom, Ssr})` switching `generated_statement` and `class_field`.                                                                 |
 | foreign `<script>`/`<style>` computed by legacy on the whole program                 | per element                                                                                                                         | `ElementFlags::foreign_raw_text`, computed in the plan from JSX ancestry (a port of ssr/foreign.rs); harmless to DOM.                                                                |
-| option value folds                                                                   | `static_jsx_expression` (string or number only), not confident folding (3276-3288)                                                  | `Element::option_value: Option<Option<StaticValue>>`, or the emitter calls `static_jsx_expression` through the plan's `Lookup`.                                                     |
+| option value folds                                                                   | `static_jsx_expression` (string or number only), not confident folding (3276-3288)                                                  | `Element::option_value: Option<Option<StaticValue>>`, or the emitter calls `static_jsx_expression` through the plan's `Lookup`. Built as `Element::selection` (select and option, both folds). |
 | static values are `CollectAt::StatementEnd`                                          | `StatementStart`, so the plans differ per mode                                                                                      | Already in the fact; `solid_compile` passes it. This also affects the open "Client/SSR sharing" question in DESIGN.md: parse and classification can be shared, static values and plans cannot. |
 
-**Shared helpers that live in `solid_emit_dom` today.** The crate table forbids
-`solid_emit_ssr → solid_emit_dom`, so these must move down, to `solid_plan` (or a small
-`solid_html` module under it):
+**Shared helpers that lived in `solid_emit_dom`.** The crate table forbids
+`solid_emit_ssr → solid_emit_dom`, so these moved down, to the crate `solid_html` (a row of its
+own above `solid_plan`, which uses it too; done, see DESIGN.md): the validator and its compile
+error, escaping, value normalization, element lists and the template wrapper (`xml_wrapper(tag,
+xmlns)`), `dom_with_state` and `is_void_element` (from `solid_plan::dom`), and the special case
+and dedupe, generic over each mode's attribute type (`NamedAttribute`) with a `server` flag:
 
 - `validate::is_invalid_markup` (the html5ever port);
 - `html::{escape_text_value, escape_attribute, normalize_attribute_value, is_child_property}`;
@@ -658,6 +699,20 @@ Ordered by expected effort, highest first.
      exception to "never analyze after changing". Legacy pays the same semantic build, so this
      should cost no performance against legacy. Make deciding it at plan time a step-7
      simplification.
+   - As built (slice 3b, DESIGN.md "SSR output"): the post-order walk over the spliced output is
+     kept, because the order of the captures is the order the output reads them in (a template's
+     temps before its values written in place) and folded or dropped code reads nothing; the
+     semantic build is not. Source identifiers keep their references into the untouched tree's
+     `Scoping` (the builder copies them onto the tag and ref identifiers it writes, and clones
+     with them); the generated names are described by a registry the builder and the splicer
+     fill (each bare temp's root and where its `var` lands, each component's root and called
+     refs, each `this` capture's placement, the module-level capture arrows); mutation is the
+     source's writes minus those in dropped code plus the assignable refs' `el = r$`; "declared
+     before the site" reads the declarations the walk has entered. Two legacy details matter:
+     a capture arrow is transparent by span start (so an arrow called in place at the same start,
+     a component's ref setup, is too), and its cleanup runs over the program after every site is
+     rewritten, so a moved temp's `var` inside a body hoisted since stays. Checked by `--facts`
+     against legacy's planner (each considered object's verdict, captures and moved temps).
    - Corpus impact: 1777 of the 3545 cached `.tsx`/`.jsx` files have a component with an
      expression prop (crude regex), and nearly all of those are in functions. Every SSR task but
      `ssr/hoist-props-off` needs it.
@@ -719,7 +774,7 @@ files:
 - 65 have native spreads and 81 have `a[href]`.
 
 These are **estimates**. Every slice is byte-identical, and anything outside it is `Unsupported`.
-Until slice 6, `hydratable` is refused, as DOM does today.
+Until slice 6, `hydratable` was refused, as DOM did then.
 
 1. **Static roots and prelude.**
    - Native roots with no holes, static attributes and folded children, at every site.
@@ -728,7 +783,18 @@ Until slice 6, `hydratable` is refused, as DOM does today.
    - The 687 inputs without JSX should pass immediately.
    - Estimate: about 840 inputs on `ssr`, `ssr/source-map`, `ssr/no-wrap-conditionals` and
      `ssr/hoist-props-off`, in line with DOM slice 1's 840.
+   - Built: 864 inputs on every SSR task but `ssr-hydratable` (194 with templates, 670 without
+     JSX roots or with the compile error legacy reports), `ssr/source-names` too (no component is
+     compiled yet, so its option has nothing to name). The first fallbacks: nested roots 1482,
+     components 1445, holes 241. Moving the helpers came first (step 1, 664 inputs: the modules
+     without roots).
 2. **Holes and attributes on native elements.**
+   - Built: 1108 inputs (438 with templates, the new probes counted) on `ssr`,
+     `ssr/source-names`, `ssr/source-map` and `ssr/hoist-props-off`, 1117 on
+     `ssr/no-wrap-conditionals`. Left refused: memoized
+     conditions (10 first fallbacks), child properties (8), textarea values (4), bound selects,
+     link claims (25), and the stolen-setup bug above (1). Escaping is applied while building,
+     not decided in the layout (DESIGN.md, SSR output).
    - Child holes (escape, `_c$` conditions, `_v$` in statement and expression position, `var`
      placement) and dynamic attributes (`ssrAttribute`, nullable, objects, template literals,
      post bucket, `ssrGroup`).
@@ -742,14 +808,71 @@ Until slice 6, `hydratable` is refused, as DOM does today.
      fragments.
      - `ssr/hoist-props-off` should jump by roughly DOM's slice-3 amount (+1800, to about 2900).
      - The other SSR tasks gain only modules with no hoistable site.
+     - Built: 2023 inputs on `ssr`, `ssr/source-names` and `ssr/source-map` (711 with templates,
+       640 with component calls only; was 1108), 2037 on `ssr/no-wrap-conditionals`, 2969 on
+       `ssr/hoist-props-off` (1051 and 1246) and on the two tasks added for it, with source maps
+       and with source names, which reach the props getters the rebuild compiles only without
+       `hoistProps`. A component whose props have a getter is refused while `hoistProps` is on
+       (968 first fallbacks). Fixed on the way: a statement root's setup that another root of
+       its statement takes (§3.3; slice 2 compiled one shape of it differently, outside the
+       corpus).
    - **3b.** The `hoistProps` post-pass (§10.1). The other SSR tasks should catch up to
      `ssr/hoist-props-off`.
+     - Built (after slice 4): 4320 of 4683 inputs on `ssr`, `ssr/source-names` and
+       `ssr/source-map` (2099 with templates, 1533 with component calls only; was 2250), 4330 on
+       `ssr/no-wrap-conditionals`, 4329 on the new `ssr/dev` (the hoisted getters' receiver
+       guard). `--facts`: 21,773 objects considered, 20,099 agreed (13,752 hoisted, 2,551 temps
+       moved), 1,674 kept in modules where no component writes a getter (the rebuild does not
+       walk those), 0 disagreed. Refused: a component ref under `hoistProps` in a module with a
+       binding named `Array` (its ref method reads `Array.isArray`, resolved as a global). A
+       native element with a spread is now refused before analysis, from the plan's precheck.
 4. **Nested roots, `<Show>` and `this`.**
    - The traverse deltas of §2.5.
    - `wont_escape` handed down to nested roots; group arrows and getters as `var` targets.
    - `ShowBody` and callback roots; `_self$` placement.
    - Estimate, from DOM's +934 for nested roots and +269 for `<Show>`: about 4100 inputs.
+   - Built: 4320 of 4681 inputs on `ssr/hoist-props-off` and its two variants (2098 with
+     templates, 1533 with component calls only), 2250 on `ssr`, `ssr/source-names` and
+     `ssr/source-map` (`hoistProps` refuses 2170 first), 2172 on `ssr/no-wrap-conditionals`
+     (`<Show>` stays a component there, its getters `hoistProps`'). Memoized conditions came with it: `<Show>` in a
+     native element needs the hoisted `_c$`. Escaping stayed a build-time rewrite: a single-part
+     nested template's bare `_tmpl$` affects only the `ssr` import, which the builder requests.
+     Found on the way (§4): legacy returns a nested single-part template's name before placing
+     its temps, dropping a ref's (refused); one wrapped dynamic component child without a memo
+     helper unwraps a call by shape (refused, no SSR task has the helper off); a module-level
+     statement root's temps go into its `this` capture's arrow (§5.7).
 5. **Spreads and the SSR-only elements.**
+   - Built so far: link claims (after slice 3b): 4390 of 4683 inputs on `ssr` (was 4320), the
+     static anchors' `_lk$` objects in the prelude, the dynamic ones' `_lv$` temps declared bare
+     with the root's in-place temps. Spreads (after slice 6): the whole `ssrElement` path,
+     hydratable forms included; 4509 of 4685 inputs on `ssr` (was 4391). The plan's syntactic
+     spread refusal (`Prechecked`, `solid_emit_ssr::precheck`) is gone with it. Child
+     properties and the `children` attribute (after spreads): 4557 inputs on `ssr`. Two details
+     the table in §5.1 leaves out: a whitespace text child counts as JSX children (the child
+     property is then dropped), and a `textContent` hole is groupable, so `ssrGroup` can take
+     one that is not a thunk (its value then runs inside the group, as legacy writes it).
+     Textarea values (after child properties): 4568 inputs on `ssr`; a string value is escaped
+     before it is trimmed (Babel makes it JSX text), the replacement is never boxed or scoped.
+     Bound selects and options (after textarea values): 4599 inputs on `ssr`. Not in the table
+     above: an option's hole copies its `value`/`selected` expression and its one runtime
+     child, which stay in the output too; a dynamic option hole is groupable like an attribute
+     thunk; a select's `value` string is passed as written (entities not decoded).
+   - Left refused after these (decided not clean): JSX the output drops (`traverse`'s
+     "JSX dropped from the output", 15 first fallbacks): accepting it in SSR mode exposes an
+     ordering difference in class property arrows (probe dom-nested-class-fields: legacy lowers
+     the roots in an arrow's expression body before a later field's component getter), which
+     needs its own traversal work; the stolen setup (legacy declares the temps where the root
+     cannot read them) and the dropped nested ref (legacy writes `_tmpl$N` and drops the temps,
+     decided by the parent's escaper after the layout), both legacy bugs that would have to be
+     reproduced; the `<Show>` callback refusals, which the DOM shares (plan-level).
+   - Not taken yet, each needing more than the emitter: the child properties (`innerHTML`,
+     `textContent`, `innerText`) and the `children` attribute need the plan to keep every one of
+     the four with its position (SSR's last one wins, where the DOM promotes `children` alone) and
+     to plan a redirected value as a child, with its condition; a textarea's value is the same
+     redirect, any value (the plan refuses a literal one today); a bound `<select>` and its
+     `<option>`s thread `_$ssrIn` through every hole builder of the template; spreads are the
+     whole `ssrElement` path (props arrays, the baked tail, `_sk$` skips, the ref thunk,
+     children). A native spread element is refused before analysis, from the plan's precheck.
    - `ssrElement` (props arrays, tail, `_sk$`, ref thunk, children), `<select>`/`<option>`,
      link claims, foreign `<script>`/`<style>`.
    - DOM's first fallbacks for spreads were 94 to 130 files.
@@ -761,6 +884,11 @@ Until slice 6, `hydratable` is refused, as DOM does today.
      `function` and `server_only`.
    - `ssr-hydratable` and `vite/ssr` go from 0 to about the `ssr` count. `vite/ssr` also needs the
      source-map spans (§10.5) and the lazy pass, which is already rebuilt.
+   - Built (after link claims): the key, the markers and `_$scope` from the plan's
+     `several_children`, `renders_nodes` and `function`, no plan change; `ssr-hydratable` 4390 of
+     4683 inputs (the `ssr` count), `ssr-hydratable/source-map` (`vite/ssr`'s transform on its
+     own) the same, `vite/ssr` compared with its transform rebuilt. `textContent || " "` and the
+     `ssrElement` forms wait for child properties and spreads.
 
 `ssr/source-names` follows each slice once 3a has `createComponent` labels and locations.
 `ssr/source-map` follows each slice only if spans are matched from slice 1 on, so build span

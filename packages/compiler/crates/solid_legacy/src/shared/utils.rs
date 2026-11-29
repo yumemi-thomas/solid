@@ -70,7 +70,10 @@ pub(crate) fn static_jsx_expression(
         }
         JSXExpression::NumericLiteral(value) => Some(StaticValue::Number(value.value)),
         JSXExpression::Identifier(identifier) => {
-            static_identifier(identifier.name.as_str(), bindings)
+            let value = static_identifier(identifier.name.as_str(), bindings);
+            #[cfg(feature = "trace")]
+            trace_value(identifier, bindings, &value);
+            value
         }
         JSXExpression::UnaryExpression(unary) => {
             static_unary_expression(unary.operator, &unary.argument, bindings)
@@ -92,7 +95,12 @@ pub(crate) fn static_expression(
             Some(StaticValue::String(value.value.as_str()?.to_string()))
         }
         Expression::NumericLiteral(value) => Some(StaticValue::Number(value.value)),
-        Expression::Identifier(identifier) => static_identifier(identifier.name.as_str(), bindings),
+        Expression::Identifier(identifier) => {
+            let value = static_identifier(identifier.name.as_str(), bindings);
+            #[cfg(feature = "trace")]
+            trace_value(identifier, bindings, &value);
+            value
+        }
         Expression::UnaryExpression(unary) => {
             static_unary_expression(unary.operator, &unary.argument, bindings)
         }
@@ -111,6 +119,21 @@ pub(crate) fn static_expression(
             }
         }
         _ => None,
+    }
+}
+
+/// Records a binding's value read at `identifier` (not the global constants, which need none).
+#[cfg(feature = "trace")]
+fn trace_value(
+    identifier: &oxc_ast::ast::IdentifierReference<'_>,
+    bindings: Option<&crate::shared::bindings::BindingTable>,
+    value: &Option<StaticValue>,
+) {
+    if bindings.is_some() && !matches!(identifier.name.as_str(), "NaN" | "Infinity") {
+        crate::shared::bindings::trace::record(
+            identifier.span,
+            crate::shared::bindings::trace::Lookup::Value(value.clone()),
+        );
     }
 }
 
@@ -134,7 +157,15 @@ fn static_boolean_expression(
     match expression {
         Expression::BooleanLiteral(value) => Some(value.value),
         Expression::Identifier(identifier) => {
-            bindings.and_then(|bindings| bindings.static_bool(identifier.name.as_str()))
+            let flag = bindings.and_then(|bindings| bindings.static_bool(identifier.name.as_str()));
+            #[cfg(feature = "trace")]
+            if bindings.is_some() {
+                crate::shared::bindings::trace::record(
+                    identifier.span,
+                    crate::shared::bindings::trace::Lookup::Flag(flag),
+                );
+            }
+            flag
         }
         Expression::ParenthesizedExpression(parenthesized) => {
             static_boolean_expression(&parenthesized.expression, bindings)

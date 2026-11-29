@@ -15,6 +15,8 @@ solid_semantic.workspace = true
 # The plan answers what legacy asks about the nodes its rewrites produce (`--facts`).
 solid_plan.workspace = true
 solid_compile.workspace = true
+# `hoistProps` records each props object it considers (`--facts`).
+solid_emit_ssr = { workspace = true, features = ["trace"] }
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_ast_visit.workspace = true
@@ -23,6 +25,10 @@ oxc_syntax.workspace = true
 rustc-hash.workspace = true
 # `noop` stubs the Node-API symbols so the harness runs as a plain binary.
 napi = { version = "3.12", default-features = false, features = ["napi4", "noop"] }
+
+[dev-dependencies]
+# The DOM precheck's control.
+solid_emit_dom.workspace = true
 
 [[bin]]
 name = "solid-diff"

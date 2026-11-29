@@ -10,12 +10,33 @@ use html5ever::{
     serialize::{SerializeOpts, TraversalScope},
 };
 use markup5ever_rcdom::{Handle, NodeData, RcDom, SerializableHandle};
+use solid_kernel::{Diagnostic, Span};
 
 pub struct InvalidMarkup {
     /// The normalized input (tags + `#text` placeholders).
     pub html: String,
     /// What the browser's parser produced from evaluating `html`.
     pub browser: String,
+}
+
+/// The compile error for template markup (`markup`, the attribute-free form `validate` checks)
+/// a browser would parse differently, located at the template's root (`span` in `source`).
+pub fn markup_error(source: &str, span: Span, markup: &str) -> Option<Diagnostic> {
+    let invalid = is_invalid_markup(markup)?;
+    let (line, column) = solid_kernel::location::line_column(source, span.start);
+    Some(Diagnostic::error(
+        "solid/invalid-markup",
+        span,
+        format!(
+            "The HTML provided is malformed and will yield unexpected output when evaluated by a browser. ({line}:{})\n\
+             User HTML:\n {}\n\
+             Browser HTML:\n {}\n\
+             Original HTML:\n {markup}",
+            column + 1,
+            invalid.html,
+            invalid.browser
+        ),
+    ))
 }
 
 /// Returns information about the mismatch when the markup is invalid,
@@ -248,7 +269,8 @@ fn fix_lt_escapes(html: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::is_invalid_markup;
+    use super::{is_invalid_markup, markup_error};
+    use solid_kernel::Span;
 
     // Document shells validate in the document context (#3259): a
     // well-formed shell passes, and only markup a browser would actually
@@ -298,5 +320,13 @@ mod tests {
     fn ordinary_markup_still_validates_in_body_context() {
         assert!(is_invalid_markup("<div><span>#text</span></div>").is_none());
         assert!(is_invalid_markup("<p>a<div>b</div></p>").is_some());
+    }
+
+    #[test]
+    fn the_error_locates_the_root_with_utf16_columns_from_one() {
+        let source = "ab\né🚀<p><div></div></p>";
+        let error = markup_error(source, Span::new(9, 27), "<p><div></div></p>").unwrap();
+        assert!(error.message.contains("(2:4)"), "{}", error.message);
+        assert!(markup_error(source, Span::new(9, 27), "<p></p>").is_none());
     }
 }

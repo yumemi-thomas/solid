@@ -1,14 +1,5 @@
-//! The JSX pass: lowers every JSX root to the output mode's code.
-//!
-//! Every decision was made before this pass runs: the plans (`solid_plan::build`) on the
-//! untouched tree, and the emitter's layout, computed here in the order legacy lowers roots
-//! ([`solid_plan::traverse`]) with one shared `Names` and `Imports` before anything changes.
-//! Only then are the roots built and spliced into the tree, each at its site (a nested root
-//! when the expression holding it is moved into its parent's output), and the helper imports
-//! and template declarations prepended.
-//!
-//! If the emitter refuses a module, nothing changes: the pass records why in
-//! [`PassCx::unsupported`] (or reports the compile error) and returns.
+//! The JSX pass for DOM output: lays out every root with the [`DomEmitter`], then builds and
+//! splices each at its site, and prepends the helper imports and template declarations.
 
 use oxc_allocator::TakeIn;
 use oxc_allocator::Vec as ArenaVec;
@@ -26,75 +17,54 @@ use solid_emit_dom::{
 };
 use solid_kernel::{Imports, Names};
 use solid_plan::{CapturePlacement, Plans, RootKey, RootSite};
-use solid_semantic::Needs;
 use solid_syntax::Module;
 
-use crate::{Pass, PassCx};
+use crate::PassCx;
 
-pub struct Jsx<'o> {
-    pub dom: DomOptions<'o>,
-}
-
-impl Pass for Jsx<'_> {
-    fn name(&self) -> &'static str {
-        "jsx"
-    }
-
-    fn needs(&self) -> Needs {
-        Needs::JSX
-            | Needs::STATIC_VALUES
-            | Needs::TAKEN_NAMES
-            | Needs::BUILTIN_SHADOWING
-            | Needs::SHOW
-            | Needs::PLANS
-    }
-
-    fn run<'a>(&self, module: &mut Module<'a>, cx: &mut PassCx<'a, '_>) {
-        let plans = cx.plans.expect("the jsx pass reads the plans");
-        let emitter = DomEmitter::new(&self.dom);
-        let taken = cx.facts.taken_names();
-        let is_taken = |name: &str| taken.contains(name);
-        let mut names = Names::new(&is_taken);
-        let mut imports = Imports::default();
-        let source = module.source();
-        let layout = match emitter.layout(&module.program, plans, &mut names, &mut imports, source)
-        {
-            Ok(layout) => layout,
-            Err(Refusal::Unsupported(unsupported)) => {
-                cx.unsupported = Some(unsupported);
-                return;
-            }
-            Err(Refusal::Error(error)) => {
-                cx.diagnostics.push(error);
-                return;
-            }
-        };
-
-        let memo = self.dom.memo_wrapper.map(|memo| format!("_${memo}"));
-        let mut splicer = Splicer {
-            ast: &cx.ast,
-            plans,
-            layout: &layout,
-            memo: memo.as_deref(),
-            spliced: 0,
-            captures: Captures::of(&layout),
-        };
-        splicer.visit_program(&mut module.program);
-        debug_assert_eq!(splicer.spliced, plans.roots.len(), "every root is spliced");
-
-        if let Some(statement) = build_delegate_events(&cx.ast, &layout) {
-            module.program.body.push(statement);
+pub(super) fn run<'a>(options: &DomOptions<'_>, module: &mut Module<'a>, cx: &mut PassCx<'a, '_>) {
+    let plans = cx.plans.expect("the jsx pass reads the plans");
+    let emitter = DomEmitter::new(options);
+    let taken = cx.facts.taken_names();
+    let is_taken = |name: &str| taken.contains(name);
+    let mut names = Names::new(&is_taken);
+    let mut imports = Imports::default();
+    let source = module.source();
+    let layout = match emitter.layout(&module.program, plans, &mut names, &mut imports, source) {
+        Ok(layout) => layout,
+        Err(Refusal::Unsupported(unsupported)) => {
+            cx.unsupported = Some(unsupported);
+            return;
         }
-        let prelude = build_prelude(&cx.ast, &imports, &layout);
-        if !prelude.is_empty() {
-            let body = &mut module.program.body;
-            let mut statements = ArenaVec::with_capacity_in(prelude.len() + body.len(), &cx.ast);
-            statements.extend(prelude);
-            statements.extend(body.drain(..));
-            *body = statements;
+        Err(Refusal::Error(error)) => {
+            cx.diagnostics.push(error);
+            return;
         }
-        cx.mark_changed();
+    };
+
+    let memo = options.memo_wrapper.map(|memo| format!("_${memo}"));
+    let mut splicer = Splicer {
+        ast: &cx.ast,
+        plans,
+        layout: &layout,
+        memo: memo.as_deref(),
+        spliced: 0,
+        captures: Captures::of(&layout),
+    };
+    splicer.visit_program(&mut module.program);
+    debug_assert_eq!(splicer.spliced, plans.roots.len(), "every root is spliced");
+
+    if let Some(statement) = build_delegate_events(&cx.ast, &layout) {
+        module.program.body.push(statement);
     }
+    let prelude = build_prelude(&cx.ast, &imports, &layout);
+    if !prelude.is_empty() {
+        let body = &mut module.program.body;
+        let mut statements = ArenaVec::with_capacity_in(prelude.len() + body.len(), &cx.ast);
+        statements.extend(prelude);
+        statements.extend(body.drain(..));
+        *body = statements;
+    }
+    cx.mark_changed();
 }
 
 /// A root's nodes, built at its site.

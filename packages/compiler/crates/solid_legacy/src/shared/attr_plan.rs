@@ -128,13 +128,25 @@ impl<'a> AttrPlanner<'a, '_> {
                 if identifier.name == "Infinity" {
                     return Some(ConfidentValue::Num(f64::INFINITY));
                 }
-                if let Some(value) = self.bindings.static_value(identifier.name.as_str()) {
+                let value = self.bindings.static_value(identifier.name.as_str());
+                #[cfg(feature = "trace")]
+                crate::shared::bindings::trace::record(
+                    identifier.span,
+                    crate::shared::bindings::trace::Lookup::Value(value.clone()),
+                );
+                if let Some(value) = value {
                     return Some(match value {
                         StaticValue::String(value) => ConfidentValue::Str(value),
                         StaticValue::Number(value) => ConfidentValue::Num(value),
                     });
                 }
-                if let Some(value) = self.bindings.static_bool(identifier.name.as_str()) {
+                let flag = self.bindings.static_bool(identifier.name.as_str());
+                #[cfg(feature = "trace")]
+                crate::shared::bindings::trace::record(
+                    identifier.span,
+                    crate::shared::bindings::trace::Lookup::Flag(flag),
+                );
+                if let Some(value) = flag {
                     return Some(ConfidentValue::Bool(value));
                 }
                 None

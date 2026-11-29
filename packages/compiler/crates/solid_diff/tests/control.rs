@@ -535,10 +535,11 @@ fn rebuilt_transform_falls_back_per_module() {
 }
 
 /// The syntactic precheck only refuses what the plan builder refuses: on every input it rejects,
-/// building the plans after a full analysis is unsupported too.
+/// building the plans after a full analysis is unsupported too, with the DOM's facts and with
+/// SSR's.
 #[test]
 fn precheck_refuses_only_what_the_builder_refuses() {
-    use solid_semantic::{Needs, Options};
+    use solid_semantic::{CollectAt, Needs, Options};
     let inputs = solid_diff::inputs::discover();
     let built_ins = solid_compile::default_built_ins();
     let options = solid_plan::PlanOptions {
@@ -558,25 +559,101 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         }
         refused += 1;
         let built_ins = solid_compile::DEFAULT_BUILT_INS;
+        // The DOM's static-value timing and SSR's.
+        for collect_at in [CollectAt::StatementEnd, CollectAt::StatementStart] {
+            let facts = solid_semantic::analyze(
+                &module,
+                Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
+                &Options {
+                    built_ins: &built_ins,
+                    lower_show: Some("@solidjs/web"),
+                    collect_at,
+                    ..Options::default()
+                },
+            );
+            assert!(
+                solid_plan::build(&module, &facts, &options).is_err(),
+                "precheck refused {:?}, the builder did not ({collect_at:?})",
+                input.path
+            );
+        }
+    }
+    eprintln!("precheck refused {refused}");
+    // The floor falls as the builder learns what the precheck used to refuse; it only keeps
+    // the check from passing on nothing.
+    assert!(refused > 2, "only {refused} refused");
+}
+
+/// The DOM precheck only refuses what the DOM emitter refuses: every module it rejects either
+/// has no plan or plans a native textarea whose default value is an attribute known at compile
+/// time, which the emitter refuses wherever it is laid out.
+#[test]
+fn dom_precheck_refuses_only_what_the_emitter_refuses() {
+    use solid_plan::{AttrSlot, ComponentChild, FragmentChild, PlanNode};
+    use solid_semantic::{CollectAt, Needs, Options};
+    fn textarea(node: &PlanNode) -> bool {
+        match node {
+            PlanNode::Element(element) => {
+                (element.spread.is_none()
+                    && element.tag.eq_ignore_ascii_case("textarea")
+                    && element.attrs.iter().any(|slot| {
+                        matches!(slot, AttrSlot::Inline { name, .. }
+                            if name == "value" || name == "defaultValue")
+                    }))
+                    || element.children.iter().any(textarea)
+            }
+            PlanNode::Component(component) => component
+                .children
+                .iter()
+                .any(|child| matches!(child, ComponentChild::Node(node) if textarea(node))),
+            PlanNode::Fragment(fragment) => fragment
+                .children
+                .iter()
+                .any(|child| matches!(child, FragmentChild::Node(node) if textarea(node))),
+            PlanNode::Text { .. } | PlanNode::Insert(_) | PlanNode::Foreign(_) => false,
+        }
+    }
+    let inputs = solid_diff::inputs::discover();
+    let built_ins = solid_compile::default_built_ins();
+    let options = solid_plan::PlanOptions {
+        wrap_conditionals: true,
+        built_ins: &built_ins,
+        lower_show: Some("@solidjs/web"),
+    };
+    let mut refused = 0;
+    for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
+        let allocator = oxc_allocator::Allocator::default();
+        let document = solid_kernel::Document::new(&input.source, &input.filename);
+        let Ok(module) = solid_syntax::parse(&allocator, &document) else {
+            continue;
+        };
+        let Ok(prechecked) = solid_plan::precheck(&module, &options) else {
+            continue;
+        };
+        if solid_emit_dom::precheck(&prechecked).is_ok() {
+            continue;
+        }
+        refused += 1;
+        let built_ins = solid_compile::DEFAULT_BUILT_INS;
         let facts = solid_semantic::analyze(
             &module,
             Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
             &Options {
                 built_ins: &built_ins,
                 lower_show: Some("@solidjs/web"),
+                collect_at: CollectAt::StatementEnd,
                 ..Options::default()
             },
         );
-        assert!(
-            solid_plan::build(&module, &facts, &options).is_err(),
-            "precheck refused {:?}, the builder did not",
-            input.path
-        );
+        if let Ok(plans) = solid_plan::build(&module, &facts, &options) {
+            assert!(
+                plans.roots.values().any(|root| textarea(&root.node)),
+                "the DOM precheck refused {:?}, which plans no literal textarea value",
+                input.path
+            );
+        }
     }
-    eprintln!("precheck refused {refused}");
-    // The floor falls as the builder learns what the precheck used to refuse; it only keeps
-    // the check from passing on nothing.
-    assert!(refused > 5, "only {refused} refused");
+    assert!(refused > 2, "only {refused} refused");
 }
 
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their
@@ -628,5 +705,195 @@ fn rebuilt_transform_compiles_real_nested_roots() {
     assert!(
         nested >= 700,
         "only {nested} real inputs compiled with nested roots"
+    );
+}
+
+/// The rebuilt SSR `transform` is exercised: under every SSR option variant it compiles real
+/// inputs with templates and with component calls only, and agrees with legacy on every input it
+/// compiles.
+#[test]
+fn rebuilt_ssr_transform_compiles_real_inputs() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    let inputs = solid_diff::inputs::discover();
+    let tasks: Vec<_> = all_tasks()
+        .into_iter()
+        .filter(|t| t.name.starts_with("jsx/ssr"))
+        .collect();
+    assert_eq!(tasks.len(), 10);
+    std::thread::scope(|scope| {
+        for task in &tasks {
+            let inputs = &inputs;
+            scope.spawn(move || {
+                let mut templates = 0;
+                let mut components = 0;
+                for input in inputs.iter().filter(|input| task.applies_to(input)) {
+                    let coverage = rebuild_coverage(task, input).expect("a transform task");
+                    if matches!(coverage, Coverage::Fallback(_)) {
+                        continue;
+                    }
+                    assert_eq!(
+                        solid_diff::Rebuilt.run(task, input),
+                        Legacy.run(task, input),
+                        "{} on {:?}",
+                        task.name,
+                        input.path
+                    );
+                    let probe = input.path.components().any(|c| c.as_os_str() == "probes");
+                    if coverage == Coverage::Templates && !probe {
+                        templates += 1;
+                    }
+                    if coverage == Coverage::Components && !probe {
+                        components += 1;
+                    }
+                }
+                eprintln!(
+                    "{}: {templates} real inputs with templates, {components} with components only",
+                    task.name
+                );
+                let (template_floor, component_floor) = (1_950, 1_450);
+                assert!(
+                    templates >= template_floor,
+                    "{}: only {templates} real inputs compiled with templates",
+                    task.name
+                );
+                assert!(
+                    components >= component_floor,
+                    "{}: only {components} real inputs compiled with components only",
+                    task.name
+                );
+            });
+        }
+    });
+}
+
+/// What the rebuilt SSR `transform` compiles and refuses, on its probes.
+#[test]
+fn rebuilt_ssr_transform_probes() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    let inputs = solid_diff::inputs::discover();
+    let task = all_tasks()
+        .into_iter()
+        .find(|t| t.name == "jsx/ssr")
+        .unwrap();
+    let coverage = |name: &str| {
+        let input = inputs
+            .iter()
+            .find(|input| input.path.ends_with(format!("probes/{name}")))
+            .unwrap_or_else(|| panic!("probe {name}"));
+        rebuild_coverage(&task, input).unwrap()
+    };
+    for probe in [
+        "ssr-static-attributes.tsx",
+        "ssr-static-text.tsx",
+        "ssr-static-links.tsx",
+        "ssr-holes-escape.tsx",
+        "ssr-holes-scopes.tsx",
+        "ssr-holes-statements.tsx",
+        "ssr-attrs-runtime.tsx",
+        "ssr-attrs-objects.tsx",
+        "dom-static-sites.tsx",
+        "dom-static-dedup.tsx",
+        "dom-static-unicode.tsx",
+        // The fold DOM refuses: SSR learns `a` before its statement.
+        "dom-static-fallback-split.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
+    }
+    // The compile errors are the rebuild's own.
+    for probe in [
+        "ssr-static-invalid.tsx",
+        "ssr-static-invalid-svg.tsx",
+        "dom-static-invalid.tsx",
+        "dom-fragments-child-error.tsx",
+        "dom-removed-before-fragment.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::NoTemplates, "{probe}");
+    }
+    assert_eq!(coverage("ssr-static-link-claim.tsx"), Coverage::Templates);
+    assert_eq!(coverage("ssr-spreads.tsx"), Coverage::Templates);
+    assert_eq!(coverage("ssr-child-properties.tsx"), Coverage::Templates);
+    assert_eq!(coverage("ssr-textarea.tsx"), Coverage::Templates);
+    assert_eq!(coverage("ssr-selects.tsx"), Coverage::Templates);
+    // Hydratable output compiles too.
+    let hydratable = all_tasks()
+        .into_iter()
+        .find(|t| t.name == "jsx/ssr-hydratable")
+        .unwrap();
+    for probe in [
+        "ssr-hydratable.tsx",
+        "ssr-hoist-props.tsx",
+        "ssr-static-link-claim.tsx",
+        "ssr-spreads.tsx",
+        "ssr-child-properties.tsx",
+        "ssr-textarea.tsx",
+        "ssr-selects.tsx",
+    ] {
+        let input = inputs
+            .iter()
+            .find(|input| input.path.ends_with(format!("probes/{probe}")))
+            .unwrap();
+        assert_eq!(
+            rebuild_coverage(&hydratable, input).unwrap(),
+            Coverage::Templates,
+            "{probe}"
+        );
+    }
+    for probe in [
+        "ssr-holes-stolen-setup.tsx",
+        "ssr-holes-stolen-setup-value.tsx",
+    ] {
+        assert_eq!(
+            coverage(probe),
+            Coverage::Fallback("SSR setup a function body takes"),
+            "{probe}"
+        );
+    }
+    for probe in ["ssr-holes-beside.tsx", "ssr-components-statements.tsx"] {
+        assert_eq!(
+            coverage(probe),
+            Coverage::Fallback("SSR setup another root may take"),
+            "{probe}"
+        );
+    }
+    assert_eq!(coverage("ssr-fragments.tsx"), Coverage::Templates);
+    // Props getters compile with `hoistProps` and without it.
+    let hoist_off = all_tasks()
+        .into_iter()
+        .find(|t| t.name == "jsx/ssr/hoist-props-off")
+        .unwrap();
+    assert_eq!(coverage("ssr-nested-plain.tsx"), Coverage::Templates);
+    assert_eq!(coverage("ssr-nested-places.tsx"), Coverage::Templates);
+    for (probe, compiled) in [
+        ("ssr-components-props.tsx", Coverage::Components),
+        ("ssr-components-children.tsx", Coverage::Templates),
+        ("ssr-components-in-elements.tsx", Coverage::Templates),
+        ("ssr-nested-holes.tsx", Coverage::Templates),
+        ("ssr-nested-components.tsx", Coverage::Templates),
+        ("ssr-nested-show.tsx", Coverage::Templates),
+        ("ssr-nested-this.tsx", Coverage::Templates),
+        ("ssr-hoist-props.tsx", Coverage::Templates),
+    ] {
+        assert_eq!(coverage(probe), compiled, "{probe}");
+        let input = inputs
+            .iter()
+            .find(|input| input.path.ends_with(format!("probes/{probe}")))
+            .unwrap();
+        assert_eq!(
+            rebuild_coverage(&hoist_off, input).unwrap(),
+            compiled,
+            "{probe}"
+        );
+    }
+    assert_eq!(
+        coverage("ssr-hoist-props-array.tsx"),
+        Coverage::Fallback("SSR hoisted ref with a shadowed Array")
+    );
+    let input = inputs
+        .iter()
+        .find(|input| input.path.ends_with("probes/ssr-nested-stolen-setup.tsx"))
+        .unwrap();
+    assert_eq!(
+        rebuild_coverage(&hoist_off, input).unwrap(),
+        Coverage::Fallback("SSR setup a function body takes")
     );
 }

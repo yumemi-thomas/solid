@@ -40,6 +40,7 @@ above it in this table, never on a sibling in its own row. `tests/structure.rs` 
 | Crate                                                      | Knows                                        | Depends on                     |
 | ---------------------------------------------------------- | -------------------------------------------- | ------------------------------ |
 | `solid_kernel`                                             | documents, spans, diagnostics, names, output | oxc_span, oxc_allocator        |
+| `solid_html`                                               | HTML: elements, stateful properties, escaping, markup validation | kernel, html5ever |
 | `solid_syntax`                                             | parsing TSX/JSX and TSRX into one tree       | kernel, oxc*parser, tsrx*\*    |
 | `solid_semantic`                                           | facts about the untouched tree               | kernel, syntax, oxc_semantic   |
 | `solid_plan`                                               | the mode-neutral `RenderPlan`                | kernel, syntax, semantic       |
@@ -47,6 +48,14 @@ above it in this table, never on a sibling in its own row. `tests/structure.rs` 
 | `solid_passes`                                             | lazy, refresh, server functions, DCE, jsx    | everything above               |
 | `solid_compile`                                            | the pipeline and its options                 | everything above               |
 | `solid_node`, `solid_wasm`, `solid_dev`                    | hosts: decode options, call the pipeline     | compile                        |
+
+`solid_html` holds what the plan and the string-writing emitters (DOM templates, SSR strings)
+know about HTML without reading the tree: void, SVG and MathML elements and the template wrapper
+they need, stateful DOM properties, text and attribute escaping, Babel's special case for
+stateful properties and the attribute dedupe after it (generic over each mode's attribute type,
+`NamedAttribute`), and the `validate` port of `isInvalidMarkup` with its compile error. Moving
+them out of `solid_emit_dom` is what lets `solid_emit_ssr` use them without depending on a
+sibling.
 
 The published npm package keeps its name and its exports; `solid_node` builds the same
 `.node` binary that `solidjs-compiler` builds today.
@@ -279,7 +288,12 @@ that name. The fact therefore answers "the static value visible at this referenc
 mode", computed on the untouched tree. A nested root is lowered later than its source position,
 possibly at the end of a list whose later statements were learned by then; its identifiers get
 the source-order answer unless a binding of that name is learned later in such a list, which
-answers `Unknown`.
+answers `Unknown`. `solid_compile` asks for the DOM's timing (`CollectAt::StatementEnd`) or
+SSR's (`StatementStart`), so plans differ per mode: parse and classification could be shared by
+a client and a server compile of one file, static values and plans cannot. `solid-diff --facts`
+checks the fact against every static value legacy reads at a source identifier inside JSX in the
+DOM and SSR modes (recorded behind legacy's `trace` feature): 0 disagreements; the reads the
+fact answers `Unknown` are refusals.
 
 **Object attribute values** (as built) are planned property by property (`ObjectValue`: each
 key as the splitters read it, the value's compile-time evaluation, the literal Babel folds it
@@ -305,8 +319,20 @@ ref or handler value (legacy reads the `_self$` it wrote there as a binding).
 
 **Children from attributes** (as built): without a spread, the last `children` attribute of
 an element with no JSX children (a later `textContent` resets it; void elements keep none) is
-planned as its one child (`ChildrenSource::ChildrenAttribute`) and never written. A textarea's
-literal default value, which legacy moves into its content the same way, is still refused.
+planned as its one child (`ChildrenSource::ChildrenAttribute`) and never written. That is the
+DOM's rule; the server renders the last child property instead, so the plan also keeps every
+`children` attribute with a value in `attrs`, in order (`AttrSlot::Children`: the value folded as
+an attribute's, else planned as a child), and plans the value of each runtime `innerHTML`,
+`textContent` and `innerText` as a child too (`AttrSlot::Write::child`: its condition, whether it
+renders nodes, whether it is a function). The DOM emitter skips `AttrSlot::Children`. A
+textarea's `value` and `defaultValue` are planned as attributes like any other, the runtime one
+with its value planned as a child expression too (`Write::child`, folded as a child's is), and
+each emitter decides from the slots, after its own special case: the DOM refuses a literal
+default (which Babel moves into the content), the server moves any default but `null` into the
+content. The plan's textarea refusal is gone; the DOM emitter's stays, and the DOM pipeline
+refuses a literal one before analysis from the plan's syntactic precheck
+(`Prechecked::literal_textarea`, a fact about the syntax; `solid_emit_dom::precheck`), so those
+modules still cost a parse and one walk.
 
 **Removed 1.x attributes** (as built: `classList`, `on:`, `oncapture:`, `attr:`, `bool:`,
 `use:` on native elements) are not refusals: an element records the first of its own
@@ -316,9 +342,16 @@ template root holding it, over the root's native subtree in document order, so e
 emit order as legacy's do.
 
 **Spreads on native elements** (as built) make every attribute but `ref` a prop of one value
-(`Spread`: sources in a `SpreadForm`, props with their values as written); the DOM emitter
-writes it as `spread(el, props, skipChildren)`, renames stateful `prop:` keys and wraps a
-`style` prop when styles are not inlined, and applies the refs after it.
+(`Spread`: sources in a `SpreadForm`, props with their values as written, `$key` as its own
+`SpreadEntry::Key`); the DOM emitter writes it as `spread(el, props, skipChildren)`, renames
+stateful `prop:` keys and wraps a `style` prop when styles are not inlined, drops `$key`, and
+applies the refs after it. What SSR reads beside that is mode-neutral too: whether a source reads
+something reactive with the static marker ignored and whether it is a plain zero-argument call
+(`Source::{dynamic, plain_call}`, which `SpreadForm` folds together with the marker), a prop
+value's dynamic bit with tags counted (`SpreadValue::Expression::dynamic_with_tags`), the literal
+it is as written (`literal`: `{true}`, `{1}`, `{"s"}`, unfolded) and whether it is JSX as written
+(`jsx`), and whether a ref calls something outside its functions (`RefShape::calls`, Babel's
+`callsOutsideFunctions`). JSX text keeps its span (`PlanNode::Text { value, span }`).
 
 **Hydratable output** (as built) is the DOM emitter's alone; the plan only records three
 facts SSR shares: an element's `$ServerOnly` attribute (`ElementFlags::server_only`), whether a
@@ -330,15 +363,28 @@ holes with `<!$><!/>` pairs and `getNextMarker`, scopes holes (`_$scope`), finds
 children with `getNextMatch`, checks dev walks' tags, replays delegated events and writes
 properties through `setProperty` (inventory §3.7).
 
+Hydratable SSR (as built) reads the same plan and nothing more: every template lowered as a root
+of its own (a root, a component's or a fragment's element) takes `_v$ = _$ssrHydrationKey()` as
+its first temp, read right after its tag (so a statement root always has setup); each hole of an
+element with several significant children (`ElementFlags::several_children`, Babel's count) is
+boxed in `<!--$-->`/`<!--/-->`, a component child's too, never a nested element; and a child
+hole whose value can render nodes (`Insert::renders_nodes`) and is dynamic or a function as
+Babel's `isFunctionShaped` reads it (`Insert::function`, wrappers looked through) is
+`_$scope(...)` around its escaped value. `$ServerOnly` is dropped as without hydration. The
+hydratable-only forms of the constructs still refused (`textContent || " "`, `ssrElement`'s flag
+and children thunk) come with them.
+
 ## Emitters
 
 ```rust
 /// `solid_plan::order`: what an emitter tells the traversal about each root it lays out.
 pub trait Lower {
     type Error: From<Unsupported>;
-    /// Lays out `key` now (allocating its names) and describes its output as a `Shape`: where
-    /// the root's source expressions end up, inside which generated functions and statements.
-    fn lower(&mut self, key: RootKey) -> Result<Shape, Self::Error>;
+    /// Lays out `key` now (allocating its names), its setup going where `placement` says
+    /// (in place, hoisted before its statement, or a class property arrow's body), and
+    /// describes its output as a `Shape`: where the root's source expressions end up, inside
+    /// which generated functions and statements.
+    fn lower(&mut self, key: RootKey, placement: Placement, shape: bool) -> Result<Shape, Self::Error>;
 }
 pub struct Shape { pub setup: Vec<Stmt>, pub value: Out }
 pub enum Out { Source(ExprRef, Vec<Step>), Clone(ExprRef, Vec<Step>), Function(Body), Seq(Vec<Out>) }
@@ -347,7 +393,7 @@ pub fn traverse<L: Lower>(program: &Program, plans: &Plans, lower: &mut L) -> Re
 ```
 
 - `DomEmitter`: template HTML, walks, effects, delegated events.
-- `SsrEmitter`: string arrays, escaping, hydration keys.
+- `SsrEmitter`: string arrays, escaping, hydration keys (as built so far: see **SSR output**).
 - `UniversalEmitter`: renderer calls.
 - `dynamic` is not a fourth emitter: it routes each `Element` to the DOM or universal emitter by
   tag, using the renderer table.
@@ -355,6 +401,220 @@ pub fn traverse<L: Lower>(program: &Program, plans: &Plans, lower: &mut L) -> Re
 Each emitter matches on the plan enums with no wildcard arm
 (`#![deny(clippy::wildcard_enum_match_arm)]`), so a new variant does not compile until all
 three handle it.
+
+**SSR output** (`solid_emit_ssr`, `docs/legacy-ssr-inventory.md`; as built, step 5 slices 1,
+2, 3a, 3b and 4). A native root becomes `_$ssr(_tmpl$N, ...values)`, its template the string parts legacy
+writes (`ssr_template`): static attributes after SSR's planning (`$key` as `_key`, `xmlns` kept,
+every stateful default renamed to its attribute, then the dedupe), `prop:` and event handlers
+dropped with their values, text as written, folded values escaped (raw in an HTML
+`<script>`/`<style>`; `ElementFlags::foreign_raw_text`, Babel's `isInForeignContent`, is a plan
+flag from one walk made only when such an element is planned), closing tags always. Templates are
+registered after the ASCII conversion and deduplicated on the converted parts.
+
+Each child hole is a `_v$` temp (behind a thunk when it reads something reactive); a runtime
+attribute is written in place when it reads nothing reactive (tags count:
+`AttrSlot::Write::dynamic_with_tags`) and is a thunk in a temp otherwise: `_$ssrAttribute`, the
+nullable `class`/`style` wrapper (its parameter a `_v$` taken first), a quoted template literal
+(`Write::template`), `style` and `class` objects serialized property by property with Babel's
+folds applied; a ref is a `_ref$` temp the template does not read. Runs of two or more adjacent
+attribute thunks become `_$ssrGroup` temps, named from the last run; stateful properties' temps
+come last and never group. The layout records the temps and values; the splicer declares them:
+as one `var` before a statement root's statement (the declarators before it split off), or, for
+a root in an expression, assigned in a sequence before its value and declared bare where Babel's
+`Scope.push` puts them (the innermost block, a loop's body made a block, a switch's function, a
+function's parameters outside it, an arrow called in place as parameters, an expression arrow's
+body made a block, a class field arrow's body), each scope's names in lowering order
+(`RootLayout::order`).
+
+Escaping (Babel's `escapeExpression`) is a rewrite of each hole's value as it is built, not a
+layout decision: it allocates no name and creates no function or statement, so nothing the
+traversal or the names depend on changes; it decides only whether `_$escape` is imported, which
+the builder requests as it wraps (imports print in a fixed rank order, so when a request comes
+does not matter). It leaves a native element as it is (Babel's `wontEscape`: the element is a
+root of its own, lowered later) and so a fragment of one native element; it records the elements
+it left, and a template of one part is built there as its name alone, `_tmpl$N`, with no `_$ssr`
+call. That answer is still the builder's, not the layout's: the template is registered either
+way, so only the `ssr` import depends on it, and the builder requests that import as it writes a
+call.
+
+Nested roots (slice 4) are lowered where legacy's deferred walk meets them in the output. The
+emitter describes each root's output to the traversal (`shape.rs`, mirroring `build.rs` and
+`build_component.rs` function by function: temps as setup, thunks, getters and memo arrows as
+generated functions, escaping adding none), and the traversal tells the emitter where a root's
+setup goes (`Lower::lower(key, placement, shape)`; `Placement::of_site` for the roots no other root
+holds). The builder leaves the roots in the expressions it moves raw, and the splicer walks each
+built output as legacy's deferred walk does: a root it meets in a statement list's `return` (a
+source function's, or a generated getter's or thunk's) hoists its temps before that `return`, any
+other lowers in place, its temps declared bare in the innermost function the output puts around it
+(a hole's thunk, a getter, a memo's arrow, a callback made a block), which is where Babel's
+`Scope.push` puts them. A generated declaration's JSX (a static `{<b/>}` child's temp) lowers in
+place in SSR (`traverse` refuses it for the DOM). A memoized condition in a child hole hoists its
+outermost test: `(() => { var _c$ = memo(() => test); return () => value; })()`, the `_c$` named
+before the hole's `_v$`.
+
+A lowered `<Show>`'s ternary is built from the moved `when` and `fallback`; its consequent is the
+`<Show>` element itself, moved into the ternary with its children untouched (the sources of a
+root skip a lowered `<Show>`'s children), which the splicer builds as the root `ShowBody` where
+the output puts it: so its temps go to the scope around it, and the escaper treats it as the
+fragment it stands for. A callback child's body is the consequent with each `u()` replaced by a
+copy of `when` (keeping the call's node), the root `ShowCallbackBody`, found by its span.
+
+`this` captures take the DOM's placements (`EmitOrder::captures`) with SSR's two twists: a
+function's bare temps go above its capture, except in a class property arrow, whose body is
+`{ const _self$ = this; var …; return value; }`; and the capture arrow around a statement root
+with no function parent, the first function body legacy's walk enters, takes the root's temps:
+`const a = (() => { var _v$ = …; const _self$ = this; return _$ssr(…); })();`. The roots left
+raw in those temps are then lowered there, in place, while the statement is walked: the traversal
+moves that root's setup into its value's function (SSR only), and the splicer declares their
+temps at the arrow's top.
+
+A component is `Comp(props)`, or `_$createComponent(Comp, props, "Tag"[, "loc"])` under
+`sourceNames.components`; its props object is the one the DOM writes (getters, inline
+conditions, inlined calls, spreads and `mergeProps`, refs), and a ref that calls something wraps
+the call in an arrow called in place, `(() => { var _ref$ = f(); return Comp(…); })()`. The
+children follow Babel's SSR `transformComponentChildren`: a static child as it is, a dynamic one
+behind a thunk, and behind `memo` too when Babel counts several children
+(`Component::several_children`, its `filterChildren` count, where whitespace text that does not
+start with a line break counts though it renders nothing); one element, component or fragment is
+a getter's body (a ref's setup split out of its arrow), several children an array; the getter
+takes a thunk's or memo's body. A fragment is `[]`, its child, or an array spanned like the
+fragment, its dynamic children behind `memo`. Elements inside components and fragments are
+templates lowered in place: their temps are assigned in a sequence and declared bare in the scope
+around the root (`RootLayout::bare`, in the order legacy finishes the templates), even when the
+assignment ends up in a generated getter: legacy pushes them to the scope that is current when it
+lowers the component. A component child of a native element is lowered whole before the hole
+takes its `_v$`, and escaped unless the element's text is raw. A component `ref` written without
+an expression (`ref`, `ref="x"`) is a prop as written in the plan (`PropEntry::is_literal_ref`):
+SSR passes it, the DOM's ref protocol drops it.
+
+A textarea's default value (its `defaultValue`, else its `value`, not `null`) replaces its
+children (Babel's `transformSpecialCaseAttributes` replacement, which the SSR special case
+returns): a string as the JSX text Babel makes of it (escaped, then trimmed as JSX text), a value
+known at compile time as static text (escaped unless raw), any other a hole that never takes
+`_$scope`. A textarea that also has JSX children (dropped with the roots in them) and a bare or
+boolean value are refused. Legacy reads the replacement for the content and the markers (one
+child, never boxed) and the authored children for `has_children`, which the replacement makes
+true anyway; nothing else reads either, so no plan flag is involved.
+
+Child properties (`innerHTML`, `textContent`, `innerText`, `children`) follow Babel's SSR
+`transformAttributes` on the planned attributes (deduplicated, so each is its last occurrence):
+any `innerHTML` with a value leaves the element's children unescaped, and without JSX children
+(a whitespace text counts, a `children` attribute the DOM promotes does not) the last one with a
+value is the content, after the JSX children's place: a `children` on a void element is dropped,
+a bare one is nothing. A value known at compile time is written into the markup (escaped unless
+the text is raw; `innerHTML`'s opaque to `validate`; a number as written), any other is a hole
+whose `_v$` comes last: a thunk when it reads something reactive, its tests memoized for a
+condition, escaped unless raw, in `_$scope(...)` only for `children`, and a `textContent` one
+groupable with the attribute thunks beside it (a group member that is not a thunk is inlined as
+it is, Babel's `unwrapExpressionArrow`). Hydratable output writes a `textContent` as
+`value || " "` (`ChildValue::TextNode`, folded for a literal), importing the memo when it is
+dynamic under `wrapConditionals` (Babel's `transformCondition` meets the `||`). Refused: a
+boolean value, and a hydratable `textContent` whose value is a condition (the `||` would be
+transformed as one).
+
+Selects and options read `Element::selection`, a mode-neutral fact of the attributes as written
+(`Selection::Select`: the first `value` attribute; `Selection::Option`: the last `value` and
+`selected` with a value, else the option's text, entities decoded and whitespace collapsed, its
+one runtime child, or `Unknown` for markup), each value with what it folds to as an attribute's
+and as a child's. A bound `<select value>` declares `_s$ = _$ssrSelect(value)` after its
+template's key (a string as written, a folded value as its literal) and its `value` attribute is
+not planned; every hole of its template below it (a child expression, a component, a spread
+element, a child property, a textarea's value; not a spread element's own children, not another
+template) renders under that state: `_$ssrIn(_s$, () => value)` after the escape and before the
+scope, a thunk staying one (`() => _$ssrIn(_s$, () => body)`). An `<option>` outside an unbound
+select gets `_$ssrOption(value[, select | undefined][, own])` after its attributes, an
+attribute form written in place, or a groupable thunk when it copies a source expression (its
+`value` or `selected` expression, or its one child, which its attribute or child keeps:
+`Sources::reserve` copies them before the template takes anything; a copy holding JSX is the
+traversal's "JSX in a copied expression"). Refused: a folded object as a select's value, a
+function value written as it is in a bound select's hole (`_$ssrIn` would unwrap its body).
+
+A link-claim anchor (Babel's `isLinkClaimCandidate` on the planned attributes) gets one hole
+after its attributes: `_$ssrLinkClaim(_lk$N)` when its link attributes (`href`, `target`, `rel`,
+`download`, `link`, `aria-current`) are static, their object registered once per set of entries
+and declared after the templates; otherwise each dynamic one is assigned, as its hole evaluates
+it, to a `_lv$` declared bare where the root's in-place temps are (pushed as it is allocated, so
+before its template's temps), and the hole is `_$ssrLinkClaim({ href: _lv$, … })`, behind a
+groupable thunk when one of them reads something reactive. A link attribute's template literal is
+escaped whole, as the value it assigns.
+
+A native element with a spread is one call, Babel's SSR `createElement`:
+`_$ssrElement("tag", props, children, hydrating[, skip, markup])` (`spread.rs` lays it out,
+`build_spread.rs` builds it). The props are its sources in order, one as it is and several as an
+array: a spread as written, behind a thunk when it reads something reactive (the marker ignored),
+or the callee of a plain zero-argument call; the attributes written since the previous spread as
+an object spanned like the spread after them (the element's after the last), a value with tags
+counted a getter; `ref`, `prop:`, handlers and a `children` prop beside JSX children dropped,
+`$key` as `_key`. The attributes after the last spread that are markup (not a child property,
+`$ServerOnly`, a textarea's value, an anchor's link attribute or JSX) are baked into the markup
+argument as the template path writes them, from the literal as written (each attribute's markup
+ASCII-converted as inside a tag), any other expression `_$ssrElementAttribute("key", value)`; their
+keys are skipped on every source by a `_sk$N` predicate declared once per set of keys after the
+link objects. A ref that calls something is evaluated in the markup thunk, after it:
+`() => (ref, "markup")`, `() => markup + (ref, "")`, or `undefined, () => (ref, "")` without a
+tail. The children are text decoded and escaped, a static expression as a template of one part
+(`_$ssr(_tmpl$N)`, registered as written under a raw-text element), a hole's value or a
+component's call escaped and, in hydratable output with several children, between marker
+strings; a native child lowered in place but not as a template of its own (Babel's `topLevel`:
+no hydration key, no attribute groups) and a spread child as its own call; one child alone,
+several as an array, none `undefined`, behind a thunk in hydratable output or under a `select`.
+`hydrating` is `true` for a hydratable element lowered as a template of its own (a root, a
+component's or a fragment's element), and a spread element in a template is a hole of its own,
+neither escaped nor boxed. Its source objects are props sites for `hoistProps`, like a
+component's. Escaping leaves it as it is (a native element), and it has no temps.
+
+The props object builders (`build_component.rs`) mirror `solid_emit_dom`'s rather than share a
+crate with it: a crate below both emitters would turn the DOM's small builders into cross-crate
+calls on its hot path (the workspace builds without LTO), and the universal emitter, the third
+user, decides the shared shape when it comes, with a measurement.
+
+`hoistProps` (on by default; `hoist.rs`) turns each component props object with a getter, inside
+a function in the output, into a module-level constructor whose getters are shared and read what
+they close over off the instance (`new _P$(captures…, data…)`, `_m$` slots, `_d$` descriptors). It
+is the last step of the SSR `jsx` pass: one post-order walk over the spliced program, as legacy's
+pass is, so inner sites are decided and rewritten first and an outer body reads them as the `new`
+they become; names come from counters of their own (`_m$`, `_P$`, `_d$`, Babel's `_p` sequence),
+checked against the source's names only, in that walk's order. The walk runs only when a component
+wrote a getter. It does not analyze the output: what a getter closes over, and in which order, is
+what its output reads (a nested template's temps come before the values written in place, a folded
+value reads nothing), but every question about a binding is answered from facts. A source
+identifier keeps its reference into the untouched tree's `Scoping` (moved, or copied by the
+builder onto the identifiers it writes for a source binding: a component's tag, an assignable
+ref's target and its `!!a` test, every clone made with its semantic ids); whether it is
+module-level, mutated (a source write the output keeps, or a generated one: an assignable ref's
+`el = r$`; the writes in the source the builder drops, handlers and `prop:` values, are counted out
+lazily) or redeclared comes from `Scoping`, whether it is declared before the site from the
+declarations the walk has entered (a function declaration not entered yet hoists by its flags). The
+output's own names are described by the `hoist::Registry` the builder and the splicer fill while
+splicing: each bare temp with its root and where its `var` lands (the program's scope, a function's,
+an arrow's parameters), each component with its root and the `_ref$` its setup calls, each `this`
+capture with the source node it is placed in, and the span starts of the capture arrows around
+module-level roots, which legacy treats as module-level code (not a class property's). A bare temp
+of the site's own root moves into the getter (its `var` removed from the program as it stands
+after the walk, so one inside a body hoisted since stays, as legacy's cleanup never sees it); one
+declared as a parameter blocks the site; another root's temps are declared inside the body. A
+receiver use (`this`, `super`, `new.target`, `arguments`) outside a function of the body's own
+and a private name block it, as legacy's scan does. `solid-diff --facts` checks every object
+legacy's planner considers (recorded behind its `trace` feature): the verdict, the captures in
+order and each method's moved temps.
+
+Errors come as legacy raises them, in lowering order: a removed attribute when its element is
+reached, a fragment child when it is met, `validate` when the root is finished (on the markup's
+tag skeleton, under `<svg>`/`<math>` for a namespaced root, not for an `<html>` shell with a
+content hole). The splicer repeats the SSR walk's own rewrites: every class property arrow's
+expression body becomes a block.
+
+Refused: a statement root's temps when a function body legacy's walk enters before they are
+placed takes them (a legacy bug: it declares them where the root cannot read them). That body is
+a later declarator's (`RootSite::VarInit::function_follows`), one this root writes in place
+(`Write::function_body`), or one in the output of another root of the statement: anything a
+component, a fragment or a root lowered in place beside it writes (`jsx_beside`), and a function
+a bare element beside it writes in place (`elements_beside`, checked by the root that writes it).
+Also refused: a nested template of one part with temps (a ref) where escaping may leave it,
+which legacy writes as its name and drops the temps; one dynamic component child wrapped without
+a memo helper, whose getter takes the body of any call with a function first argument; a
+textarea's default value beside JSX children; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
+with a binding named `Array`.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
 import order and the delegated-event order follow the order legacy lowers roots in. Legacy gets
@@ -372,6 +632,14 @@ one shared `Names` and `Imports`; only then does the `jsx` pass splice, a nested
 the expression holding it is moved into its parent's output. Errors are reported in that order
 too. The shape is written next to the builder that writes the code (`emit_dom/shape.rs` and
 `build.rs`), and the two must agree; `solid-diff` and its nested-root probes check that they do.
+
+`traverse` takes the output mode (`solid_plan::Mode`), because the SSR transform walks
+differently in two places. A root's setup in an expression is not an arrow called in place but
+the assignments of a sequence before its value (`(_v$ = init, _$ssr(_tmpl$, _v$))`), its names
+declared bare elsewhere; and a class property arrow's expression body is lowered at the field,
+whatever it is (its parameters never), while a block body waits for the deferred walk after the
+class (`Plans::block_class_arrows`, against the DOM's `deferred_class_arrows`). A JSX root in a
+generated `var` lowers in place in SSR and is refused in the DOM (no DOM shape has one).
 
 ## Passes
 

@@ -5,8 +5,8 @@
 //! solid-diff --record <file>                                         # snapshot this build's outputs
 //! solid-diff --against <file>                                        # compare this build with a snapshot
 //! solid-diff --dump <task> <path>                                    # print one outcome
-//! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task
-//! solid-diff --bench [--task <prefix>]                               # time rebuilt vs legacy `transform` where the rebuild compiles
+//! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task, and why `jsx/dom`, `jsx/ssr` and `jsx/ssr/hoist-props-off` fall back
+//! solid-diff --bench [--task <prefix>] [--plain]                      # time rebuilt vs legacy `transform` where the rebuild compiles
 //! solid-diff --try <file> [--task <prefix>]                          # legacy's output and the rebuild's verdict, per DOM task
 //! ```
 //!
@@ -159,6 +159,49 @@ fn main() -> ExitCode {
             report.rewritten.len(),
             started.elapsed().as_secs_f64()
         );
+        println!(
+            "static values (dom, ssr): {} read in JSX: {} agreed ({} in ssr), {} unknown to the fact (refused), {} disagreed, {} unanswered; {} at identifiers legacy generated",
+            report.values,
+            report.values_agreed,
+            report.values_agreed_ssr,
+            report.values_unknown,
+            report.values_disagreed.len(),
+            report.values_unanswered.len(),
+            report.values_generated
+        );
+        println!(
+            "hoisted props (ssr, ssr-hydratable): {} objects considered: {} agreed ({} hoisted, {} temps moved), {} kept where no getter is written (not walked), {} disagreed, {} unanswered; {} modules the rebuild refuses",
+            report.props,
+            report.props_agreed,
+            report.props_hoisted,
+            report.props_temps,
+            report.props_unwalked,
+            report.props_disagreed.len(),
+            report.props_unanswered.len(),
+            report.props_refused
+        );
+        for (label, list) in [
+            ("props disagreed", &report.props_disagreed),
+            ("props unanswered", &report.props_unanswered),
+        ] {
+            for m in list.iter().take(show) {
+                println!(
+                    "  {label} {}:{}-{} legacy={:?} new={:?}",
+                    m.input, m.span.0, m.span.1, m.legacy, m.new
+                );
+            }
+        }
+        for (label, list) in [
+            ("value disagreed", &report.values_disagreed),
+            ("value unanswered", &report.values_unanswered),
+        ] {
+            for m in list.iter().take(show) {
+                println!(
+                    "  {label} {} {}:{}-{} legacy={} new={}  `{}`",
+                    m.mode, m.input, m.span.0, m.span.1, m.legacy, m.new, m.text
+                );
+            }
+        }
         for (label, list) in [
             ("disagreed", &report.disagreed),
             ("unanswered", &report.unanswered),
@@ -196,6 +239,10 @@ fn main() -> ExitCode {
         return if report.disagreed.is_empty()
             && report.unanswered.is_empty()
             && report.planned_disagreed.is_empty()
+            && report.values_disagreed.is_empty()
+            && report.values_unanswered.is_empty()
+            && report.props_disagreed.is_empty()
+            && report.props_unanswered.is_empty()
         {
             ExitCode::SUCCESS
         } else {
@@ -215,11 +262,14 @@ fn main() -> ExitCode {
             .iter()
             .filter(|input| task.applies_to(input))
             .collect();
+        // `--plain` counts the modules compiled without templates or components too.
+        let plain = args.iter().any(|arg| arg == "--plain");
         let (handled, fallback): (Vec<_>, Vec<_>) = applicable.into_iter().partition(|input| {
-            matches!(
-                solid_diff::rebuild_coverage(task, input),
-                Some(solid_diff::Coverage::Templates | solid_diff::Coverage::Components)
-            )
+            match solid_diff::rebuild_coverage(task, input) {
+                Some(solid_diff::Coverage::Templates | solid_diff::Coverage::Components) => true,
+                Some(solid_diff::Coverage::NoTemplates) => plain,
+                Some(solid_diff::Coverage::Fallback(_)) | None => false,
+            }
         });
         let time = |compiler: &dyn Compiler, inputs: &[&solid_diff::Input]| {
             let mut best = f64::INFINITY;
@@ -268,8 +318,12 @@ fn main() -> ExitCode {
                 100.0 * (templates + components + plain) as f64 / total.max(1) as f64
             );
         }
-        // Why `jsx/dom` falls back: the first unported construct of each module.
-        if let Some(task) = tasks.iter().find(|task| task.name == "jsx/dom") {
+        // Why `jsx/dom` and `jsx/ssr` fall back: the first unported construct of each module;
+        // and SSR's without `hoistProps`, which it refuses props getters under.
+        for name in ["jsx/dom", "jsx/ssr", "jsx/ssr/hoist-props-off"] {
+            let Some(task) = tasks.iter().find(|task| task.name == name) else {
+                continue;
+            };
             let mut reasons: BTreeMap<&str, Vec<&std::path::Path>> = BTreeMap::new();
             for input in inputs.iter().filter(|input| task.applies_to(input)) {
                 if let Some(solid_diff::Coverage::Fallback(reason)) =
@@ -280,7 +334,7 @@ fn main() -> ExitCode {
             }
             let mut reasons: Vec<_> = reasons.into_iter().collect();
             reasons.sort_by_key(|(_, paths)| std::cmp::Reverse(paths.len()));
-            println!("\njsx/dom fallbacks by first unported construct:");
+            println!("\n{name} fallbacks by first unported construct:");
             for (reason, paths) in reasons {
                 println!("  {:>6}  {reason}", paths.len());
                 for path in paths.iter().take(if args.iter().any(|a| a == "--why") {
@@ -346,12 +400,12 @@ fn main() -> ExitCode {
         report.differences.len(),
         started.elapsed().as_secs_f64()
     );
-    let dom = coverage(&inputs, &tasks, threads)
+    for (task, total, templates, components, plain) in coverage(&inputs, &tasks, threads)
         .into_iter()
-        .find(|(task, ..)| task == "jsx/dom");
-    if let Some((_, total, templates, components, plain)) = dom {
+        .filter(|(task, ..)| task == "jsx/dom" || task == "jsx/ssr")
+    {
         println!(
-            "rebuilt transform (jsx/dom): {} of {total} inputs, {templates} with templates, {components} with components only (--coverage for every task)",
+            "rebuilt transform ({task}): {} of {total} inputs, {templates} with templates, {components} with components only (--coverage for every task)",
             templates + components + plain
         );
     }

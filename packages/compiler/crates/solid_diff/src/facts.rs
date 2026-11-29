@@ -1,6 +1,8 @@
 //! Fact-level comparison: every JSX classification question the legacy compiler asks while
 //! compiling must get the same answer from `solid_semantic`, which computes its facts once on
-//! the untouched tree.
+//! the untouched tree; and so must every static value it reads at an identifier, from the
+//! static-values fact computed for that mode's timing (the DOM learns a statement's bindings
+//! after it, SSR before it).
 
 use oxc_allocator::Allocator;
 use oxc_ast::{AstKind, AstType};
@@ -10,7 +12,8 @@ use oxc_syntax::node::NodeId;
 use rustc_hash::FxHashMap;
 use solid_kernel::Document;
 use solid_legacy::TransformOptions;
-use solid_semantic::{Needs, Options, analyze};
+use solid_legacy::{StaticAnswer, StaticLookup};
+use solid_semantic::{CollectAt, Needs, Options, StaticValue, analyze};
 
 use crate::{Input, InputKind, dom_renderer};
 
@@ -77,6 +80,52 @@ pub struct FactReport {
     pub planned_disagreed: Vec<Mismatch>,
     /// Questions about other nodes a rewrite produced, which neither answers.
     pub rewritten: Vec<Mismatch>,
+    /// Static values legacy read at an identifier, in the DOM and SSR modes.
+    pub values: usize,
+    pub values_agreed: usize,
+    /// Of those, read in SSR, whose fact learns a statement's bindings before it.
+    pub values_agreed_ssr: usize,
+    /// The fact answered `Unknown`: the plan refuses the module.
+    pub values_unknown: usize,
+    pub values_disagreed: Vec<ValueMismatch>,
+    /// Read at a source identifier the fact has no answer for.
+    pub values_unanswered: Vec<ValueMismatch>,
+    /// Read at an identifier legacy generated, which no source node is.
+    pub values_generated: usize,
+    /// The props objects SSR's `hoistProps` considered (inside a function, a component's), in
+    /// the modules the rebuild compiles, hydratable or not: legacy's count, how many it hoisted, the moved temps.
+    pub props: usize,
+    pub props_hoisted: usize,
+    pub props_temps: usize,
+    pub props_agreed: usize,
+    pub props_disagreed: Vec<PropsMismatch>,
+    /// Considered by one side only.
+    pub props_unanswered: Vec<PropsMismatch>,
+    /// Modules with a considered object that the rebuild refuses.
+    pub props_refused: usize,
+    /// Objects legacy kept in modules where no component writes a getter, which the rebuild
+    /// does not walk.
+    pub props_unwalked: usize,
+}
+
+type PropsSite = ((u32, u32), Option<(Vec<String>, Vec<Vec<String>>)>);
+
+#[derive(Debug, Clone)]
+pub struct PropsMismatch {
+    pub input: String,
+    pub span: (u32, u32),
+    pub legacy: Option<String>,
+    pub new: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ValueMismatch {
+    pub mode: &'static str,
+    pub input: String,
+    pub span: (u32, u32),
+    pub legacy: String,
+    pub new: String,
+    pub text: String,
 }
 
 /// Node ids by span, outermost first.
@@ -132,6 +181,21 @@ pub fn compare_facts(inputs: &[Input], threads: usize) -> FactReport {
         total.planned += report.planned;
         total.planned_disagreed.extend(report.planned_disagreed);
         total.rewritten.extend(report.rewritten);
+        total.values += report.values;
+        total.values_agreed += report.values_agreed;
+        total.values_agreed_ssr += report.values_agreed_ssr;
+        total.values_unknown += report.values_unknown;
+        total.values_disagreed.extend(report.values_disagreed);
+        total.values_unanswered.extend(report.values_unanswered);
+        total.values_generated += report.values_generated;
+        total.props += report.props;
+        total.props_hoisted += report.props_hoisted;
+        total.props_temps += report.props_temps;
+        total.props_agreed += report.props_agreed;
+        total.props_disagreed.extend(report.props_disagreed);
+        total.props_unanswered.extend(report.props_unanswered);
+        total.props_refused += report.props_refused;
+        total.props_unwalked += report.props_unwalked;
     }
     total
 }
@@ -181,9 +245,26 @@ fn compare_input(
             filename: Some(input.filename.clone()),
             ..clone(options)
         };
-        let (_, decisions) = solid_legacy::capture_classification(|| {
-            solid_legacy::transform(input.source.clone(), Some(options))
+        let (((_, decisions), lookups), props) = solid_legacy::capture_props_sites(|| {
+            solid_legacy::capture_static_values(|| {
+                solid_legacy::capture_classification(|| {
+                    solid_legacy::transform(input.source.clone(), Some(clone_with_name(&options)))
+                })
+            })
         });
+        if matches!(*mode, "ssr" | "ssr-hydratable") {
+            compare_props(input, &options, props, report);
+        }
+        let collect_at = match *mode {
+            "dom" | "dom-hydratable" | "dom/static-marker" => Some(CollectAt::StatementEnd),
+            "ssr" | "ssr-hydratable" => Some(CollectAt::StatementStart),
+            _ => None,
+        };
+        if let Some(collect_at) = collect_at {
+            compare_values(
+                input, mode, &module, marker, collect_at, &index, lookups, report,
+            );
+        }
         for ((start, end, check_tags), legacy, kind) in decisions {
             report.questions += 1;
             let nodes = index.0.get(&(start, end));
@@ -456,7 +537,7 @@ fn folded_answers(
                                 }
                             }
                         }
-                        AttrSlot::Event { .. } | AttrSlot::Ref(_) => {}
+                        AttrSlot::Event { .. } | AttrSlot::Ref(_) | AttrSlot::Children(_) => {}
                     }
                 }
                 stack.extend(element.children.iter());
@@ -475,8 +556,80 @@ fn folded_answers(
                     }
                 }
             }
-            PlanNode::Text(_) | PlanNode::Insert(_) | PlanNode::Foreign(_) => {}
+            PlanNode::Text { .. } | PlanNode::Insert(_) | PlanNode::Foreign(_) => {}
         }
+    }
+}
+
+fn clone_with_name(options: &TransformOptions) -> TransformOptions {
+    TransformOptions {
+        filename: options.filename.clone(),
+        ..clone(options)
+    }
+}
+
+/// Checks each props object legacy's `hoistProps` considered against the rebuild's decision, in
+/// the order both walks meet them: whether it is hoisted, what it captures, which temps move.
+fn compare_props(
+    input: &Input,
+    options: &TransformOptions,
+    legacy: Vec<PropsSite>,
+    report: &mut FactReport,
+) {
+    let (outcome, new) = solid_emit_ssr::hoist::trace::capture(|| {
+        solidjs_compiler::rebuilt::transform_or_reason(&input.source, Some(options))
+    });
+    if !matches!(outcome, Ok(Ok(_))) {
+        report.props_refused += usize::from(!legacy.is_empty());
+        return;
+    }
+    let describe = |plan: &Option<(Vec<String>, Vec<Vec<String>>)>| match plan {
+        None => "kept".to_owned(),
+        Some((captures, temps)) => format!("captures {captures:?}, temps {temps:?}"),
+    };
+    let path = input.path.display().to_string();
+    // Without a getter written the rebuild skips the walk: every object keeps its literal.
+    if new.is_empty() && legacy.iter().all(|(_, plan)| plan.is_none()) {
+        report.props += legacy.len();
+        report.props_unwalked += legacy.len();
+        return;
+    }
+    let mut new = new.into_iter().peekable();
+    for (span, plan) in legacy {
+        report.props += 1;
+        if let Some((_, temps)) = &plan {
+            report.props_hoisted += 1;
+            report.props_temps += temps.iter().map(Vec::len).sum::<usize>();
+        }
+        match new.peek() {
+            Some((new_span, _)) if *new_span == span => {
+                let (_, new_plan) = new.next().expect("peeked");
+                if new_plan == plan {
+                    report.props_agreed += 1;
+                } else {
+                    report.props_disagreed.push(PropsMismatch {
+                        input: path.clone(),
+                        span,
+                        legacy: Some(describe(&plan)),
+                        new: Some(describe(&new_plan)),
+                    });
+                }
+            }
+            _ => report.props_unanswered.push(PropsMismatch {
+                input: path.clone(),
+                span,
+                legacy: Some(describe(&plan)),
+                new: None,
+            }),
+        }
+    }
+    for (span, plan) in new {
+        report.props_unanswered.push(PropsMismatch {
+            input: path.clone(),
+            span,
+            legacy: None,
+            new: Some(describe(&plan)),
+        });
     }
 }
 
@@ -497,4 +650,122 @@ fn clone(options: &TransformOptions) -> TransformOptions {
         }),
         ..Default::default()
     }
+}
+
+/// Checks each static value legacy read at an identifier against the static-values fact computed
+/// with the mode's timing.
+#[allow(clippy::too_many_arguments)]
+fn compare_values(
+    input: &Input,
+    mode: &'static str,
+    module: &solid_syntax::Module<'_>,
+    marker: &str,
+    collect_at: CollectAt,
+    index: &SpanIndex,
+    lookups: Vec<((u32, u32), StaticLookup)>,
+    report: &mut FactReport,
+) {
+    if lookups.is_empty() {
+        return;
+    }
+    let built_ins = solid_compile::DEFAULT_BUILT_INS;
+    let facts = analyze(
+        module,
+        Needs::JSX | Needs::STATIC_VALUES | Needs::SHOW,
+        &Options {
+            static_marker: marker,
+            built_ins: &built_ins,
+            lower_show: Some("@solidjs/web"),
+            collect_at,
+            ..Options::default()
+        },
+    );
+    let values = facts.static_values();
+    // Legacy also evaluates initializers as it learns their bindings; only reads inside JSX are
+    // the transform's.
+    let roots = jsx_spans(&module.program);
+    let in_jsx = |span: (u32, u32)| {
+        let after = roots.partition_point(|&(start, _)| start <= span.0);
+        after > 0 && span.1 <= roots[after - 1].1
+    };
+    for (span, lookup) in lookups {
+        if !in_jsx(span) {
+            continue;
+        }
+        report.values += 1;
+        // An identifier legacy generated (spanned like the node it stands for) is no reference
+        // in the source.
+        let Some(reference) = index.0.get(&span).and_then(|nodes| {
+            nodes
+                .iter()
+                .find(|(_, kind)| *kind == AstType::IdentifierReference)
+        }) else {
+            report.values_generated += 1;
+            continue;
+        };
+        let visible = values.get(reference.0);
+        let mismatch = |new: String| ValueMismatch {
+            mode,
+            input: input.path.display().to_string(),
+            span,
+            legacy: format!("{lookup:?}"),
+            new,
+            text: input
+                .source
+                .get(span.0 as usize..span.1 as usize)
+                .unwrap_or("")
+                .to_owned(),
+        };
+        let Some(visible) = visible else {
+            report.values_unanswered.push(mismatch("none".into()));
+            continue;
+        };
+        if *visible == solid_semantic::Visible::Unknown {
+            report.values_unknown += 1;
+            continue;
+        }
+        let agrees = match &lookup {
+            StaticLookup::Value(legacy) => {
+                let new = visible.value();
+                match (legacy, new) {
+                    (None, None) => true,
+                    (Some(StaticAnswer::String(a)), Some(StaticValue::String(b))) => a == b,
+                    (Some(StaticAnswer::Number(a)), Some(StaticValue::Number(b))) => {
+                        a.to_bits() == b.to_bits()
+                    }
+                    _ => false,
+                }
+            }
+            StaticLookup::Flag(legacy) => *legacy == visible.flag(),
+        };
+        if agrees {
+            report.values_agreed += 1;
+            if collect_at == CollectAt::StatementStart {
+                report.values_agreed_ssr += 1;
+            }
+        } else {
+            report.values_disagreed.push(mismatch(format!(
+                "{:?} {:?}",
+                visible.value(),
+                visible.flag()
+            )));
+        }
+    }
+}
+
+/// The spans of the outermost JSX elements and fragments, sorted.
+fn jsx_spans(program: &oxc_ast::ast::Program<'_>) -> Vec<(u32, u32)> {
+    struct Roots(Vec<(u32, u32)>);
+    impl<'a> Visit<'a> for Roots {
+        fn visit_jsx_element(&mut self, element: &oxc_ast::ast::JSXElement<'a>) {
+            self.0.push((element.span.start, element.span.end));
+        }
+        fn visit_jsx_fragment(&mut self, fragment: &oxc_ast::ast::JSXFragment<'a>) {
+            self.0.push((fragment.span.start, fragment.span.end));
+        }
+    }
+    let mut roots = Roots(Vec::new());
+    roots.visit_program(program);
+    roots.0.sort_unstable();
+    roots.0
 }

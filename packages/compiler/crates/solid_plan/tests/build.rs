@@ -2,8 +2,8 @@ use oxc_allocator::Allocator;
 use solid_kernel::Document;
 use solid_plan::{
     AttrSlot, Callee, ComponentChild, ComponentRef, Confident, EmitOrder, FragmentChild, Hole,
-    InlineValue, Lower, Out, PlanNode, PlanOptions, Plans, PropEntry, PropForm, RootKey, RootSite,
-    Shape, Stmt, Unsupported, build, traverse,
+    InlineValue, Lower, Mode, Out, PlanNode, PlanOptions, Plans, PropEntry, PropForm, RootKey,
+    RootSite, Shape, Stmt, Unsupported, build, traverse,
 };
 use solid_semantic::{Needs, Options, StaticValue, analyze};
 
@@ -55,7 +55,12 @@ impl Lower for Holes<'_> {
     fn capture_name(&mut self) -> String {
         "_self$".to_owned()
     }
-    fn lower(&mut self, key: RootKey, _shape: bool) -> Result<Shape, Unsupported> {
+    fn lower(
+        &mut self,
+        key: RootKey,
+        _placement: solid_plan::Placement,
+        _shape: bool,
+    ) -> Result<Shape, Unsupported> {
         let setup = match &self.0.root(key).node {
             PlanNode::Element(element) => element
                 .children
@@ -83,7 +88,8 @@ impl Lower for Holes<'_> {
 fn lowered_tags(source: &str) -> Vec<String> {
     with_plans(source, None, |program, plans| {
         let plans = plans.unwrap();
-        let EmitOrder { roots: order, .. } = traverse(program, &plans, &mut Holes(&plans)).unwrap();
+        let EmitOrder { roots: order, .. } =
+            traverse(program, &plans, &mut Holes(&plans), Mode::Dom).unwrap();
         order
             .iter()
             .map(|key| match &plans.root(*key).node {
@@ -153,7 +159,7 @@ fn values_fold_into_the_plan() {
         .children
         .iter()
         .map(|child| match child {
-            PlanNode::Text(text) => format!("text {text:?}"),
+            PlanNode::Text { value: text, .. } => format!("text {text:?}"),
             PlanNode::Insert(insert) => match &insert.folded {
                 Some(StaticValue::String(value)) => format!("value {value:?}"),
                 _ => unreachable!(),
@@ -367,7 +373,8 @@ fn component_props_keep_source_order_and_forms() {
         .map(|key| match &plans.root(*key).node {
             PlanNode::Component(component) => match component.props.as_slice() {
                 [PropEntry::Ref { kind, .. }] => Some(*kind),
-                [] => None,
+                // A string is no ref target: a prop as written, which the DOM drops.
+                [prop @ PropEntry::Text { .. }] if prop.is_literal_ref() => None,
                 _ => unreachable!(),
             },
             _ => unreachable!(),
@@ -481,7 +488,7 @@ fn a_root_whose_output_drops_its_source_is_unsupported() {
         None,
         |program, plans| {
             let plans = plans.unwrap();
-            let error = traverse(program, &plans, &mut Holes(&plans)).unwrap_err();
+            let error = traverse(program, &plans, &mut Holes(&plans), Mode::Dom).unwrap_err();
             assert_eq!(error.reason, "JSX dropped from the output");
         },
     );

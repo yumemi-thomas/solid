@@ -260,6 +260,17 @@ pub fn all_tasks() -> Vec<Task> {
             o.generate = Some("ssr".into());
             o.source_map = Some(true);
         }),
+        // `vite/ssr`'s transform on its own: hydratable, with source maps.
+        jsx("ssr-hydratable/source-map", |o| {
+            o.generate = Some("ssr".into());
+            o.hydratable = Some(true);
+            o.source_map = Some(true);
+        }),
+        // Dev output: names, `<Show>` kept, the hoisted getters' receiver guard.
+        jsx("ssr/dev", |o| {
+            o.generate = Some("ssr".into());
+            o.dev = Some(true);
+        }),
         jsx("ssr/no-wrap-conditionals", |o| {
             o.generate = Some("ssr".into());
             o.wrap_conditionals = Some(false);
@@ -267,6 +278,18 @@ pub fn all_tasks() -> Vec<Task> {
         jsx("ssr/hoist-props-off", |o| {
             o.generate = Some("ssr".into());
             o.hoist_props = Some(false);
+        }),
+        // The props getters without `hoistProps`, with source maps and with source names.
+        jsx("ssr/hoist-props-off/source-map", |o| {
+            o.generate = Some("ssr".into());
+            o.hoist_props = Some(false);
+            o.source_map = Some(true);
+        }),
+        jsx("ssr/hoist-props-off/source-names", |o| {
+            o.generate = Some("ssr".into());
+            o.hoist_props = Some(false);
+            o.source_names = source_names_all();
+            o.root = Some("/".into());
         }),
         jsx("universal/source-map", |o| {
             o.generate = Some("universal".into());
@@ -417,14 +440,40 @@ pub fn rebuild_coverage(task: &Task, input: &Input) -> Option<Coverage> {
         ..Default::default()
     };
     adjust(&mut options);
+    // DOM templates are `_$template(...)` calls, SSR ones `_tmpl$` strings; SSR calls a
+    // component without a helper, so a module compiled with JSX but no template calls one.
+    let ssr = options.generate.as_deref() == Some("ssr");
+    let template = if ssr { "var _tmpl$" } else { "_$template(" };
     Some(
         match solidjs_compiler::rebuilt::transform_or_reason(&input.source, Some(&options)) {
             Err(reason) => Coverage::Fallback(reason),
-            Ok(Ok(out)) if out.code.contains("_$template(") => Coverage::Templates,
+            Ok(Ok(out)) if out.code.contains(template) => Coverage::Templates,
             Ok(Ok(out)) if out.code.contains("_$createComponent(") => Coverage::Components,
+            Ok(Ok(_)) if ssr && holds_jsx(input) => Coverage::Components,
             Ok(_) => Coverage::NoTemplates,
         },
     )
+}
+
+/// Whether the input parses and holds a JSX element or fragment.
+fn holds_jsx(input: &Input) -> bool {
+    struct Find(bool);
+    impl<'a> oxc_ast_visit::Visit<'a> for Find {
+        fn visit_jsx_element(&mut self, _: &oxc_ast::ast::JSXElement<'a>) {
+            self.0 = true;
+        }
+        fn visit_jsx_fragment(&mut self, _: &oxc_ast::ast::JSXFragment<'a>) {
+            self.0 = true;
+        }
+    }
+    let allocator = oxc_allocator::Allocator::default();
+    let document = solid_kernel::Document::new(&input.source, &input.filename);
+    let Ok(module) = solid_syntax::parse(&allocator, &document) else {
+        return false;
+    };
+    let mut find = Find(false);
+    oxc_ast_visit::Visit::visit_program(&mut find, &module.program);
+    find.0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -380,13 +380,16 @@ fn spread_out(spread: &crate::SpreadCall<'_>) -> Out {
                     SpreadValue::Expression {
                         value,
                         dynamic: true,
+                        ..
                     } => Out::returning(Out::source(*value)),
                     SpreadValue::Expression {
                         value,
                         dynamic: false,
+                        ..
                     } => Out::source(*value),
                 }
             }
+            SpreadEntry::Key { .. } => Out::none(),
         });
     }
     Out::Seq(parts)
@@ -477,7 +480,7 @@ fn children(layout: &ComponentLayout<'_>) -> Out {
                 let out = expression(*value, condition.as_ref());
                 if *dynamic { Out::returning(out) } else { out }
             }
-            ComponentChild::Spread { value, dynamic } => {
+            ComponentChild::Spread { value, dynamic, .. } => {
                 let out = Out::source(*value);
                 if *dynamic { Out::returning(out) } else { out }
             }
@@ -506,7 +509,7 @@ fn children(layout: &ComponentLayout<'_>) -> Out {
                             out
                         }
                     }
-                    ComponentChild::Spread { value, dynamic } => {
+                    ComponentChild::Spread { value, dynamic, .. } => {
                         let out = Out::source(*value);
                         if *dynamic {
                             Out::Seq(vec![Out::returning(out)])
