@@ -102,7 +102,13 @@ function runTask(compiler, task, file, source) {
     case "server-fn/server":
     case "server-fn/client": {
       const mode = task.slice("server-fn/".length);
-      const result = compiler.transformDirectives(source, { filename, root: "/", mode });
+      // A virtual absolute path: server-function ids hash the path relative to `root`, so a
+      // relative filename would make them depend on the checkout location.
+      const result = compiler.transformDirectives(source, {
+        filename: `/${filename}`,
+        root: "/",
+        mode
+      });
       return {
         code: result.valid ? result.code : "<invalid>",
         meta: JSON.stringify(result.functions)
