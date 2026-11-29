@@ -714,8 +714,10 @@ around it, has its output walked by that walk too (legacy's walk goes through th
 and processes the getters in it), before what follows. Legacy's `detectExpressions` reads a `children` expression attribute
 promoted to the element's child as an attribute too (a folded one still names a walk). In SSR: a
 module-level declarator's root after another's `this` capture arrow loses its temps to that arrow
-(refused), an arrow called in place keeps its temps as parameters when its body becomes a block for
-a capture, and `hoistProps` reads the `undefined` a spread element's call writes as a binding of
+(refused), the capture arrow that takes a module-level statement root's setup is walked by the
+deferred walk alone (each root met there lowered and its output walked at once, never processed
+as a statement list), an arrow called in place keeps its temps as parameters when its body
+becomes a block for a capture, and `hoistProps` reads the `undefined` a spread element's call writes as a binding of
 that name (refused when one exists). The refresh pass matches
 legacy's two quirks: a generated statement (spanned at 0) counts as a render call when one
 starts the module, and every label a jump names is taken.

@@ -373,6 +373,7 @@ pub fn traverse<L: Lower>(
         lowered: FxHashMap::default(),
         arrow_bodies: FxHashMap::default(),
         marked: FxHashSet::default(),
+        deferred_bodies: FxHashSet::default(),
         order: Vec::with_capacity(plans.roots.len()),
         frames: Vec::new(),
         pending: None,
@@ -644,6 +645,9 @@ struct State<'p, L: Lower> {
     /// Class property arrows whose JSX body was lowered with its setup into the arrow's body.
     arrow_bodies: FxHashMap<NodeId, RootKey>,
     marked: FxHashSet<FunctionKey>,
+    /// SSR: the `this` capture arrows that took a module-level statement root's setup, which
+    /// legacy's deferred walk walks as it meets them, never processing their statements.
+    deferred_bodies: FxHashSet<usize>,
     order: Vec<RootKey>,
     /// The functions the transform walk is inside, innermost last.
     frames: Vec<Frame>,
@@ -913,10 +917,14 @@ impl<'p, L: Lower> State<'p, L> {
             }
             Placement::InPlace | Placement::Hoisted => {}
         }
+        let took_setup = matches!(placement, Placement::Hoisted)
+            && wrapped
+            && self.mode == Mode::Ssr
+            && !shape.setup.is_empty();
         let lowered = Rc::new(match placement {
             // SSR: the capture's arrow is the first function body the deferred walk enters
             // after the statement, which takes the setup (lowering its JSX in place there).
-            Placement::Hoisted if wrapped && self.mode == Mode::Ssr && !shape.setup.is_empty() => {
+            Placement::Hoisted if took_setup => {
                 let mut statements = shape.setup;
                 statements.push(Stmt::Return(shape.value));
                 Lowered {
@@ -968,6 +976,10 @@ impl<'p, L: Lower> State<'p, L> {
                 self.unsupported(span, "a root whose value is a root as written");
                 return None;
             }
+        }
+        if took_setup && let Out::Function(body) = &lowered.value {
+            self.deferred_bodies
+                .insert(std::ptr::from_ref(body) as usize);
         }
         self.lowered.insert(key, lowered.clone());
         Some(lowered)
@@ -1035,7 +1047,20 @@ impl<'p, L: Lower> State<'p, L> {
                 let key = FunctionKey::Generated(std::ptr::from_ref(body) as usize);
                 if !self.marked.contains(&key) {
                     let entry = self.enter_function(Frame::Generated);
-                    self.function_body(lower, body, containers);
+                    match body {
+                        Body::Statements(statements)
+                            if self
+                                .deferred_bodies
+                                .contains(&(std::ptr::from_ref(body) as usize)) =>
+                        {
+                            for statement in statements {
+                                self.walk_stmt(lower, statement, containers, true);
+                            }
+                        }
+                        Body::Statements(_) | Body::Expression(_) | Body::Inlined(_) => {
+                            self.function_body(lower, body, containers);
+                        }
+                    }
                     self.leave_function(entry, None, Span::default());
                     self.marked.insert(key);
                 }
