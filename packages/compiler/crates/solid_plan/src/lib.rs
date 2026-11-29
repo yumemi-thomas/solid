@@ -18,7 +18,6 @@ pub use solid_semantic::StaticValue;
 mod build;
 mod component;
 pub mod confident;
-pub mod dom;
 mod order;
 mod precheck;
 pub mod show;
@@ -26,7 +25,7 @@ pub mod text;
 
 pub use build::build;
 pub use order::{
-    Body, Capture, CapturePlacement, EmitOrder, Lower, Out, Shape, Step, Stmt, traverse,
+    Body, Capture, CapturePlacement, EmitOrder, Lower, Mode, Out, Shape, Step, Stmt, traverse,
 };
 pub use precheck::precheck;
 
@@ -70,9 +69,12 @@ pub struct Plans {
     /// The roots whose pre-pass captures `this`: where the traversal allocates and places
     /// `_self$`.
     pub this_capturers: rustc_hash::FxHashSet<RootKey>,
-    /// A class property arrow's expression body (not an element) holds JSX, which legacy lowers
-    /// after the class statement, out of document order.
+    /// A class property arrow's expression body (not an element) holds JSX, which the DOM
+    /// transform lowers after the class statement, out of document order.
     pub deferred_class_arrows: bool,
+    /// A class property arrow's block body holds JSX, which the SSR transform lowers after the
+    /// class statement, out of document order.
+    pub block_class_arrows: bool,
 }
 
 impl Plans {

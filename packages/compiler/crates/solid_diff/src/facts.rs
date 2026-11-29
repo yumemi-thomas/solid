@@ -1,6 +1,8 @@
 //! Fact-level comparison: every JSX classification question the legacy compiler asks while
 //! compiling must get the same answer from `solid_semantic`, which computes its facts once on
-//! the untouched tree.
+//! the untouched tree; and so must every static value it reads at an identifier, from the
+//! static-values fact computed for that mode's timing (the DOM learns a statement's bindings
+//! after it, SSR before it).
 
 use oxc_allocator::Allocator;
 use oxc_ast::{AstKind, AstType};
@@ -10,7 +12,8 @@ use oxc_syntax::node::NodeId;
 use rustc_hash::FxHashMap;
 use solid_kernel::Document;
 use solid_legacy::TransformOptions;
-use solid_semantic::{Needs, Options, analyze};
+use solid_legacy::{StaticAnswer, StaticLookup};
+use solid_semantic::{CollectAt, Needs, Options, StaticValue, analyze};
 
 use crate::{Input, InputKind, dom_renderer};
 
@@ -77,6 +80,28 @@ pub struct FactReport {
     pub planned_disagreed: Vec<Mismatch>,
     /// Questions about other nodes a rewrite produced, which neither answers.
     pub rewritten: Vec<Mismatch>,
+    /// Static values legacy read at an identifier, in the DOM and SSR modes.
+    pub values: usize,
+    pub values_agreed: usize,
+    /// Of those, read in SSR, whose fact learns a statement's bindings before it.
+    pub values_agreed_ssr: usize,
+    /// The fact answered `Unknown`: the plan refuses the module.
+    pub values_unknown: usize,
+    pub values_disagreed: Vec<ValueMismatch>,
+    /// Read at a source identifier the fact has no answer for.
+    pub values_unanswered: Vec<ValueMismatch>,
+    /// Read at an identifier legacy generated, which no source node is.
+    pub values_generated: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct ValueMismatch {
+    pub mode: &'static str,
+    pub input: String,
+    pub span: (u32, u32),
+    pub legacy: String,
+    pub new: String,
+    pub text: String,
 }
 
 /// Node ids by span, outermost first.
@@ -132,6 +157,13 @@ pub fn compare_facts(inputs: &[Input], threads: usize) -> FactReport {
         total.planned += report.planned;
         total.planned_disagreed.extend(report.planned_disagreed);
         total.rewritten.extend(report.rewritten);
+        total.values += report.values;
+        total.values_agreed += report.values_agreed;
+        total.values_agreed_ssr += report.values_agreed_ssr;
+        total.values_unknown += report.values_unknown;
+        total.values_disagreed.extend(report.values_disagreed);
+        total.values_unanswered.extend(report.values_unanswered);
+        total.values_generated += report.values_generated;
     }
     total
 }
@@ -181,9 +213,21 @@ fn compare_input(
             filename: Some(input.filename.clone()),
             ..clone(options)
         };
-        let (_, decisions) = solid_legacy::capture_classification(|| {
-            solid_legacy::transform(input.source.clone(), Some(options))
+        let ((_, decisions), lookups) = solid_legacy::capture_static_values(|| {
+            solid_legacy::capture_classification(|| {
+                solid_legacy::transform(input.source.clone(), Some(options))
+            })
         });
+        let collect_at = match *mode {
+            "dom" | "dom-hydratable" | "dom/static-marker" => Some(CollectAt::StatementEnd),
+            "ssr" | "ssr-hydratable" => Some(CollectAt::StatementStart),
+            _ => None,
+        };
+        if let Some(collect_at) = collect_at {
+            compare_values(
+                input, mode, &module, marker, collect_at, &index, lookups, report,
+            );
+        }
         for ((start, end, check_tags), legacy, kind) in decisions {
             report.questions += 1;
             let nodes = index.0.get(&(start, end));
@@ -497,4 +541,122 @@ fn clone(options: &TransformOptions) -> TransformOptions {
         }),
         ..Default::default()
     }
+}
+
+/// Checks each static value legacy read at an identifier against the static-values fact computed
+/// with the mode's timing.
+#[allow(clippy::too_many_arguments)]
+fn compare_values(
+    input: &Input,
+    mode: &'static str,
+    module: &solid_syntax::Module<'_>,
+    marker: &str,
+    collect_at: CollectAt,
+    index: &SpanIndex,
+    lookups: Vec<((u32, u32), StaticLookup)>,
+    report: &mut FactReport,
+) {
+    if lookups.is_empty() {
+        return;
+    }
+    let built_ins = solid_compile::DEFAULT_BUILT_INS;
+    let facts = analyze(
+        module,
+        Needs::JSX | Needs::STATIC_VALUES | Needs::SHOW,
+        &Options {
+            static_marker: marker,
+            built_ins: &built_ins,
+            lower_show: Some("@solidjs/web"),
+            collect_at,
+            ..Options::default()
+        },
+    );
+    let values = facts.static_values();
+    // Legacy also evaluates initializers as it learns their bindings; only reads inside JSX are
+    // the transform's.
+    let roots = jsx_spans(&module.program);
+    let in_jsx = |span: (u32, u32)| {
+        let after = roots.partition_point(|&(start, _)| start <= span.0);
+        after > 0 && span.1 <= roots[after - 1].1
+    };
+    for (span, lookup) in lookups {
+        if !in_jsx(span) {
+            continue;
+        }
+        report.values += 1;
+        // An identifier legacy generated (spanned like the node it stands for) is no reference
+        // in the source.
+        let Some(reference) = index.0.get(&span).and_then(|nodes| {
+            nodes
+                .iter()
+                .find(|(_, kind)| *kind == AstType::IdentifierReference)
+        }) else {
+            report.values_generated += 1;
+            continue;
+        };
+        let visible = values.get(reference.0);
+        let mismatch = |new: String| ValueMismatch {
+            mode,
+            input: input.path.display().to_string(),
+            span,
+            legacy: format!("{lookup:?}"),
+            new,
+            text: input
+                .source
+                .get(span.0 as usize..span.1 as usize)
+                .unwrap_or("")
+                .to_owned(),
+        };
+        let Some(visible) = visible else {
+            report.values_unanswered.push(mismatch("none".into()));
+            continue;
+        };
+        if *visible == solid_semantic::Visible::Unknown {
+            report.values_unknown += 1;
+            continue;
+        }
+        let agrees = match &lookup {
+            StaticLookup::Value(legacy) => {
+                let new = visible.value();
+                match (legacy, new) {
+                    (None, None) => true,
+                    (Some(StaticAnswer::String(a)), Some(StaticValue::String(b))) => a == b,
+                    (Some(StaticAnswer::Number(a)), Some(StaticValue::Number(b))) => {
+                        a.to_bits() == b.to_bits()
+                    }
+                    _ => false,
+                }
+            }
+            StaticLookup::Flag(legacy) => *legacy == visible.flag(),
+        };
+        if agrees {
+            report.values_agreed += 1;
+            if collect_at == CollectAt::StatementStart {
+                report.values_agreed_ssr += 1;
+            }
+        } else {
+            report.values_disagreed.push(mismatch(format!(
+                "{:?} {:?}",
+                visible.value(),
+                visible.flag()
+            )));
+        }
+    }
+}
+
+/// The spans of the outermost JSX elements and fragments, sorted.
+fn jsx_spans(program: &oxc_ast::ast::Program<'_>) -> Vec<(u32, u32)> {
+    struct Roots(Vec<(u32, u32)>);
+    impl<'a> Visit<'a> for Roots {
+        fn visit_jsx_element(&mut self, element: &oxc_ast::ast::JSXElement<'a>) {
+            self.0.push((element.span.start, element.span.end));
+        }
+        fn visit_jsx_fragment(&mut self, fragment: &oxc_ast::ast::JSXFragment<'a>) {
+            self.0.push((fragment.span.start, fragment.span.end));
+        }
+    }
+    let mut roots = Roots(Vec::new());
+    roots.visit_program(program);
+    roots.0.sort_unstable();
+    roots.0
 }

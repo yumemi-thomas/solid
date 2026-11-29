@@ -158,7 +158,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         }
         let tag = element.tag.as_str();
         let element_id = self.names.fresh("_el$");
-        let wrapper = xml_wrapper(element);
+        let wrapper = solid_html::xml_wrapper(tag, element.xmlns.as_deref());
         let skip_xmlns = wrapper.is_some() || tag == "svg" || tag == "math";
         let mut template = TemplateHtml::open(tag);
         let placeholder =
@@ -1092,22 +1092,6 @@ fn leading_line_break(tag: &str, children: &[PlanNode]) -> usize {
         html == "\n"
     };
     if line_break { count } else { 0 }
-}
-
-/// The owner tag a template-root SVG or MathML element is parsed under, by tag or `xmlns`.
-fn xml_wrapper(element: &Element) -> Option<&'static str> {
-    let tag = element.tag.as_str();
-    if tag == "svg" || tag == "math" {
-        return None;
-    }
-    let xmlns = element.xmlns.as_deref();
-    if is_svg_element(tag) || xmlns == Some("http://www.w3.org/2000/svg") {
-        return Some("svg");
-    }
-    if is_mathml_element(tag) || xmlns == Some("http://www.w3.org/1998/Math/MathML") {
-        return Some("math");
-    }
-    None
 }
 
 /// Whether the template must be cloned with `importNode`: a custom element, customized

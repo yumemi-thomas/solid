@@ -1,0 +1,12 @@
+[package]
+name = "solid_html"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "HTML knowledge the string-template output modes share: elements, stateful properties, escaping and markup validation."
+
+[dependencies]
+html5ever = "0.39.0"
+markup5ever_rcdom = "0.39.0"
+solid_kernel.workspace = true

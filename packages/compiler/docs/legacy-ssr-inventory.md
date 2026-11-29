@@ -168,10 +168,14 @@ These are what `solid_plan::traverse` must do differently for SSR:
 4. **Class property arrows lower eagerly.** SSR's `lower_class_field_value` (4064-4130) visits
    **any** expression body of a class property arrow at the field. It pushes an `Arrow` frame and
    a `Collector` var scope, and builds the body as `{ const _self$ = this; var …; return expr; }`.
-   DOM lowers only an element body there and leaves the rest to the deferred walk after the class
-   (statements.rs:339-438; `traverse::class_field`, order.rs:949-967,
-   `Plans::deferred_class_arrows`). A block-bodied class property arrow is not visited at the
-   field in either mode.
+   It does so for **every** such arrow, JSX or not, whenever the module is compiled:
+   `class A { f = () => 1 }` prints `f = () => { return 1; };`. Its parameters are not visited
+   there; the deferred walk after the class reaches them, since the arrow is never marked
+   processed. DOM lowers only an element body there and leaves the rest to the deferred walk
+   after the class (statements.rs:339-438; `traverse::class_field`,
+   `Plans::deferred_class_arrows`). A block-bodied class property arrow is visited at the field
+   by the DOM (the generic `value =>` arm), but **not** by SSR, whose deferred walk after the
+   class lowers it (`Plans::block_class_arrows`).
 
 The order inside the replacement also needs care. The deferred walk sees declarations in
 `template.declarations` order, followed by `post_declarations` (stateful attributes, moved to the
@@ -550,8 +554,11 @@ declarations, a subset of those. Using the DOM rule in SSR can therefore only ad
 answers, and so fallbacks. It never gives a wrong fold. A mode-specific rule would recover a few
 fragment cases.
 
-`solid-diff --facts` compares SSR-mode classification (facts.rs:27-28). I found no corpus check
-of `StatementStart` static values against legacy SSR, only the unit test.
+`solid-diff --facts` compares SSR-mode classification (facts.rs:27-28), and now also every static
+value legacy reads at a source identifier inside JSX, recorded behind legacy's `trace` feature
+(`capture_static_values`), against the fact computed with the mode's timing: `StatementEnd` for
+the DOM modes, `StatementStart` for SSR. On the corpus: 27,130 reads, 0 disagreements, 37
+answered `Unknown` (refusals); 5,806 of the agreed reads are SSR's.
 
 ## 9. Reuse map
 
@@ -604,9 +611,12 @@ of `StatementStart` static values against legacy SSR, only the unit test.
 | option value folds                                                                   | `static_jsx_expression` (string or number only), not confident folding (3276-3288)                                                  | `Element::option_value: Option<Option<StaticValue>>`, or the emitter calls `static_jsx_expression` through the plan's `Lookup`.                                                     |
 | static values are `CollectAt::StatementEnd`                                          | `StatementStart`, so the plans differ per mode                                                                                      | Already in the fact; `solid_compile` passes it. This also affects the open "Client/SSR sharing" question in DESIGN.md: parse and classification can be shared, static values and plans cannot. |
 
-**Shared helpers that live in `solid_emit_dom` today.** The crate table forbids
-`solid_emit_ssr → solid_emit_dom`, so these must move down, to `solid_plan` (or a small
-`solid_html` module under it):
+**Shared helpers that lived in `solid_emit_dom`.** The crate table forbids
+`solid_emit_ssr → solid_emit_dom`, so these moved down, to the crate `solid_html` (a row of its
+own above `solid_plan`, which uses it too; done, see DESIGN.md): the validator and its compile
+error, escaping, value normalization, element lists and the template wrapper (`xml_wrapper(tag,
+xmlns)`), `dom_with_state` and `is_void_element` (from `solid_plan::dom`), and the special case
+and dedupe, generic over each mode's attribute type (`NamedAttribute`) with a `server` flag:
 
 - `validate::is_invalid_markup` (the html5ever port);
 - `html::{escape_text_value, escape_attribute, normalize_attribute_value, is_child_property}`;

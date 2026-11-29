@@ -56,6 +56,45 @@ pub use node_adapter::*;
 ///
 /// Each decision also gives the node type of the expression asked about, which tells a question
 /// about a node a rewrite produced apart from one about the source.
+/// Runs `run` and returns every static value a transform read at an identifier: its span, and
+/// the string or number (`Value`) or boolean (`Flag`) the binding it saw held.
+#[cfg(feature = "trace")]
+#[allow(clippy::type_complexity)]
+pub fn capture_static_values<T>(run: impl FnOnce() -> T) -> (T, Vec<((u32, u32), StaticLookup)>) {
+    let (result, lookups) = shared::bindings::trace::capture(run);
+    let lookups = lookups
+        .into_iter()
+        .map(|(span, lookup)| {
+            let lookup = match lookup {
+                shared::bindings::trace::Lookup::Value(value) => {
+                    StaticLookup::Value(value.map(|value| match value {
+                        shared::utils::StaticValue::String(text) => StaticAnswer::String(text),
+                        shared::utils::StaticValue::Number(number) => StaticAnswer::Number(number),
+                    }))
+                }
+                shared::bindings::trace::Lookup::Flag(flag) => StaticLookup::Flag(flag),
+            };
+            (span, lookup)
+        })
+        .collect();
+    (result, lookups)
+}
+
+/// A static value read at an identifier ([`capture_static_values`]).
+#[cfg(feature = "trace")]
+#[derive(Clone, Debug, PartialEq)]
+pub enum StaticLookup {
+    Value(Option<StaticAnswer>),
+    Flag(Option<bool>),
+}
+
+#[cfg(feature = "trace")]
+#[derive(Clone, Debug, PartialEq)]
+pub enum StaticAnswer {
+    String(String),
+    Number(f64),
+}
+
 #[cfg(feature = "trace")]
 #[allow(clippy::type_complexity)]
 pub fn capture_classification<T>(

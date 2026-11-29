@@ -13,7 +13,7 @@ use crate::{
     AttrValue, Declaration, DeclarationInit, DomEmitter, EffectCall, EffectSlot, EventCall,
     EventForm, Label, Operation, RefCall, Refusal, SpreadCall, Walk, WriteCall, WriteShape,
 };
-pub(crate) use solid_plan::dom::{State, dom_with_state};
+pub(crate) use solid_html::{State, dom_with_state};
 
 /// An attribute value as the DOM attribute planning moves it around.
 enum PlanValue<'p> {
@@ -146,8 +146,11 @@ impl DomEmitter<'_> {
                 marked,
             });
         }
-        special_case_properties(&element.tag, &mut plans, element.span)?;
-        dedupe(&mut plans);
+        // A literal textarea value becomes its content, which is unsupported.
+        if solid_html::special_case_properties(&element.tag, &mut plans, false).is_some() {
+            return Err(Unsupported::new(element.span, "textarea value").into());
+        }
+        solid_html::dedupe(&mut plans);
         let styled = plans.iter().any(|plan| plan.key == "style");
         if styled && !self.options.inline_styles {
             wrap_styles_for_no_inline(&mut plans);
@@ -880,40 +883,17 @@ fn is_delegated_event(name: &str) -> bool {
     )
 }
 
-/// The special case for stateful properties (`input.value`, `video.muted`, ...): a literal
-/// default stays an attribute, renamed from its `default` form; anything else becomes a `prop:`
-/// write. A literal textarea value becomes its content, which is unsupported.
-fn special_case_properties(
-    tag: &str,
-    plans: &mut [PlannedAttribute<'_>],
-    span: Span,
-) -> Result<(), Refusal> {
-    let is = |name: &str| tag.eq_ignore_ascii_case(name);
-    let textarea = is("textarea");
-    let properties: &[&str] = if is("input") {
-        &["value", "defaultValue", "checked", "defaultChecked"]
-    } else if is("select") {
-        &["value"]
-    } else if is("option") {
-        &["value", "selected", "defaultSelected"]
-    } else if textarea {
-        &["value", "defaultValue"]
-    } else if is("video") || is("audio") {
-        &["muted", "defaultMuted"]
-    } else {
-        return Ok(());
-    };
-    let present: Vec<(&str, usize)> = properties
-        .iter()
-        .filter_map(|property| {
-            plans
-                .iter()
-                .position(|plan| plan.key == *property)
-                .map(|index| (*property, index))
-        })
-        .collect();
-    for &(property, index) in &present {
-        let (literal, null) = match &plans[index].value {
+impl solid_html::NamedAttribute for PlannedAttribute<'_> {
+    fn key(&self) -> &str {
+        &self.key
+    }
+
+    fn set_key(&mut self, key: String) {
+        self.key = key;
+    }
+
+    fn literal(&self) -> solid_html::Literal {
+        let (literal, null) = match &self.value {
             PlanValue::None | PlanValue::Literal(_) | PlanValue::Folded(..) => (true, false),
             PlanValue::Slot(AttrSlot::Write { null, .. }) => (*null, *null),
             PlanValue::Slot(_)
@@ -921,36 +901,8 @@ fn special_case_properties(
             | PlanValue::Part { .. }
             | PlanValue::NoInline(_) => (false, false),
         };
-        let default_key = format!("default{}{}", property[..1].to_uppercase(), &property[1..]);
-        let is_default =
-            property.contains("default") || !present.iter().any(|(other, _)| *other == default_key);
-        let attribute = property.replace("default", "").to_lowercase();
-        if is_default && textarea && attribute == "value" && !null && literal {
-            return Err(Unsupported::new(span, "textarea value").into());
-        }
-        if is_default && literal {
-            if property != attribute {
-                plans[index].key = attribute;
-            }
-        } else {
-            plans[index].key = format!("prop:{property}");
-        }
+        solid_html::Literal { literal, null }
     }
-    Ok(())
-}
-
-/// The last attribute of a name wins (`ref` may repeat).
-fn dedupe(plans: &mut Vec<PlannedAttribute<'_>>) {
-    let mut seen: Vec<String> = Vec::new();
-    let mut kept = Vec::with_capacity(plans.len());
-    for plan in plans.drain(..).rev() {
-        if plan.key == "ref" || !seen.contains(&plan.key) {
-            seen.push(plan.key.clone());
-            kept.push(plan);
-        }
-    }
-    kept.reverse();
-    *plans = kept;
 }
 
 /// `inlineStyles: false`: every `style` value is wrapped in an arrow called in place, so the

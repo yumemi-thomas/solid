@@ -473,7 +473,7 @@ impl Builder<'_, '_> {
                     let local = identifier.name.as_str();
                     if matches!(local, "textContent" | "innerHTML" | "innerText")
                         || (tag == "select" && local == "value" && attribute.value.is_some())
-                        || crate::dom::stateful_beside_default(&tag, local, |other| {
+                        || solid_html::stateful_beside_default(&tag, local, |other| {
                             has_attribute(&opening.attributes, other)
                         })
                     {
@@ -565,7 +565,7 @@ impl Builder<'_, '_> {
         }
         let promoted = match children_attribute {
             Some(attribute)
-                if element.children.is_empty() && !crate::dom::is_void_element(&tag) =>
+                if element.children.is_empty() && !solid_html::is_void_element(&tag) =>
             {
                 Some(self.children_attribute(attribute)?)
             }
@@ -1606,9 +1606,16 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
         let site = match value {
             Expression::JSXElement(element) => Some((element.node_id(), false)),
             Expression::JSXFragment(fragment) => Some((fragment.node_id(), false)),
-            // Any other expression body (a fragment included) is left for the deferred walk
-            // after the class statement, which lowers its roots in place.
-            Expression::ArrowFunctionExpression(arrow) if arrow.is_expression() => {
+            // SSR leaves a block body for the deferred walk after the class statement.
+            Expression::ArrowFunctionExpression(arrow) if !arrow.is_expression() => {
+                if contains_jsx(|find| find.visit_arrow_function_expression(arrow)) {
+                    self.plans.block_class_arrows = true;
+                }
+                None
+            }
+            // The DOM leaves any other expression body (a fragment included) for the deferred
+            // walk after the class statement, which lowers its roots in place.
+            Expression::ArrowFunctionExpression(arrow) => {
                 if let Some(Expression::JSXFragment(fragment)) = arrow.get_expression() {
                     self.class_arrow_fragments.insert(fragment.node_id());
                 }

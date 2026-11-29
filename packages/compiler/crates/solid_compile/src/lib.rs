@@ -5,10 +5,12 @@
 
 use oxc_allocator::Allocator;
 pub use solid_emit_dom::DomOptions;
+pub use solid_emit_ssr::SsrOptions;
 pub use solid_kernel::location;
 pub use solid_kernel::{Diagnostic, Severity};
 use solid_kernel::{Diagnostics, Document, SourceType};
 pub use solid_passes::Bundler;
+pub use solid_passes::Generate;
 use solid_passes::{Jsx, Lazy, Pass, PassCx, Refresh, RuntimeImport, ServerFns, SourceNames};
 pub use solid_passes::{ServerFunction, ServerFunctions};
 use solid_plan::PlanOptions;
@@ -306,7 +308,8 @@ pub struct TransformOptions<'o> {
     /// Rewrite `<Show>` before the transform (`lowerShow`; it takes effect with
     /// `wrapConditionals` and a memo wrapper).
     pub lower_show: bool,
-    pub dom: DomOptions<'o>,
+    /// The output mode and its options.
+    pub generate: Generate<'o>,
 }
 
 /// The control-flow components imported from the runtime by default (`builtIns`).
@@ -328,7 +331,7 @@ pub enum Transformed {
     Unsupported(Unsupported),
 }
 
-/// The JSX transform to DOM output (`transform` with `generate: "dom"`), for the modules the
+/// The JSX transform (`transform` with `generate: "dom"` or `"ssr"`), for the modules the
 /// rebuild implements. A parse error is the compile error the parser reports; a configuration
 /// failure (an unknown extension) is [`Transformed::Unsupported`], whose message legacy owns.
 pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transformed, Diagnostic> {
@@ -353,25 +356,42 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
     {
         return Ok(Transformed::Output(Output::source(source)));
     }
+    // The mode's options the plan reads, and when the transform learns a statement's bindings:
+    // the DOM after the statement, SSR before it.
+    let (wrap_conditionals, memo_wrapper, module_name, collect_at) = match &options.generate {
+        Generate::Dom(dom) => (
+            dom.wrap_conditionals,
+            dom.memo_wrapper,
+            dom.module_name,
+            CollectAt::StatementEnd,
+        ),
+        Generate::Ssr(ssr) => (
+            ssr.wrap_conditionals,
+            ssr.memo_wrapper,
+            ssr.module_name,
+            CollectAt::StatementStart,
+        ),
+    };
     let plan_options = PlanOptions {
-        wrap_conditionals: options.dom.wrap_conditionals,
+        wrap_conditionals,
         built_ins: options.built_ins,
-        lower_show: (options.lower_show
-            && options.dom.wrap_conditionals
-            && options.dom.memo_wrapper.is_some())
-        .then_some(options.dom.module_name),
+        lower_show: (options.lower_show && wrap_conditionals && memo_wrapper.is_some())
+            .then_some(module_name),
     };
     // Refuse before analysis what the plan would refuse on syntax alone.
     if let Err(unsupported) = solid_plan::precheck(&module, &plan_options) {
         return Ok(Transformed::Unsupported(unsupported));
     }
     let jsx = Jsx {
-        dom: DomOptions { ..options.dom },
+        generate: match &options.generate {
+            Generate::Dom(dom) => Generate::Dom(DomOptions { ..*dom }),
+            Generate::Ssr(ssr) => Generate::Ssr(SsrOptions { ..*ssr }),
+        },
     };
     let built_ins: Vec<&str> = options.built_ins.iter().map(String::as_str).collect();
     let analysis = Options {
         static_marker: options.static_marker,
-        collect_at: CollectAt::StatementEnd,
+        collect_at,
         built_ins: &built_ins,
         lower_show: plan_options.lower_show,
         ..Options::default()

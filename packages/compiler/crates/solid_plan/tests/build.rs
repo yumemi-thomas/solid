@@ -2,8 +2,8 @@ use oxc_allocator::Allocator;
 use solid_kernel::Document;
 use solid_plan::{
     AttrSlot, Callee, ComponentChild, ComponentRef, Confident, EmitOrder, FragmentChild, Hole,
-    InlineValue, Lower, Out, PlanNode, PlanOptions, Plans, PropEntry, PropForm, RootKey, RootSite,
-    Shape, Stmt, Unsupported, build, traverse,
+    InlineValue, Lower, Mode, Out, PlanNode, PlanOptions, Plans, PropEntry, PropForm, RootKey,
+    RootSite, Shape, Stmt, Unsupported, build, traverse,
 };
 use solid_semantic::{Needs, Options, StaticValue, analyze};
 
@@ -83,7 +83,8 @@ impl Lower for Holes<'_> {
 fn lowered_tags(source: &str) -> Vec<String> {
     with_plans(source, None, |program, plans| {
         let plans = plans.unwrap();
-        let EmitOrder { roots: order, .. } = traverse(program, &plans, &mut Holes(&plans)).unwrap();
+        let EmitOrder { roots: order, .. } =
+            traverse(program, &plans, &mut Holes(&plans), Mode::Dom).unwrap();
         order
             .iter()
             .map(|key| match &plans.root(*key).node {
@@ -481,7 +482,7 @@ fn a_root_whose_output_drops_its_source_is_unsupported() {
         None,
         |program, plans| {
             let plans = plans.unwrap();
-            let error = traverse(program, &plans, &mut Holes(&plans)).unwrap_err();
+            let error = traverse(program, &plans, &mut Holes(&plans), Mode::Dom).unwrap_err();
             assert_eq!(error.reason, "JSX dropped from the output");
         },
     );

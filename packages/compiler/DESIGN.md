@@ -40,6 +40,7 @@ above it in this table, never on a sibling in its own row. `tests/structure.rs` 
 | Crate                                                      | Knows                                        | Depends on                     |
 | ---------------------------------------------------------- | -------------------------------------------- | ------------------------------ |
 | `solid_kernel`                                             | documents, spans, diagnostics, names, output | oxc_span, oxc_allocator        |
+| `solid_html`                                               | HTML: elements, stateful properties, escaping, markup validation | kernel, html5ever |
 | `solid_syntax`                                             | parsing TSX/JSX and TSRX into one tree       | kernel, oxc*parser, tsrx*\*    |
 | `solid_semantic`                                           | facts about the untouched tree               | kernel, syntax, oxc_semantic   |
 | `solid_plan`                                               | the mode-neutral `RenderPlan`                | kernel, syntax, semantic       |
@@ -47,6 +48,14 @@ above it in this table, never on a sibling in its own row. `tests/structure.rs` 
 | `solid_passes`                                             | lazy, refresh, server functions, DCE, jsx    | everything above               |
 | `solid_compile`                                            | the pipeline and its options                 | everything above               |
 | `solid_node`, `solid_wasm`, `solid_dev`                    | hosts: decode options, call the pipeline     | compile                        |
+
+`solid_html` holds what the plan and the string-writing emitters (DOM templates, SSR strings)
+know about HTML without reading the tree: void, SVG and MathML elements and the template wrapper
+they need, stateful DOM properties, text and attribute escaping, Babel's special case for
+stateful properties and the attribute dedupe after it (generic over each mode's attribute type,
+`NamedAttribute`), and the `validate` port of `isInvalidMarkup` with its compile error. Moving
+them out of `solid_emit_dom` is what lets `solid_emit_ssr` use them without depending on a
+sibling.
 
 The published npm package keeps its name and its exports; `solid_node` builds the same
 `.node` binary that `solidjs-compiler` builds today.
@@ -279,7 +288,12 @@ that name. The fact therefore answers "the static value visible at this referenc
 mode", computed on the untouched tree. A nested root is lowered later than its source position,
 possibly at the end of a list whose later statements were learned by then; its identifiers get
 the source-order answer unless a binding of that name is learned later in such a list, which
-answers `Unknown`.
+answers `Unknown`. `solid_compile` asks for the DOM's timing (`CollectAt::StatementEnd`) or
+SSR's (`StatementStart`), so plans differ per mode: parse and classification could be shared by
+a client and a server compile of one file, static values and plans cannot. `solid-diff --facts`
+checks the fact against every static value legacy reads at a source identifier inside JSX in the
+DOM and SSR modes (recorded behind legacy's `trace` feature): 0 disagreements; the reads the
+fact answers `Unknown` are refusals.
 
 **Object attribute values** (as built) are planned property by property (`ObjectValue`: each
 key as the splitters read it, the value's compile-time evaluation, the literal Babel folds it
@@ -372,6 +386,14 @@ one shared `Names` and `Imports`; only then does the `jsx` pass splice, a nested
 the expression holding it is moved into its parent's output. Errors are reported in that order
 too. The shape is written next to the builder that writes the code (`emit_dom/shape.rs` and
 `build.rs`), and the two must agree; `solid-diff` and its nested-root probes check that they do.
+
+`traverse` takes the output mode (`solid_plan::Mode`), because the SSR transform walks
+differently in two places. A root's setup in an expression is not an arrow called in place but
+the assignments of a sequence before its value (`(_v$ = init, _$ssr(_tmpl$, _v$))`), its names
+declared bare elsewhere; and a class property arrow's expression body is lowered at the field,
+whatever it is (its parameters never), while a block body waits for the deferred walk after the
+class (`Plans::block_class_arrows`, against the DOM's `deferred_class_arrows`). A JSX root in a
+generated `var` stays refused in both modes until an SSR shape has one.
 
 ## Passes
 

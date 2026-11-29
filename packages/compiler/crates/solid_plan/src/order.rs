@@ -120,15 +120,40 @@ pub struct Shape {
 }
 
 impl Shape {
-    /// In an expression the setup moves into an arrow called in place.
-    fn in_place(self) -> Out {
+    /// In an expression the setup moves into an arrow called in place (DOM), or becomes the
+    /// assignments of a sequence ahead of the value, its names declared elsewhere (SSR).
+    fn in_place(self, mode: Mode) -> Out {
         if self.setup.is_empty() {
             return self.value;
         }
-        let mut statements = self.setup;
-        statements.push(Stmt::Return(self.value));
-        Out::Function(Body::Statements(statements))
+        match mode {
+            Mode::Dom => {
+                let mut statements = self.setup;
+                statements.push(Stmt::Return(self.value));
+                Out::Function(Body::Statements(statements))
+            }
+            Mode::Ssr => {
+                let mut items: Vec<Out> = self
+                    .setup
+                    .into_iter()
+                    .map(|statement| match statement {
+                        Stmt::Return(out) | Stmt::Var(out) | Stmt::Expression(out) => out,
+                    })
+                    .collect();
+                items.push(self.value);
+                Out::Seq(items)
+            }
+        }
     }
+}
+
+/// How the output mode's transform walks differ (`ssr/transform.rs` against `dom/`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Dom,
+    /// A root's setup in an expression is a sequence of assignments, not an arrow called in
+    /// place; a class property arrow's expression body is lowered at the field, whatever it is.
+    Ssr,
 }
 
 /// Lays out roots as the traversal reaches them.
@@ -184,20 +209,26 @@ enum Frame {
     Generated,
 }
 
-/// Replays legacy's walks over `program`, lowering every root of `plans` with `lower` in the
-/// order legacy lowers them.
+/// Replays legacy's walks over `program` for the output `mode`, lowering every root of `plans`
+/// with `lower` in the order legacy lowers them.
 pub fn traverse<L: Lower>(
     program: &Program<'_>,
     plans: &Plans,
     lower: &mut L,
+    mode: Mode,
 ) -> Result<EmitOrder, L::Error> {
     // With no root inside another, the transform walk lowers every root, in document order,
     // and the deferred walks find nothing (the plan refuses JSX where the transform walk does
-    // not reach it, except a class property arrow's body); a `this` capture needs the walk's
+    // not reach it, except a class property arrow's body, which the DOM lowers after its class
+    // and SSR at the field, skipping the arrow's parameters); a `this` capture needs the walk's
     // functions.
+    let out_of_order = match mode {
+        Mode::Dom => plans.deferred_class_arrows,
+        Mode::Ssr => plans.block_class_arrows,
+    };
     if plans.roots.len() == plans.top_level.len()
         && plans.this_capturers.is_empty()
-        && !plans.deferred_class_arrows
+        && !out_of_order
     {
         for &key in &plans.top_level {
             lower.lower(key, false)?;
@@ -215,6 +246,7 @@ pub fn traverse<L: Lower>(
     spans.sort_unstable();
     let mut state = State {
         plans,
+        mode,
         pending_roots: plans
             .roots
             .keys()
@@ -442,6 +474,7 @@ fn children_containers<'r, 'a>(
 
 struct State<'p, 'l, L: Lower> {
     plans: &'p Plans,
+    mode: Mode,
     /// The spans of every root, sorted.
     spans: Vec<(u32, u32)>,
     /// The roots not lowered yet, by span (a lowered `<Show>`'s consequent has its element's).
@@ -603,7 +636,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             },
             Placement::InPlace => Lowered {
                 setup: Vec::new(),
-                value: shape.in_place(),
+                value: shape.in_place(self.mode),
             },
             Placement::ArrowBody => {
                 let mut body = shape.setup;
@@ -945,10 +978,24 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
     }
 
     /// A class property's value (`lower_class_field_value`): a root lowers in place, an arrow's
-    /// root body with its setup in the arrow's body; anything else is walked.
+    /// root body with its setup in the arrow's body; anything else is walked. SSR walks any
+    /// expression body of an arrow there, as the arrow's body, and never its parameters; a
+    /// block body it leaves for the deferred walk.
     fn class_field(&mut self, value: &Expression<'_>) {
         if let Some(jsx) = Jsx::of(value) {
             self.lower_root(jsx, Placement::InPlace);
+            return;
+        }
+        if let Expression::ArrowFunctionExpression(arrow) = value
+            && self.mode == Mode::Ssr
+        {
+            // A block body waits for the deferred walk after the class.
+            if let Some(body) = arrow.get_expression() {
+                let entry = self.enter_function(Frame::Function);
+                self.walk_expression(body, false);
+                self.leave_function(entry, Some(arrow.node_id()), arrow.span);
+                self.marked.insert(FunctionKey::Source(arrow.node_id()));
+            }
             return;
         }
         if let Expression::ArrowFunctionExpression(arrow) = value

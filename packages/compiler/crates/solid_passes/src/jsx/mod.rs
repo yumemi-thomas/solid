@@ -1,0 +1,53 @@
+//! The JSX pass: lowers every JSX root to the output mode's code.
+//!
+//! Every decision was made before this pass runs: the plans (`solid_plan::build`) on the
+//! untouched tree, and the emitter's layout, computed here in the order legacy lowers roots
+//! ([`solid_plan::traverse`]) with one shared `Names` and `Imports` before anything changes.
+//! Only then are the roots built and spliced into the tree, each at its site (a nested root
+//! when the expression holding it is moved into its parent's output), and the helper imports
+//! and template declarations prepended.
+//!
+//! If the emitter refuses a module, nothing changes: the pass records why in
+//! [`PassCx::unsupported`] (or reports the compile error) and returns.
+
+use solid_emit_dom::DomOptions;
+use solid_emit_ssr::SsrOptions;
+use solid_semantic::Needs;
+use solid_syntax::Module;
+
+use crate::{Pass, PassCx};
+
+mod dom;
+mod ssr;
+
+/// The output mode, with its options.
+pub enum Generate<'o> {
+    Dom(DomOptions<'o>),
+    Ssr(SsrOptions<'o>),
+}
+
+pub struct Jsx<'o> {
+    pub generate: Generate<'o>,
+}
+
+impl Pass for Jsx<'_> {
+    fn name(&self) -> &'static str {
+        "jsx"
+    }
+
+    fn needs(&self) -> Needs {
+        Needs::JSX
+            | Needs::STATIC_VALUES
+            | Needs::TAKEN_NAMES
+            | Needs::BUILTIN_SHADOWING
+            | Needs::SHOW
+            | Needs::PLANS
+    }
+
+    fn run<'a>(&self, module: &mut Module<'a>, cx: &mut PassCx<'a, '_>) {
+        match &self.generate {
+            Generate::Dom(options) => dom::run(options, module, cx),
+            Generate::Ssr(options) => ssr::run(options, module, cx),
+        }
+    }
+}

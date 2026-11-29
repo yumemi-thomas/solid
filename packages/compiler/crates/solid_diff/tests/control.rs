@@ -535,10 +535,11 @@ fn rebuilt_transform_falls_back_per_module() {
 }
 
 /// The syntactic precheck only refuses what the plan builder refuses: on every input it rejects,
-/// building the plans after a full analysis is unsupported too.
+/// building the plans after a full analysis is unsupported too, with the DOM's facts and with
+/// SSR's.
 #[test]
 fn precheck_refuses_only_what_the_builder_refuses() {
-    use solid_semantic::{Needs, Options};
+    use solid_semantic::{CollectAt, Needs, Options};
     let inputs = solid_diff::inputs::discover();
     let built_ins = solid_compile::default_built_ins();
     let options = solid_plan::PlanOptions {
@@ -558,20 +559,24 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         }
         refused += 1;
         let built_ins = solid_compile::DEFAULT_BUILT_INS;
-        let facts = solid_semantic::analyze(
-            &module,
-            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
-            &Options {
-                built_ins: &built_ins,
-                lower_show: Some("@solidjs/web"),
-                ..Options::default()
-            },
-        );
-        assert!(
-            solid_plan::build(&module, &facts, &options).is_err(),
-            "precheck refused {:?}, the builder did not",
-            input.path
-        );
+        // The DOM's static-value timing and SSR's.
+        for collect_at in [CollectAt::StatementEnd, CollectAt::StatementStart] {
+            let facts = solid_semantic::analyze(
+                &module,
+                Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
+                &Options {
+                    built_ins: &built_ins,
+                    lower_show: Some("@solidjs/web"),
+                    collect_at,
+                    ..Options::default()
+                },
+            );
+            assert!(
+                solid_plan::build(&module, &facts, &options).is_err(),
+                "precheck refused {:?}, the builder did not ({collect_at:?})",
+                input.path
+            );
+        }
     }
     eprintln!("precheck refused {refused}");
     // The floor falls as the builder learns what the precheck used to refuse; it only keeps

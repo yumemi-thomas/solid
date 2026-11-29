@@ -40,7 +40,6 @@ mod component;
 mod html;
 mod lower;
 mod shape;
-mod validate;
 
 pub use build::{
     Built, Nested, Sources, build_delegate_events, build_node, build_prelude, const_this, iife,
@@ -539,7 +538,7 @@ impl<'o> DomEmitter<'o> {
             source,
             layout: Layout::default(),
         };
-        let order = solid_plan::traverse(program, plans, &mut lowering)?;
+        let order = solid_plan::traverse(program, plans, &mut lowering, solid_plan::Mode::Dom)?;
         let mut layout = lowering.layout;
         if !order.captures.is_empty() {
             let names: FxHashMap<RootKey, &str> = order
@@ -561,19 +560,10 @@ impl<'o> DomEmitter<'o> {
         }
         if self.options.validate {
             for template in &layout.templates {
-                if let Some(invalid) = validate::is_invalid_markup(&template.closed) {
-                    let (line, column) = line_and_column(source, template.span.start);
-                    return Err(Refusal::Error(Diagnostic::error(
-                        "solid/invalid-markup",
-                        template.span,
-                        format!(
-                            "The HTML provided is malformed and will yield unexpected output when evaluated by a browser. ({line}:{column})\n\
-                             User HTML:\n {}\n\
-                             Browser HTML:\n {}\n\
-                             Original HTML:\n {}",
-                            invalid.html, invalid.browser, template.closed
-                        ),
-                    )));
+                if let Some(error) =
+                    solid_html::validate::markup_error(source, template.span, &template.closed)
+                {
+                    return Err(Refusal::Error(error));
                 }
             }
         }
@@ -640,43 +630,4 @@ pub(crate) fn register(
         span,
     });
     name
-}
-
-/// 1-based line and 1-based UTF-16 column of a byte offset.
-fn line_and_column(source: &str, offset: u32) -> (usize, usize) {
-    let offset = (offset as usize).min(source.len());
-    let mut line = 1;
-    let mut line_start = 0;
-    let mut chars = source[..offset].char_indices().peekable();
-    while let Some((position, ch)) = chars.next() {
-        let next = match ch {
-            '\r' => {
-                if chars.peek().is_some_and(|(_, next)| *next == '\n') {
-                    let (next_position, next) = chars.next().expect("peeked line feed");
-                    next_position + next.len_utf8()
-                } else {
-                    position + ch.len_utf8()
-                }
-            }
-            '\n' | '\u{2028}' | '\u{2029}' => position + ch.len_utf8(),
-            _ => continue,
-        };
-        line += 1;
-        line_start = next;
-    }
-    let column = source[line_start..offset].encode_utf16().count();
-    (line, column + 1)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::line_and_column;
-
-    #[test]
-    fn locations_count_utf16_columns_from_one() {
-        assert_eq!(line_and_column("é🚀\nab", 8), (2, 2));
-        assert_eq!(line_and_column("é🚀x", 6), (1, 4));
-        assert_eq!(line_and_column("a\r\nb", 3), (2, 1));
-        assert_eq!(line_and_column("", 0), (1, 1));
-    }
 }

@@ -142,8 +142,8 @@ fn import_option(option: &DirectiveImportOption) -> solid_compile::ImportOption<
 }
 
 /// The JSX transform on the rebuild, for the modules it implements: `None` when the module (or
-/// an option) is outside what is ported, and the caller must compile it with legacy. Only
-/// `generate: "dom"` is ported.
+/// an option) is outside what is ported, and the caller must compile it with legacy.
+/// `generate: "dom"` and `"ssr"` are ported, SSR without `hydratable`.
 pub fn try_transform(
     code: &str,
     options: Option<&TransformOptions>,
@@ -159,8 +159,13 @@ pub fn transform_or_reason(
 ) -> std::result::Result<Result<TransformResult>, &'static str> {
     let default = TransformOptions::default();
     let options = options.unwrap_or(&default);
-    if !matches!(options.generate.as_deref(), None | Some("dom")) {
-        return Err("generate mode");
+    let ssr = match options.generate.as_deref() {
+        None | Some("dom") => false,
+        Some("ssr") => true,
+        Some(_) => return Err("generate mode"),
+    };
+    if ssr && options.hydratable.unwrap_or(false) {
+        return Err("SSR hydratable");
     }
     let filename = options.filename.as_deref();
     let tsrx = match options.syntax.as_deref() {
@@ -201,17 +206,24 @@ pub fn transform_or_reason(
         Some(Either::B(name)) if name.is_empty() => None,
         Some(Either::B(name)) => Some(name.as_str()),
     };
-    let delegated_events = options.delegated_events.as_deref().unwrap_or_default();
-    let transform_options = solid_compile::TransformOptions {
-        filename,
-        require_import_source: options.require_import_source.as_deref(),
-        tsrx,
-        source_map: options.source_map.unwrap_or(false),
-        static_marker: options.static_marker.as_deref().unwrap_or("@static"),
-        built_ins,
-        lower_show: options.lower_show.unwrap_or(!dev),
-        dom: solid_compile::DomOptions {
-            module_name: options.module_name.as_deref().unwrap_or("@solidjs/web"),
+    let module_name = options.module_name.as_deref().unwrap_or("@solidjs/web");
+    let wrap_conditionals = options.wrap_conditionals.unwrap_or(true);
+    let validate = options.validate.unwrap_or(true);
+    let generate = if ssr {
+        solid_compile::Generate::Ssr(solid_compile::SsrOptions {
+            module_name,
+            hydratable: false,
+            validate,
+            wrap_conditionals,
+            memo_wrapper,
+            component_names: components,
+            location_base: location_base.as_deref(),
+            hoist_props: options.hoist_props.unwrap_or(true),
+        })
+    } else {
+        let delegated_events = options.delegated_events.as_deref().unwrap_or_default();
+        solid_compile::Generate::Dom(solid_compile::DomOptions {
+            module_name,
             hydratable: options.hydratable.unwrap_or(false),
             context_to_custom_elements: options.context_to_custom_elements.unwrap_or(true),
             omit_quotes: options.omit_quotes.unwrap_or(true),
@@ -219,8 +231,8 @@ pub fn transform_or_reason(
             inline_styles: options.inline_styles.unwrap_or(true),
             omit_nested_closing_tags: options.omit_nested_closing_tags.unwrap_or(false),
             omit_last_closing_tag: options.omit_last_closing_tag.unwrap_or(true),
-            validate: options.validate.unwrap_or(true),
-            wrap_conditionals: options.wrap_conditionals.unwrap_or(true),
+            validate,
+            wrap_conditionals,
             effect_wrapper,
             dev,
             delegate_events: options.delegate_events.unwrap_or(true),
@@ -229,7 +241,17 @@ pub fn transform_or_reason(
             binding_names: bindings,
             location_base: location_base.as_deref(),
             component_names: components,
-        },
+        })
+    };
+    let transform_options = solid_compile::TransformOptions {
+        filename,
+        require_import_source: options.require_import_source.as_deref(),
+        tsrx,
+        source_map: options.source_map.unwrap_or(false),
+        static_marker: options.static_marker.as_deref().unwrap_or("@static"),
+        built_ins,
+        lower_show: options.lower_show.unwrap_or(!dev),
+        generate,
     };
     match solid_compile::transform(code, &transform_options) {
         Ok(solid_compile::Transformed::Output(output)) => Ok(Ok(to_napi(output))),

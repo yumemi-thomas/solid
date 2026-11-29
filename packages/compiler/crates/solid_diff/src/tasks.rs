@@ -417,10 +417,16 @@ pub fn rebuild_coverage(task: &Task, input: &Input) -> Option<Coverage> {
         ..Default::default()
     };
     adjust(&mut options);
+    // DOM templates are `_$template(...)` calls, SSR ones `_tmpl$` strings.
+    let template = if options.generate.as_deref() == Some("ssr") {
+        "var _tmpl$"
+    } else {
+        "_$template("
+    };
     Some(
         match solidjs_compiler::rebuilt::transform_or_reason(&input.source, Some(&options)) {
             Err(reason) => Coverage::Fallback(reason),
-            Ok(Ok(out)) if out.code.contains("_$template(") => Coverage::Templates,
+            Ok(Ok(out)) if out.code.contains(template) => Coverage::Templates,
             Ok(Ok(out)) if out.code.contains("_$createComponent(") => Coverage::Components,
             Ok(_) => Coverage::NoTemplates,
         },
