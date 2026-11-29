@@ -28,20 +28,41 @@ pub fn is_component_tag(name: &JSXElementName<'_>) -> bool {
 }
 
 impl Builder<'_, '_> {
-    /// An element of either kind.
+    /// An element of either kind; `in_dom` when the nearest native element around it in its
+    /// root is the DOM renderer's (the components and fragments in between are then the DOM
+    /// transform's).
     pub(crate) fn node(
         &self,
         element: &JSXElement<'_>,
         root: bool,
+        in_dom: bool,
     ) -> Result<PlanNode, Unsupported> {
         if is_component_tag(&element.opening_element.name) {
-            self.component(element, root).map(PlanNode::Component)
+            self.component(element, root, in_dom)
+                .map(PlanNode::Component)
         } else {
             self.element(element).map(PlanNode::Element)
         }
     }
 
-    fn component(&self, element: &JSXElement<'_>, root: bool) -> Result<Component, Unsupported> {
+    /// A component's or fragment's element child: under a DOM element, the DOM transform
+    /// leaves a universal element raw, for the universal transform to lower later as a root.
+    fn child_node(&self, element: &JSXElement<'_>, in_dom: bool) -> Result<PlanNode, Unsupported> {
+        if in_dom
+            && let Some(tag) = crate::build::native_tag(&element.opening_element.name)
+            && self.options.universal_tag(&tag)
+        {
+            return Ok(PlanNode::Foreign(element.node_id()));
+        }
+        self.node(element, false, in_dom)
+    }
+
+    fn component(
+        &self,
+        element: &JSXElement<'_>,
+        root: bool,
+        in_dom: bool,
+    ) -> Result<Component, Unsupported> {
         let opening = &element.opening_element;
         let callee = self.callee(&opening.name, root)?;
         let mut props = Vec::with_capacity(opening.attributes.len() + 1);
@@ -61,7 +82,7 @@ impl Builder<'_, '_> {
                 props.push(entry);
             }
         }
-        let children = self.component_children(&element.children)?;
+        let children = self.component_children(&element.children, in_dom)?;
         Ok(Component {
             node: element.node_id(),
             span: element.span,
@@ -276,6 +297,7 @@ impl Builder<'_, '_> {
     fn component_children(
         &self,
         children: &[JSXChild<'_>],
+        in_dom: bool,
     ) -> Result<Vec<ComponentChild>, Unsupported> {
         let mut planned = Vec::with_capacity(children.len());
         for child in children {
@@ -322,10 +344,10 @@ impl Builder<'_, '_> {
                             "Show in an unexpected position",
                         ));
                     }
-                    None => planned.push(ComponentChild::Node(self.node(element, false)?)),
+                    None => planned.push(ComponentChild::Node(self.child_node(element, in_dom)?)),
                 },
                 JSXChild::Fragment(source) => {
-                    let fragment = self.fragment(source)?;
+                    let fragment = self.fragment(source, in_dom)?;
                     if splits_a_written_call(&fragment) && writes_an_arrow_call(source) {
                         return Err(Unsupported::new(
                             fragment.span,
@@ -346,9 +368,13 @@ impl Builder<'_, '_> {
         Ok(planned)
     }
 
-    /// `fragment.rs`: a fragment's children.
-    pub(crate) fn fragment(&self, fragment: &JSXFragment<'_>) -> Result<Fragment, Unsupported> {
-        self.fragment_of(&fragment.children, fragment.span)
+    /// `fragment.rs`: a fragment's children (`in_dom` as [`Builder::node`] takes it).
+    pub(crate) fn fragment(
+        &self,
+        fragment: &JSXFragment<'_>,
+        in_dom: bool,
+    ) -> Result<Fragment, Unsupported> {
+        self.fragment_of(&fragment.children, fragment.span, in_dom)
     }
 
     /// A fragment of `children`, spanned `span` (a source fragment, or the one `lowerShow`
@@ -357,6 +383,7 @@ impl Builder<'_, '_> {
         &self,
         source: &[JSXChild<'_>],
         span: Span,
+        in_dom: bool,
     ) -> Result<Fragment, Unsupported> {
         let mut children = Vec::with_capacity(source.len());
         for child in source {
@@ -393,11 +420,11 @@ impl Builder<'_, '_> {
                 }
                 JSXChild::Element(element) => match self.lowered_show(element) {
                     Some(lowering) => children.push(self.show_fragment_child(element, lowering)?),
-                    None => children.push(FragmentChild::Node(self.node(element, false)?)),
+                    None => children.push(FragmentChild::Node(self.child_node(element, in_dom)?)),
                 },
                 JSXChild::Fragment(inner) => {
                     children.push(FragmentChild::Node(PlanNode::Fragment(
-                        self.fragment(inner)?,
+                        self.fragment(inner, in_dom)?,
                     )));
                 }
                 JSXChild::Spread(spread) => {

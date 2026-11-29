@@ -488,6 +488,7 @@ fn folded_answers(
         lower_show: Some("@solidjs/web"),
         universal,
         memo_wrapper: true,
+        dom_elements: None,
     };
     let Ok(plans) = solid_plan::build(module, &facts, &options) else {
         return;

@@ -45,15 +45,21 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
         }
     };
 
-    // A component ref's method reads `Array.isArray`, which `hoistProps` takes for the global: a
-    // binding of that name anywhere in the module could be what legacy reads there.
-    if options.hoist_props
-        && imports.contains("applyRef")
-        && cx.facts.scoping.symbol_names().any(|name| name == "Array")
-    {
+    // A component ref's method reads `Array.isArray`, and a spread element's call or an option's
+    // `undefined`, which `hoistProps` takes for the globals: a binding of that name anywhere in
+    // the module could be what legacy reads there.
+    let shadowed = |global: &str| cx.facts.scoping.symbol_names().any(|name| name == global);
+    if options.hoist_props && imports.contains("applyRef") && shadowed("Array") {
         cx.unsupported = Some(solid_plan::Unsupported::new(
             Default::default(),
             "SSR hoisted ref with a shadowed Array",
+        ));
+        return;
+    }
+    if options.hoist_props && shadowed("undefined") {
+        cx.unsupported = Some(solid_plan::Unsupported::new(
+            Default::default(),
+            "SSR hoisted props with a shadowed undefined",
         ));
         return;
     }
@@ -654,6 +660,9 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
         });
         self.visit_arrow_function_body(&mut arrow.body);
         let mut names = self.leave();
+        // Babel's `Scope.push` gives an arrow called in place its temps as parameters, a capture
+        // at its top or not.
+        let parameters = expression && self.callees.contains(&arrow.node_id());
         if let Some(name) = self.function_top(arrow.node_id()) {
             // Babel's `ensureBlock`, the capture at the top, and the temps above it.
             if let Some(value) = arrow.get_expression_mut() {
@@ -669,13 +678,15 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
             if let ArrowFunctionBody::FunctionBody(body) = &mut arrow.body {
                 body.statements
                     .insert(0, const_this(self.builder.ast, arrow.span, name));
-                self.unshift(&mut body.statements, &std::mem::take(&mut names));
+                if !parameters {
+                    self.unshift(&mut body.statements, &std::mem::take(&mut names));
+                }
             }
         }
         if names.is_empty() {
             return;
         }
-        if expression && self.callees.contains(&arrow.node_id()) {
+        if parameters {
             if let Some(props) = self.builder.props.as_deref_mut() {
                 props.parameters(&names);
             }

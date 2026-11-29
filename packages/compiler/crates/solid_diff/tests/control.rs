@@ -548,6 +548,7 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         lower_show: Some("@solidjs/web"),
         universal: false,
         memo_wrapper: true,
+        dom_elements: None,
     };
     let mut refused = 0;
     for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
@@ -631,6 +632,7 @@ fn dom_precheck_refuses_only_what_the_emitter_refuses() {
         lower_show: Some("@solidjs/web"),
         universal: false,
         memo_wrapper: true,
+        dom_elements: None,
     };
     let mut refused = 0;
     for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
@@ -686,6 +688,7 @@ fn rebuilt_transform_compiles_real_nested_roots() {
         lower_show: Some("@solidjs/web"),
         universal: false,
         memo_wrapper: true,
+        dom_elements: None,
     };
     let mut nested = 0;
     for input in inputs.iter().filter(|input| task.applies_to(input)) {

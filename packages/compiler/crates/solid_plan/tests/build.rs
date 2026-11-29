@@ -41,6 +41,7 @@ fn with_plans<T>(
         lower_show,
         universal: false,
         memo_wrapper: true,
+        dom_elements: None,
     };
     then(&module.program, build(&module, &facts, &options))
 }

@@ -407,8 +407,8 @@ pub fn traverse<L: Lower>(program: &Program, plans: &Plans, lower: &mut L) -> Re
 - `DomEmitter`: template HTML, walks, effects, delegated events.
 - `SsrEmitter`: string arrays, escaping, hydration keys (as built so far: see **SSR output**).
 - `DomEmitter::universal`: renderer calls (the `universal` module of `solid_emit_dom`).
-- `dynamic` is not a fourth emitter: it routes each `Element` to the DOM or universal layout by
-  tag, using the renderer table.
+- `DomEmitter::dynamic`: not a fourth emitter. The plan routes each `Element` to the DOM or the
+  universal layout by its tag (see **Dynamic mode**).
 
 Each emitter matches on the plan enums with no wildcard arm
 (`#![deny(clippy::wildcard_enum_match_arm)]`), so a new variant does not compile until all
@@ -694,7 +694,12 @@ taken names leave out what lowering `<Show>` removes (a lowered callback's param
 holding an element is decided as lowered (the element is a call, so reactive; a fragment there is
 refused), and a root lowered inline, met again by the transform walk of a generated function
 around it, has its output walked by that walk too (legacy's walk goes through the lowered code
-and processes the getters in it), before what follows. The refresh pass matches
+and processes the getters in it), before what follows. Legacy's `detectExpressions` reads a `children` expression attribute
+promoted to the element's child as an attribute too (a folded one still names a walk). In SSR: a
+module-level declarator's root after another's `this` capture arrow loses its temps to that arrow
+(refused), an arrow called in place keeps its temps as parameters when its body becomes a block for
+a capture, and `hoistProps` reads the `undefined` a spread element's call writes as a binding of
+that name (refused when one exists). The refresh pass matches
 legacy's two quirks: a generated statement (spanned at 0) counts as a render call when one
 starts the module, and every label a jump names is taken.
 
@@ -768,6 +773,33 @@ capture's name, spanned like the `this`). Found on the way, in the DOM too: a ca
 of a function in a statement root's built value was inserted twice, since the splicer walks that
 value again; a capture is now consumed when it is placed.
 
+## Dynamic mode
+
+`generate: "dynamic"` with a renderer named `"dom"` (as built; without one it is universal
+output, as in legacy) lays out each native element with the DOM renderer when its tag, as
+written, is one of the renderer's, and with the universal one otherwise, in one traversal under
+the universal transform's walk (`Mode::Universal`) and one lowering state. The plan routes: it
+plans each element as its renderer reads it (`Element::universal`, from
+`PlanOptions::dom_elements`), so the per-mode attribute rules and a hole's condition follow the
+element, not the module. A universal element that a component or fragment holds under a DOM
+element is left raw by legacy's DOM transform and lowered later by its universal one: the plan
+makes it `PlanNode::Foreign`, a root of its own nested in its parent (`Plans::foreign`), which
+the traversal lowers where its parent's output holds it (`Out::Root`) and the builder builds
+there from the parent's expressions, as a `<Show>` body is. `Lowering::universal` says which
+transform's components and fragments are being laid out (a template root starts a DOM
+context): the dropped-ref quirk and the fragment array span follow it, and so do imports
+(`DomEmitter::helper_import`: the universal renderer's own helpers first, as `_$name2`, then the
+DOM's order with the wrappers and built-ins from the top module). A native child of the other
+renderer directly in an element is legacy's compile error, raised by the emitter with each
+transform's indentation. Hydratable and dev output are refused.
+
+Legacy reports the last error it records, and it records some and goes on: its universal
+transform after a root lowered inline failed (laying out the parent, whose own error replaces
+it, with its walk inert), its DOM and universal transforms after a declaration's bare root
+failed (lowering the later bare ones), its DOM transform after a class property's root failed
+(lowering every later property root). `RootLowering::recorded` and
+`State::lower_after_error` replay those; elsewhere the first error stops the walk, as there.
+
 ## Passes
 
 ```rust
@@ -808,8 +840,9 @@ stay, each as a pipeline with one pass:
 | `transform`           | `jsx`, plus any requested in the new `passes` option |
 
 Until `transform` is fully ported, `SOLID_COMPILER_PIPELINE` picks its route: unset or `legacy`
-compiles on legacy; `new` compiles every `dom`, `ssr` (hydratable or not) or `universal` module
-the rebuild implements on the rebuild and the rest (dynamic, refusals) on legacy; `both` does the
+compiles on legacy; `new` compiles every `dom`, `ssr` (hydratable or not), `universal` or
+`dynamic` (not hydratable, not dev) module the rebuild implements on the rebuild and the rest
+(refusals) on legacy; `both` does the
 same and fails when a module the rebuild compiles differs from legacy in code, map, `css` or
 `cssHash`. The fully ported exports default to the rebuild. With `SOLID_COMPILER_STATS` also
 set, the host counts per generate mode how many `transform` calls the rebuild compiled and how

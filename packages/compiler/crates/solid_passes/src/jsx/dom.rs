@@ -243,15 +243,12 @@ impl<'a> Splicer<'a, '_> {
 }
 
 /// The spans of the roots in `root`'s expressions: its nested roots, and theirs for a root built
-/// from the same expressions (a lowered `<Show>`'s consequent).
+/// from the same expressions (a lowered `<Show>`'s consequent, another renderer's element).
 fn nested_spans(plans: &Plans, root: &solid_plan::Root, spans: &mut Vec<Span>) {
     for &key in &root.nested {
         let nested = plans.root(key);
         spans.push(nested.span);
-        if matches!(
-            key,
-            RootKey::ShowBody { .. } | RootKey::ShowCallbackBody { .. }
-        ) {
+        if plans.built_in_parent(key) {
             nested_spans(plans, nested, spans);
         }
     }

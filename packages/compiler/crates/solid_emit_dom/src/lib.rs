@@ -79,12 +79,32 @@ pub struct DomOptions<'o> {
     pub component_names: bool,
 }
 
+/// The options dynamic mode reads (`generate: "dynamic"` with a renderer named `"dom"`): each
+/// native element is laid out by the DOM renderer when its tag is one of `elements`, else by
+/// the universal one, under the universal transform's walk.
+pub struct DynamicOptions<'o> {
+    /// The DOM renderer's layout, its helpers imported from its `module_name` (the renderer's
+    /// `moduleName`, else the top module's). Legacy's DOM subtree never names bindings or
+    /// components.
+    pub dom: DomOptions<'o>,
+    /// The top module: the universal renderer's helpers, the wrappers and the built-ins.
+    pub module_name: &'o str,
+    /// The DOM renderer's tags, as written.
+    pub elements: &'o [String],
+}
+
 /// Why the DOM emitter does not produce output for a module.
 #[derive(Debug)]
 pub enum Refusal {
     Unsupported(Unsupported),
     /// The compile error legacy reports.
     Error(Diagnostic),
+}
+
+impl solid_plan::Stop for Refusal {
+    fn is_refusal(&self) -> bool {
+        matches!(self, Refusal::Unsupported(_))
+    }
 }
 
 impl From<Unsupported> for Refusal {
@@ -477,6 +497,9 @@ pub enum NodeLayout<'p> {
     Fragment(FragmentLayout<'p>),
     /// A universal root: renderer calls instead of a template.
     Native(Box<NativeLayout<'p>>),
+    /// Dynamic mode: another renderer's element, a root of its own the traversal lays out
+    /// later (legacy's DOM transform leaves it raw), built here from this root's expressions.
+    Root(RootKey),
 }
 
 /// A component call: what its plan says, and the names and nested layouts decided for it.
@@ -524,17 +547,61 @@ pub struct Layout<'p> {
 
 pub struct DomEmitter<'o> {
     pub options: &'o DomOptions<'o>,
-    /// Native elements become universal renderer calls ([`universal`]); components,
-    /// fragments and holes lower as in the DOM, under the options universal output shares
-    /// ([`UniversalOptions::shared`]).
-    pub(crate) universal: bool,
+    pub(crate) output: Output<'o>,
+}
+
+/// Which renderer lays out native elements.
+#[derive(Clone, Copy)]
+pub(crate) enum Output<'o> {
+    /// The DOM's templates.
+    Dom,
+    /// Universal renderer calls ([`universal`]); components, fragments and holes lower as in
+    /// the DOM, under the options universal output shares ([`UniversalOptions::shared`]).
+    Universal,
+    /// Each element by the renderer the plan routes it to (`Element::universal`), under the
+    /// universal transform's walk: the DOM's helpers come from `options.module_name`, the
+    /// universal renderer's (their locals suffixed `2`), the wrappers and the built-ins from
+    /// `module_name`.
+    Dynamic { module_name: &'o str },
+}
+
+/// The universal renderer's own helpers: in dynamic mode their locals take a `2` suffix, the
+/// DOM's keeping the plain names.
+const RENDERER_HELPERS: &[&str] = &[
+    "createTextNode",
+    "spread",
+    "insert",
+    "insertNode",
+    "setProp",
+    "ref",
+    "createElement",
+];
+
+/// The DOM helpers legacy's dynamic mode imports from the top module (Babel resolves the
+/// wrappers against it).
+const WRAPPERS: &[&str] = &[
+    "memo",
+    "effect",
+    "createComponent",
+    "mergeProps",
+    "applyRef",
+    "setProperty",
+    "setStatefulProperty",
+];
+
+/// Where one helper's import comes from.
+pub(crate) struct HelperImport<'o> {
+    pub(crate) rank: u32,
+    pub(crate) module: &'o str,
+    /// The local is `_$name2`.
+    pub(crate) suffixed: bool,
 }
 
 impl<'o> DomEmitter<'o> {
     pub fn new(options: &'o DomOptions<'o>) -> Self {
         Self {
             options,
-            universal: false,
+            output: Output::Dom,
         }
     }
 
@@ -542,30 +609,81 @@ impl<'o> DomEmitter<'o> {
     pub fn universal(options: &'o DomOptions<'o>) -> Self {
         Self {
             options,
-            universal: true,
+            output: Output::Universal,
         }
     }
 
-    /// Whether this is the universal output mode.
+    /// Dynamic mode: the DOM renderer's options, and the top module.
+    pub fn dynamic(options: &'o DomOptions<'o>, module_name: &'o str) -> Self {
+        Self {
+            options,
+            output: Output::Dynamic { module_name },
+        }
+    }
+
+    /// Whether the universal transform drives the walk (universal output and dynamic mode).
     pub fn is_universal(&self) -> bool {
-        self.universal
-    }
-
-    /// Where `helper`'s import prints, in the mode's fixed order.
-    pub(crate) fn helper_rank(&self, helper: &str) -> u32 {
-        if self.universal {
-            universal::helper_rank(helper)
-        } else {
-            helper_rank(helper)
+        match self.output {
+            Output::Dom => false,
+            Output::Universal | Output::Dynamic { .. } => true,
         }
     }
 
-    /// Where built-ins print: after every helper, in the order they are first used.
-    pub(crate) fn built_in_rank(&self) -> u32 {
-        if self.universal {
-            universal::HELPERS.len() as u32
-        } else {
-            HELPERS.len() as u32
+    /// Where `helper`'s import comes from and prints, for a layout of the universal renderer
+    /// (`universal`) or the DOM's, in the mode's fixed order.
+    pub(crate) fn helper_import(&self, helper: &str, universal: bool) -> HelperImport<'o> {
+        let module = self.options.module_name;
+        match self.output {
+            Output::Dom => HelperImport {
+                rank: helper_rank(helper),
+                module,
+                suffixed: false,
+            },
+            Output::Universal => HelperImport {
+                rank: universal::helper_rank(helper),
+                module,
+                suffixed: false,
+            },
+            // Legacy prints the universal renderer's helpers first, then the DOM's imports with
+            // the wrappers moved into them.
+            Output::Dynamic { module_name } if universal && RENDERER_HELPERS.contains(&helper) => {
+                HelperImport {
+                    rank: universal::helper_rank(helper),
+                    module: module_name,
+                    suffixed: true,
+                }
+            }
+            Output::Dynamic { module_name } => HelperImport {
+                rank: universal::HELPERS.len() as u32 + helper_rank(helper),
+                module: if WRAPPERS.contains(&helper) {
+                    module_name
+                } else {
+                    module
+                },
+                suffixed: false,
+            },
+        }
+    }
+
+    /// What the universal renderer's helper locals end in.
+    pub(crate) fn renderer_suffix(&self) -> &'static str {
+        match self.output {
+            Output::Dom | Output::Universal => "",
+            Output::Dynamic { .. } => "2",
+        }
+    }
+
+    /// Where built-ins come from and print: after every helper, in the order they are first
+    /// used; in dynamic mode those the DOM's layouts use first (legacy appends the universal
+    /// transform's own to the DOM transform's list).
+    pub(crate) fn built_in_import(&self, universal: bool) -> (u32, &'o str) {
+        match self.output {
+            Output::Dom => (HELPERS.len() as u32, self.options.module_name),
+            Output::Universal => (universal::HELPERS.len() as u32, self.options.module_name),
+            Output::Dynamic { module_name } => (
+                (universal::HELPERS.len() + HELPERS.len() + usize::from(universal)) as u32,
+                module_name,
+            ),
         }
     }
 
@@ -586,8 +704,9 @@ impl<'o> DomEmitter<'o> {
             imports,
             source,
             layout: Layout::default(),
+            recorded: None,
         };
-        let mode = if self.universal {
+        let mode = if self.is_universal() {
             solid_plan::Mode::Universal
         } else {
             solid_plan::Mode::Dom
@@ -639,6 +758,10 @@ pub(crate) struct RootLowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) imports: &'n mut Imports,
     pub(crate) source: &'e str,
     pub(crate) layout: Layout<'p>,
+    /// The compile error a root lowered inline raised: legacy's universal transform records it
+    /// and goes on laying out the parent, whose own error replaces it; its walk does nothing
+    /// more (no further root is lowered inline).
+    pub(crate) recorded: Option<Diagnostic>,
 }
 
 impl Lower for RootLowering<'_, '_, '_, '_, '_> {
@@ -658,9 +781,14 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
         let plans = self.plans;
         let root = plans.root(key);
         // Universal output lowers some of a root's nested roots while it lays the root out.
-        let inline =
-            (self.emitter.universal && !root.nested.is_empty()).then(|| lower::reborrow(inline));
-        let laid_out = Lowering::new(self, inline).node(&root.node)?;
+        let inline = (self.emitter.is_universal() && !root.nested.is_empty())
+            .then(|| lower::reborrow(inline));
+        let laid_out = Lowering::new(self, inline).node(&root.node);
+        let recorded = self.recorded.take();
+        let laid_out = laid_out?;
+        if let Some(error) = recorded {
+            return Err(Refusal::Error(error));
+        }
         let shape = if shape {
             shape::node(&laid_out)
         } else {

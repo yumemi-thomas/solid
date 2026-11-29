@@ -50,7 +50,8 @@ pub struct Import {
 }
 
 /// Helper imports requested while emitting, each once. They print in ascending `rank` (the
-/// order an output mode fixes for its helpers), then in the order they were first requested.
+/// order an output mode fixes for its helpers), then in the order they were requested at that
+/// rank: an import requested again at a lower rank moves there, as if requested only then.
 #[derive(Debug, Default)]
 pub struct Imports {
     entries: Vec<(u32, Import)>,
@@ -58,18 +59,23 @@ pub struct Imports {
 
 impl Imports {
     pub fn request(&mut self, rank: u32, module: &str, imported: &str, local: &str) {
-        let known = self.entries.iter().any(|(_, import)| {
+        let known = self.entries.iter().position(|(_, import)| {
             import.module == module && import.imported == imported && import.local == local
         });
-        if !known {
-            self.entries.push((
+        match known {
+            Some(index) if self.entries[index].0 > rank => {
+                let (_, import) = self.entries.remove(index);
+                self.entries.push((rank, import));
+            }
+            Some(_) => {}
+            None => self.entries.push((
                 rank,
                 Import {
                     module: module.to_owned(),
                     imported: imported.to_owned(),
                     local: local.to_owned(),
                 },
-            ));
+            )),
         }
     }
 
@@ -114,11 +120,14 @@ mod tests {
         imports.request(9, "m", "For", "_$For");
         imports.request(9, "m", "Show", "_$Show");
         imports.request(0, "m", "template", "_$template");
+        // Requested again at a lower rank: it moves there, after what was requested at it.
+        imports.request(10, "m", "Dynamic", "_$Dynamic");
+        imports.request(9, "m", "Dynamic", "_$Dynamic");
         let order: Vec<_> = imports
             .sorted()
             .iter()
             .map(|i| i.imported.as_str())
             .collect();
-        assert_eq!(order, ["template", "insert", "For", "Show"]);
+        assert_eq!(order, ["template", "insert", "For", "Show", "Dynamic"]);
     }
 }

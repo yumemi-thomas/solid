@@ -147,7 +147,8 @@ fn import_option(option: &DirectiveImportOption) -> solid_compile::ImportOption<
 
 /// The JSX transform on the rebuild, for the modules it implements: `None` when the module (or
 /// an option) is outside what is ported, and the caller must compile it with legacy.
-/// `generate: "dom"`, `"ssr"` and `"universal"` are ported.
+/// `generate: "dom"`, `"ssr"`, `"universal"` and `"dynamic"` (without hydration or dev output)
+/// are ported.
 pub fn try_transform(
     code: &str,
     options: Option<&TransformOptions>,
@@ -163,10 +164,21 @@ pub fn transform_or_reason(
 ) -> std::result::Result<Result<TransformResult>, &'static str> {
     let default = TransformOptions::default();
     let options = options.unwrap_or(&default);
-    let (ssr, universal) = match options.generate.as_deref() {
-        None | Some("dom") => (false, false),
-        Some("ssr") => (true, false),
-        Some("universal") => (false, true),
+    // Dynamic mode without a renderer named "dom" is universal output (legacy ignores every
+    // other renderer).
+    let dom_renderer = options
+        .renderers
+        .iter()
+        .flatten()
+        .find(|renderer| renderer.name == "dom");
+    let (ssr, universal, dynamic) = match options.generate.as_deref() {
+        None | Some("dom") => (false, false, None),
+        Some("ssr") => (true, false, None),
+        Some("universal") => (false, true, None),
+        Some("dynamic") => match dom_renderer {
+            None => (false, true, None),
+            Some(renderer) => (false, false, Some(renderer)),
+        },
         Some(_) => return Err("generate mode"),
     };
     let filename = options.filename.as_deref();
@@ -211,7 +223,38 @@ pub fn transform_or_reason(
     let module_name = options.module_name.as_deref().unwrap_or("@solidjs/web");
     let wrap_conditionals = options.wrap_conditionals.unwrap_or(true);
     let validate = options.validate.unwrap_or(true);
-    let generate = if universal {
+    let generate = if let Some(renderer) = dynamic {
+        // Legacy's dynamic DOM transform never names bindings or components, and writes no
+        // stateful-property checks in dev output.
+        if options.hydratable.unwrap_or(false) || dev {
+            return Err("dynamic option");
+        }
+        let delegated_events = options.delegated_events.as_deref().unwrap_or_default();
+        solid_compile::Generate::Dynamic(solid_compile::DynamicOptions {
+            dom: solid_compile::DomOptions {
+                module_name: renderer.module_name.as_deref().unwrap_or(module_name),
+                hydratable: false,
+                context_to_custom_elements: options.context_to_custom_elements.unwrap_or(true),
+                omit_quotes: options.omit_quotes.unwrap_or(true),
+                omit_attribute_spacing: options.omit_attribute_spacing.unwrap_or(true),
+                inline_styles: options.inline_styles.unwrap_or(true),
+                omit_nested_closing_tags: options.omit_nested_closing_tags.unwrap_or(false),
+                omit_last_closing_tag: options.omit_last_closing_tag.unwrap_or(true),
+                validate,
+                wrap_conditionals,
+                effect_wrapper,
+                dev: false,
+                delegate_events: options.delegate_events.unwrap_or(true),
+                delegated_events,
+                memo_wrapper,
+                binding_names: false,
+                location_base: None,
+                component_names: false,
+            },
+            module_name,
+            elements: &renderer.elements,
+        })
+    } else if universal {
         solid_compile::Generate::Universal(solid_compile::UniversalOptions {
             module_name,
             effect_wrapper,

@@ -53,6 +53,7 @@ pub fn gate_tasks() -> Vec<Task> {
         "jsx/universal/source-map",
         "jsx/universal/effect-wrapper-off",
         "jsx/dynamic",
+        "jsx/dynamic/source-map",
         "lazy",
         "refresh/vite",
         "source-names",

@@ -116,6 +116,9 @@ pub(crate) fn helper_rank(name: &str) -> u32 {
 pub struct NativeLayout<'p> {
     /// The root element's span.
     pub span: Span,
+    /// What the renderer's helper locals end in: `2` in dynamic mode, where the DOM's take the
+    /// plain names.
+    pub suffix: &'static str,
     /// The root element's `_el$`.
     pub element: String,
     /// Every node created, in legacy's order: an element's own declaration, then its children's
@@ -280,22 +283,20 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
         let effect = if native.slots.is_empty() {
             None
         } else {
-            let options = self.emitter.options;
-            let wrapper = options
+            let wrapper = self
+                .emitter
+                .options
                 .effect_wrapper
                 .expect("dynamic slots need an effect");
-            let local = format!("_${wrapper}");
-            let rank = self.emitter.helper_rank("effect");
-            self.cx
-                .imports
-                .request(rank, options.module_name, wrapper, &local);
+            self.request_as("effect", wrapper);
             Some(Effect {
-                local,
+                local: format!("_${wrapper}"),
                 slots: native.slots,
             })
         };
         Ok(NativeLayout {
             span: element.span,
+            suffix: self.emitter.renderer_suffix(),
             element: native.id,
             creations: native.creations,
             calls: native.calls,
@@ -663,6 +664,9 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                     push_text(&mut planned, text);
                 }
                 PlanNode::Insert(insert) => planned.push(Planned::Hole(self.hole(insert)?)),
+                PlanNode::Element(child) if !child.universal => {
+                    return Err(crate::lower::nesting_error(child, element, 8));
+                }
                 PlanNode::Element(child) => planned.push(Planned::Native(self.native(child)?)),
                 PlanNode::Component(component) => {
                     let layout = self.component(component)?;
@@ -812,9 +816,6 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
 }
 
 impl Lowering<'_, '_, '_, '_, '_, '_> {
-    /// The transform walk over `value` (one of the root's expressions, spanned `span`) now: legacy
-    /// lowers the roots in a static attribute's value, a ref, a hole and a spread child while it
-    /// lowers their element.
     /// Whether a hole's value is a root lowered (inline, just now) to a zero-argument call: an
     /// arrow called in place around its setup.
     fn lowered_callee(&self, value: &PlanExpr) -> bool {
@@ -828,18 +829,41 @@ impl Lowering<'_, '_, '_, '_, '_, '_> {
             .is_some_and(lowered_call)
     }
 
+    /// The transform walk over `value` (one of the root's expressions) now: legacy lowers the
+    /// roots in a static attribute's value, a ref, a hole and a spread child while it lowers
+    /// their element.
     fn walk_inline(&mut self, value: ExprRef) -> Result<(), Refusal> {
-        match self.inline.as_deref_mut() {
+        if self.cx.recorded.is_some() {
+            return Ok(());
+        }
+        let walked = match self.inline.as_deref_mut() {
             Some(inline) => inline.walk(self.cx, value, &[]),
             None => Ok(()),
-        }
+        };
+        self.record(walked)
     }
 
     /// Lowers `key`, a root no source node holds (a `<Show>`'s consequent), now.
     fn lower_inline(&mut self, key: solid_plan::RootKey) -> Result<(), Refusal> {
-        match self.inline.as_deref_mut() {
+        if self.cx.recorded.is_some() {
+            return Ok(());
+        }
+        let lowered = match self.inline.as_deref_mut() {
             Some(inline) => inline.root(self.cx, key),
             None => Ok(()),
+        };
+        self.record(lowered)
+    }
+
+    /// An inline walk's compile error is recorded, and the root's layout goes on (legacy's
+    /// visit records it and returns); a refusal stops it.
+    fn record(&mut self, walked: Result<(), Refusal>) -> Result<(), Refusal> {
+        match walked {
+            Err(Refusal::Error(error)) => {
+                self.cx.recorded = Some(error);
+                Ok(())
+            }
+            walked => walked,
         }
     }
 }
@@ -855,9 +879,10 @@ fn lowered_call(layout: &NodeLayout<'_>) -> bool {
             ([solid_plan::FragmentChild::Node(_)], [child]) => lowered_call(child),
             _ => false,
         },
-        NodeLayout::Template(_) | NodeLayout::Native(_) | NodeLayout::Component(_) => {
-            shape::has_setup(layout)
-        }
+        NodeLayout::Template(_)
+        | NodeLayout::Native(_)
+        | NodeLayout::Component(_)
+        | NodeLayout::Root(_) => shape::has_setup(layout),
     }
 }
 
@@ -990,13 +1015,14 @@ pub(crate) fn build<'a>(
     sources: &mut Sources<'a, '_>,
 ) -> Built<'a> {
     let span = layout.span;
+    let suffix = layout.suffix;
     if !layout.has_setup() {
-        let value = created(ast, &layout.creations[0], sources);
+        let value = created(ast, &layout.creations[0], suffix, sources);
         return Built::value(value, span);
     }
     let mut setup = Vec::with_capacity(layout.creations.len() + layout.calls.len() + 1);
     for creation in &layout.creations {
-        let init = created(ast, creation, sources);
+        let init = created(ast, creation, suffix, sources);
         setup.push(var_statement(ast, creation.span, &creation.name, init));
     }
     for call in &layout.calls {
@@ -1011,35 +1037,33 @@ pub(crate) fn build<'a>(
                 let span = *span;
                 let child = match child {
                     Child::Named(name) => identifier(ast, span, name),
-                    Child::Text(text) => text_node(ast, span, text),
+                    Child::Text(text) => text_node(ast, span, text, suffix),
                 };
                 let arguments = vec![identifier(ast, span, parent), child];
-                setup.push(statement(
-                    span,
-                    call_named(ast, span, "_$insertNode", arguments),
-                ));
+                let local = format!("_$insertNode{suffix}");
+                setup.push(statement(span, call_named(ast, span, &local, arguments)));
             }
-            Call::Ref(reference) => {
-                setup.extend(crate::build::ref_statements(ast, reference, sources))
-            }
+            Call::Ref(reference) => setup.extend(crate::build::ref_statements(
+                ast, reference, suffix, sources,
+            )),
             Call::SetProp { element, prop } => {
                 let value = prop_value(ast, prop, sources);
-                let call = set_prop(ast, prop.span, element, &prop.key, value, None);
+                let call = set_prop(ast, prop.span, element, &prop.key, value, None, suffix);
                 setup.push(statement(prop.span, call));
             }
-            Call::Spread(spread) => setup.push(spread_statement(ast, spread, memo, sources)),
-            Call::Insert(insert) => {
-                setup.push(crate::build::insert_statement(ast, insert, memo, sources));
+            Call::Spread(spread) => {
+                setup.push(spread_statement(ast, spread, memo, suffix, sources));
             }
-            Call::InsertValue(insert) => {
-                setup.push(crate::build::node_insert_statement(
-                    ast, insert, memo, sources,
-                ));
-            }
+            Call::Insert(insert) => setup.push(crate::build::insert_statement(
+                ast, insert, memo, suffix, sources,
+            )),
+            Call::InsertValue(insert) => setup.push(crate::build::node_insert_statement(
+                ast, insert, memo, suffix, sources,
+            )),
         }
     }
     if let Some(effect) = &layout.effect {
-        setup.push(effect_statement(ast, effect, sources));
+        setup.push(effect_statement(ast, effect, suffix, sources));
     }
     Built {
         value: identifier(ast, span, &layout.element),
@@ -1070,6 +1094,7 @@ fn set_prop<'a>(
     key: &str,
     value: Expression<'a>,
     previous: Option<Expression<'a>>,
+    suffix: &str,
 ) -> Expression<'a> {
     let mut arguments = vec![
         identifier(ast, span, element),
@@ -1077,7 +1102,7 @@ fn set_prop<'a>(
         value,
     ];
     arguments.extend(previous);
-    call_named(ast, span, "_$setProp", arguments)
+    call_named(ast, span, &format!("_$setProp{suffix}"), arguments)
 }
 
 /// `_$spread(element, props, hasChildren)`: one source as it is, several as an array.
@@ -1085,6 +1110,7 @@ fn spread_statement<'a>(
     ast: &AstBuilder<'a>,
     spread: &SpreadCall,
     memo: Option<&str>,
+    suffix: &str,
     sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
     let span = spread.span;
@@ -1146,7 +1172,8 @@ fn spread_statement<'a>(
     };
     let has_children = Expression::new_boolean_literal(span, spread.has_children, ast);
     let arguments = vec![identifier(ast, span, &spread.element), props, has_children];
-    Statement::new_expression_statement(span, call_named(ast, span, "_$spread", arguments), ast)
+    let call = call_named(ast, span, &format!("_$spread{suffix}"), arguments);
+    Statement::new_expression_statement(span, call, ast)
 }
 
 /// `wrap_dynamics`: one slot as `_$effect(() => v, (_v$, _$p) => { _$setProp(el, "k", _v$,
@@ -1156,6 +1183,7 @@ fn spread_statement<'a>(
 fn effect_statement<'a>(
     ast: &AstBuilder<'a>,
     effect: &Effect,
+    suffix: &str,
     sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
     let (span, getter, setter) = if let [slot] = effect.slots.as_slice() {
@@ -1169,6 +1197,7 @@ fn effect_statement<'a>(
             &slot.key,
             identifier(ast, span, "_v$"),
             Some(identifier(ast, span, "_$p")),
+            suffix,
         );
         let params = vec![
             parameter(ast, span, named_pattern(ast, span, "_v$")),
@@ -1204,6 +1233,7 @@ fn effect_statement<'a>(
                 &slot.key,
                 identifier(ast, slot_span, &name),
                 Some(crate::build::previous(ast, slot_span, &name)),
+                suffix,
             );
             let guarded = Expression::new_logical_expression(
                 slot_span,
@@ -1246,11 +1276,12 @@ fn effect_statement<'a>(
 fn created<'a>(
     ast: &AstBuilder<'a>,
     declaration: &Creation,
+    suffix: &str,
     sources: &mut Sources<'a, '_>,
 ) -> Expression<'a> {
     let span = declaration.span;
     match &declaration.init {
-        Created::Text(text) => text_node(ast, span, text),
+        Created::Text(text) => text_node(ast, span, text, suffix),
         Created::Element { tag, props } => {
             let mut arguments = vec![string(ast, span, tag)];
             if !props.is_empty() {
@@ -1267,12 +1298,13 @@ fn created<'a>(
                 }
                 arguments.push(Expression::new_object_expression(span, properties, ast));
             }
-            call_named(ast, span, "_$createElement", arguments)
+            call_named(ast, span, &format!("_$createElement{suffix}"), arguments)
         }
     }
 }
 
 /// `_$createTextNode("text")`, spanned `span`.
-fn text_node<'a>(ast: &AstBuilder<'a>, span: Span, text: &str) -> Expression<'a> {
-    call_named(ast, span, "_$createTextNode", vec![string(ast, span, text)])
+fn text_node<'a>(ast: &AstBuilder<'a>, span: Span, text: &str, suffix: &str) -> Expression<'a> {
+    let local = format!("_$createTextNode{suffix}");
+    call_named(ast, span, &local, vec![string(ast, span, text)])
 }

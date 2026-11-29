@@ -72,6 +72,12 @@ pub enum Refusal {
     Error(Diagnostic),
 }
 
+impl solid_plan::Stop for Refusal {
+    fn is_refusal(&self) -> bool {
+        matches!(self, Refusal::Unsupported(_))
+    }
+}
+
 impl From<Unsupported> for Refusal {
     fn from(unsupported: Unsupported) -> Self {
         Refusal::Unsupported(unsupported)

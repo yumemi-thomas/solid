@@ -28,7 +28,7 @@ pub use build::build;
 pub use component::is_component_tag;
 pub use order::{
     Body, Capture, CapturePlacement, EmitOrder, Inline, Lower, Mode, Out, Placement, Shape, Step,
-    Stmt, traverse,
+    Stmt, Stop, traverse,
 };
 pub use precheck::{Prechecked, precheck};
 
@@ -49,6 +49,21 @@ pub struct PlanOptions<'o> {
     /// A memo helper is configured (`memoWrapper`): with [`PlanOptions::universal`], what a
     /// lowered fragment's dynamic child reads as.
     pub memo_wrapper: bool,
+    /// Dynamic mode (with [`PlanOptions::universal`]): the native tags the DOM renderer lays
+    /// out, compared as written. Every other native element is the universal renderer's, and
+    /// one that a component or fragment holds under a DOM element is left for it
+    /// ([`PlanNode::Foreign`]).
+    pub dom_elements: Option<&'o [String]>,
+}
+
+impl PlanOptions<'_> {
+    /// Whether the universal renderer lays out the native element `tag`.
+    pub fn universal_tag(&self, tag: &str) -> bool {
+        self.universal
+            && !self
+                .dom_elements
+                .is_some_and(|elements| elements.iter().any(|element| element == tag))
+    }
 }
 
 /// Why a module is outside what the rebuild handles: the first construct met that it does not
@@ -93,11 +108,28 @@ pub struct Plans {
     /// wrappers (the latter's span): the universal transform lowers the wrapped one after the
     /// statement's bare ones, out of document order (the traversal replays it).
     pub wrapped_beside_bare: Option<Span>,
+    /// A declaration holds several bare roots, or a class several property roots: legacy's DOM
+    /// and universal transforms go on lowering those after one of them raised an error (the
+    /// last error is the one reported), which the traversal replays only on its full walk.
+    pub lowered_after_error: bool,
+    /// Dynamic mode: the universal elements a component or fragment holds under a DOM element
+    /// ([`PlanNode::Foreign`]). Each is a root of its own (`RootKey::Jsx`), built where its
+    /// parent's output holds it, from its parent's expressions.
+    pub foreign: rustc_hash::FxHashSet<NodeId>,
 }
 
 impl Plans {
     pub fn root(&self, key: RootKey) -> &Root {
         &self.roots[&key]
+    }
+
+    /// Whether `key` is built from its parent's expressions, where the parent's output holds it:
+    /// a lowered `<Show>`'s consequent, or another renderer's element.
+    pub fn built_in_parent(&self, key: RootKey) -> bool {
+        match key {
+            RootKey::ShowBody { .. } | RootKey::ShowCallbackBody { .. } => true,
+            RootKey::Jsx(node) => self.foreign.contains(&node),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -171,7 +203,9 @@ pub enum PlanNode {
     },
     Insert(Insert),
     Fragment(Fragment),
-    /// Another renderer's element, left for it to lower.
+    /// Dynamic mode: a universal element a component or fragment holds under a DOM element,
+    /// which the DOM layout leaves raw for the universal renderer (a root of its own, laid out
+    /// later: [`Plans::foreign`]).
     Foreign(NodeId),
 }
 
@@ -180,9 +214,12 @@ pub struct Element {
     pub node: NodeId,
     pub span: Span,
     pub tag: String,
-    /// In source order, empty containers and `_hk` dropped (kept with
-    /// [`PlanOptions::universal`]), values decoded or folded. The per-mode normalization
-    /// (dedupe, special-case properties, style merging) is the emitter's.
+    /// The universal renderer lays it out ([`PlanOptions::universal_tag`]), and it is planned
+    /// as the universal transform reads it; else the DOM's.
+    pub universal: bool,
+    /// In source order, empty containers and `_hk` dropped (kept on a universal element), values
+    /// decoded or folded. The per-mode normalization (dedupe, special-case properties, style
+    /// merging) is the emitter's.
     pub attrs: Vec<AttrSlot>,
     pub spread: Option<Spread>,
     pub children: Vec<PlanNode>,
@@ -191,8 +228,8 @@ pub struct Element {
     /// The first `xmlns` attribute's string value, which decides the namespace a root is
     /// parsed in.
     pub xmlns: Option<String>,
-    /// The first of its attributes that is a form Solid 2.0 removed (left out of `attrs`, unless
-    /// [`PlanOptions::universal`] plans them as written).
+    /// The first of its attributes that is a form Solid 2.0 removed (left out of `attrs`, but
+    /// planned as written on a universal element).
     pub removed: Option<RemovedAttribute>,
     /// A `<select>`'s or an `<option>`'s selection as its attributes and text write it, on an
     /// element without a spread.
@@ -641,10 +678,10 @@ pub enum SpreadValue {
         container: Span,
         /// A zero-argument call of a function expression.
         called_function: bool,
-        /// With [`PlanOptions::universal`]: what Babel's in-place folding makes of the value
-        /// (a confident value that is not a literal, or an object's confident property values).
+        /// On a universal element: what Babel's in-place folding makes of the value (a
+        /// confident value that is not a literal, or an object's confident property values).
         fold: Option<Fold>,
-        /// With [`PlanOptions::universal`]: a dynamic conditional or logical value's inline
+        /// On a universal element: a dynamic conditional or logical value's inline
         /// transformation (`wrapConditionals`), its branches as written.
         condition: Option<Condition>,
     },

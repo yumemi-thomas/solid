@@ -60,6 +60,7 @@ pub fn build(
         stack_functions: Vec::new(),
         functions: 0,
         class_arrow_fragments: Default::default(),
+        class_field_root: false,
         program: &module.program,
         foreign_raw_text: std::cell::OnceCell::new(),
         module_blocks: Vec::new(),
@@ -91,6 +92,8 @@ pub(crate) struct Builder<'f, 'm> {
     functions: u32,
     /// The fragment bodies of class property arrows.
     class_arrow_fragments: rustc_hash::FxHashSet<NodeId>,
+    /// A class property's value was a root.
+    class_field_root: bool,
     program: &'m Program<'m>,
     /// The `<script>`/`<style>` elements in SVG or MathML content, found when the first of
     /// those tags is planned.
@@ -184,6 +187,15 @@ impl Builder<'_, '_> {
                 "JSX in a declaration pattern",
             ));
         }
+        if declaration
+            .declarations
+            .iter()
+            .filter(|declarator| declarator.init.as_ref().is_some_and(bare))
+            .nth(1)
+            .is_some()
+        {
+            self.plans.lowered_after_error = true;
+        }
         for (index, declarator) in declaration.declarations.iter().enumerate() {
             let node = match &declarator.init {
                 Some(Expression::JSXElement(element)) => element.node_id(),
@@ -236,6 +248,9 @@ impl Builder<'_, '_> {
     ) {
         match plan {
             Ok(plan) => {
+                if self.options.dom_elements.is_some() {
+                    foreign_elements(&plan, &mut self.plans.foreign);
+                }
                 let parent = self.stack.last().copied();
                 let this_owner = match parent {
                     Some(parent) if !self.owns_this() => self.plans.roots[&parent].this_owner,
@@ -280,7 +295,7 @@ impl Builder<'_, '_> {
                 "Show in an unexpected position",
             )),
             // The root's own `this` tag stays when the root replaces its own `this`.
-            None => self.node(element, self.owns_this()),
+            None => self.node(element, self.owns_this(), false),
         }
     }
 
@@ -403,6 +418,13 @@ impl Builder<'_, '_> {
     fn children_expressions<'a>(&mut self, children: &[JSXChild<'a>]) {
         for child in children {
             match child {
+                // Another renderer's element is a root of its own, nested in this one.
+                JSXChild::Element(element)
+                    if !self.plans.foreign.is_empty()
+                        && self.plans.foreign.contains(&element.node_id()) =>
+                {
+                    self.visit_jsx_element(element);
+                }
                 JSXChild::Element(element) => self.element_expressions(element),
                 JSXChild::Fragment(fragment) => self.children_expressions(&fragment.children),
                 JSXChild::ExpressionContainer(container) => {
@@ -430,6 +452,7 @@ impl Builder<'_, '_> {
     pub(crate) fn element(&self, element: &JSXElement<'_>) -> Result<Element, Unsupported> {
         let opening = &element.opening_element;
         let tag = native_tag(&opening.name).expect("a native tag");
+        let universal = self.options.universal_tag(&tag);
         let mut flags = ElementFlags::default();
         let mut attrs = Vec::with_capacity(opening.attributes.len());
         let mut xmlns = None;
@@ -498,7 +521,7 @@ impl Builder<'_, '_> {
                         span: attribute.span,
                     });
                 }
-                if !self.options.universal {
+                if !universal {
                     continue;
                 }
             }
@@ -509,23 +532,21 @@ impl Builder<'_, '_> {
                     let span = attribute.span;
                     let (folded, child) = match &attribute.value {
                         Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                            // Babel's `detectExpressions` reads the attributes as written: it
+                            // counts as any other attribute, promoted to the child or not.
+                            if !matches!(
+                                container.expression,
+                                JSXExpression::StringLiteral(_) | JSXExpression::NumericLiteral(_)
+                            ) {
+                                flags.expression_attrs = true;
+                            }
                             let Some(expression) = container.expression.as_expression() else {
                                 // The universal transform takes an empty one too: no child.
-                                if self.options.universal {
+                                if universal {
                                     children_attribute = None;
                                 }
                                 continue;
                             };
-                            // Babel's `detectExpressions` counts it as any other attribute
-                            // where it stays one (not promoted to the child).
-                            if !matches!(
-                                container.expression,
-                                JSXExpression::StringLiteral(_) | JSXExpression::NumericLiteral(_)
-                            ) && (!element.children.is_empty()
-                                || solid_html::is_void_element(&tag))
-                            {
-                                flags.expression_attrs = true;
-                            }
                             children_attribute = Some(attribute);
                             match self.fold(expression)? {
                                 Some((folded, _)) => (Some(InlineValue::Folded(folded)), None),
@@ -542,7 +563,7 @@ impl Builder<'_, '_> {
                             (Some(InlineValue::Text(text)), None)
                         }
                         // The universal transform writes a bare one as a prop like any other.
-                        None if self.options.universal => (None, None),
+                        None if universal => (None, None),
                         _ => continue,
                     };
                     if folded.is_some() || child.is_some() {
@@ -561,7 +582,7 @@ impl Builder<'_, '_> {
                     }
                 }
                 // The universal transform knows no `textContent`.
-                if name == "textContent" && !self.options.universal {
+                if name == "textContent" && !universal {
                     children_attribute = None;
                 }
             }
@@ -616,7 +637,7 @@ impl Builder<'_, '_> {
             // The universal transform takes a `children` attribute before the first spread that
             // reads nothing reactive as it does without a spread: never a prop, the element's
             // child when it has no JSX children.
-            if self.options.universal
+            if universal
                 && name == "children"
                 && let Some(spread) = &spread
                 && attribute.span.start < spread.offset
@@ -638,13 +659,13 @@ impl Builder<'_, '_> {
                 }
             }
             if let Some(spread) = &mut spread {
-                if let Some(slot) = self.spread_attribute(attribute, name, spread)? {
+                if let Some(slot) = self.spread_attribute(attribute, name, spread, universal)? {
                     attrs.push(slot);
                 }
                 continue;
             }
             // The internal hydration key is never output by the web renderers.
-            if name == "_hk" && !self.options.universal {
+            if name == "_hk" && !universal {
                 continue;
             }
             let span = attribute.span;
@@ -663,7 +684,7 @@ impl Builder<'_, '_> {
                         continue;
                     };
                     // The universal transform takes a `ref` before it folds anything.
-                    let fold = if self.options.universal && name == "ref" {
+                    let fold = if universal && name == "ref" {
                         None
                     } else {
                         self.fold(expression)?
@@ -688,7 +709,8 @@ impl Builder<'_, '_> {
                                 {
                                     // A textarea's default value is its content to the server,
                                     // read as a child expression is (folded as one).
-                                    let mut insert = self.hole(container, expression, false)?;
+                                    let mut insert =
+                                        self.hole(container, expression, false, universal)?;
                                     insert.span = span;
                                     *child = Some(Box::new(insert));
                                 }
@@ -734,9 +756,9 @@ impl Builder<'_, '_> {
             // The universal transform knows no void elements.
             Some(attribute)
                 if element.children.is_empty()
-                    && (self.options.universal || !solid_html::is_void_element(&tag)) =>
+                    && (universal || !solid_html::is_void_element(&tag)) =>
             {
-                Some(self.children_attribute(attribute)?)
+                Some(self.children_attribute(attribute, universal)?)
             }
             _ => None,
         };
@@ -768,20 +790,21 @@ impl Builder<'_, '_> {
                         container,
                         expression,
                         follows_expression,
+                        universal,
                     )?));
                 }
                 JSXChild::Element(child) => match self.lowered_show(child) {
                     Some(lowering) => {
                         let follows = self.follows_expression(&element.children, index);
                         children.push(PlanNode::Insert(
-                            self.show_insert(child, lowering, follows)?,
+                            self.show_insert(child, lowering, follows, universal)?,
                         ));
                     }
-                    None => children.push(self.node(child, false)?),
+                    None => children.push(self.node(child, false, !universal)?),
                 },
                 // An error in legacy, which the emitter reports.
                 JSXChild::Fragment(fragment) => {
-                    children.push(PlanNode::Fragment(self.fragment(fragment)?));
+                    children.push(PlanNode::Fragment(self.fragment(fragment, !universal)?));
                 }
                 JSXChild::Spread(spread) => {
                     let dynamic = self.dynamic(&spread.expression)?.is_dynamic(false, false);
@@ -809,6 +832,7 @@ impl Builder<'_, '_> {
             node: element.node_id(),
             span: element.span,
             tag,
+            universal,
             attrs,
             spread,
             children,
@@ -946,11 +970,15 @@ impl Builder<'_, '_> {
 
     /// A `children` attribute as the element's child: its expression as a hole, a string as
     /// the static text it is, as written.
-    fn children_attribute(&self, attribute: &JSXAttribute<'_>) -> Result<Insert, Unsupported> {
+    fn children_attribute(
+        &self,
+        attribute: &JSXAttribute<'_>,
+        universal: bool,
+    ) -> Result<Insert, Unsupported> {
         match &attribute.value {
             Some(JSXAttributeValue::ExpressionContainer(container)) => {
                 let expression = container.expression.as_expression().expect("checked");
-                self.hole(container, expression, false)
+                self.hole(container, expression, false, universal)
             }
             Some(JSXAttributeValue::StringLiteral(literal)) => {
                 let text = literal
@@ -958,7 +986,7 @@ impl Builder<'_, '_> {
                     .as_str()
                     .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
                 // The universal transform decodes it as any attribute string.
-                let text = if self.options.universal {
+                let text = if universal {
                     decode_jsx_attribute_entities(text)
                 } else {
                     text.to_owned()
@@ -989,6 +1017,7 @@ impl Builder<'_, '_> {
         attribute: &JSXAttribute<'_>,
         name: String,
         spread: &mut Spread,
+        universal: bool,
     ) -> Result<Option<AttrSlot>, Unsupported> {
         let span = attribute.span;
         let is_ref =
@@ -1004,7 +1033,7 @@ impl Builder<'_, '_> {
                     }
                 }
                 // The universal transform sets a `ref` written without an expression as a prop.
-                _ if !self.options.universal => Ok(None),
+                _ if !universal => Ok(None),
                 _ => {
                     let (value, text_span) = match &attribute.value {
                         Some(JSXAttributeValue::StringLiteral(literal)) => {
@@ -1056,7 +1085,6 @@ impl Builder<'_, '_> {
                         .map(|text| Confident::Str(text.to_owned())),
                     _ => None,
                 };
-                let universal = self.options.universal;
                 SpreadValue::Expression {
                     value: ExprRef(expression.node_id()),
                     dynamic: dynamic.is_dynamic(false, true),
@@ -1105,12 +1133,14 @@ impl Builder<'_, '_> {
         Ok(None)
     }
 
-    /// A child expression: inlined when it folds, a hole otherwise.
+    /// A child expression of a native element (`universal`: the universal renderer's): inlined
+    /// when it folds, a hole otherwise.
     fn hole(
         &self,
         container: &JSXExpressionContainer<'_>,
         expression: &Expression<'_>,
         follows_expression: bool,
+        universal: bool,
     ) -> Result<Insert, Unsupported> {
         let lookup = Lookup::new(self.values);
         let folded = static_jsx_expression(&container.expression, &lookup);
@@ -1118,7 +1148,7 @@ impl Builder<'_, '_> {
         let literal = static_jsx_expression(&container.expression, &Unbound).is_some();
         // Babel's `isDynamic(expr, { checkMember: true })` for a child: tags do not count.
         let dynamic = self.dynamic(expression)?.is_dynamic(false, true);
-        let branches = if self.options.universal {
+        let branches = if universal {
             Branches::Lowered
         } else {
             Branches::Source
@@ -1842,7 +1872,7 @@ impl Resolve for Lookup<'_> {
 
 /// The tag of a native element, `None` for a component (a capitalized, `_` or `$` initial, a
 /// member expression or `this`).
-fn native_tag(name: &JSXElementName<'_>) -> Option<String> {
+pub(crate) fn native_tag(name: &JSXElementName<'_>) -> Option<String> {
     match name {
         JSXElementName::Identifier(identifier) => Some(identifier.name.to_string()),
         JSXElementName::IdentifierReference(identifier) => {
@@ -1854,6 +1884,35 @@ fn native_tag(name: &JSXElementName<'_>) -> Option<String> {
             Some(format!("{}:{}", name.namespace.name, name.name.name))
         }
         JSXElementName::MemberExpression(_) | JSXElementName::ThisExpression(_) => None,
+    }
+}
+
+/// Collects the elements a plan leaves for another renderer ([`PlanNode::Foreign`]).
+fn foreign_elements(node: &PlanNode, found: &mut rustc_hash::FxHashSet<NodeId>) {
+    match node {
+        PlanNode::Element(element) => {
+            for child in &element.children {
+                foreign_elements(child, found);
+            }
+        }
+        PlanNode::Component(component) => {
+            for child in &component.children {
+                if let crate::ComponentChild::Node(child) = child {
+                    foreign_elements(child, found);
+                }
+            }
+        }
+        PlanNode::Fragment(fragment) => {
+            for child in &fragment.children {
+                if let crate::FragmentChild::Node(child) = child {
+                    foreign_elements(child, found);
+                }
+            }
+        }
+        PlanNode::Foreign(node) => {
+            found.insert(*node);
+        }
+        PlanNode::Text { .. } | PlanNode::Insert(_) => {}
     }
 }
 
@@ -2326,6 +2385,9 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
             _ => None,
         };
         if let Some((node, arrow)) = site {
+            if std::mem::replace(&mut self.class_field_root, true) {
+                self.plans.lowered_after_error = true;
+            }
             let property = property.node_id();
             self.sites.insert(
                 node,
@@ -2380,7 +2442,7 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
 
     fn visit_jsx_fragment(&mut self, fragment: &JSXFragment<'a>) {
         if self.error.is_none() {
-            let plan = self.fragment(fragment).map(PlanNode::Fragment);
+            let plan = self.fragment(fragment, false).map(PlanNode::Fragment);
             self.root(fragment.node_id(), fragment.span, plan);
             self.this_sites(RootKey::Jsx(fragment.node_id()), |sites| {
                 sites.visit_jsx_fragment(fragment);
