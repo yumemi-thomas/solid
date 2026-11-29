@@ -25,6 +25,20 @@ pub struct Input {
     pub kind: InputKind,
 }
 
+impl InputKind {
+    /// The kind a file name gives: `.tsrx` is TSRX, any other name ending in `x` JSX, the rest
+    /// scripts.
+    pub fn of(filename: &str) -> Self {
+        if filename.ends_with(".tsrx") {
+            InputKind::Tsrx
+        } else if filename.ends_with('x') {
+            InputKind::Jsx
+        } else {
+            InputKind::Script
+        }
+    }
+}
+
 impl Input {
     pub fn mentions(&self, text: &str) -> bool {
         self.source.contains(text)
@@ -109,11 +123,7 @@ fn probes(dir: &Path, out: &mut Vec<Input>) {
     for path in files {
         let Some(source) = read(&path) else { continue };
         let filename = path.file_name().unwrap().to_string_lossy().into_owned();
-        let kind = if filename.ends_with('x') {
-            InputKind::Jsx
-        } else {
-            InputKind::Script
-        };
+        let kind = InputKind::of(&filename);
         out.push(Input {
             filename,
             path,

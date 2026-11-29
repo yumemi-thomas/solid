@@ -422,6 +422,29 @@ pub fn all_tasks() -> Vec<Task> {
                 });
             }),
         ),
+        // Option errors, raised before any parse: each input gets the same message.
+        task(
+            "config/refresh-jsx",
+            TaskKind::Refresh(|o| o.jsx = Some(true)),
+        ),
+        task(
+            "config/server-fn-no-mode",
+            TaskKind::Directives(|o| o.mode = None),
+        ),
+        task(
+            "config/server-fn-bad-env",
+            TaskKind::Directives(|o| {
+                o.mode = Some("server".into());
+                o.env = Some("staging".into());
+            }),
+        ),
+        task(
+            "config/server-fn-no-filename",
+            TaskKind::Directives(|o| {
+                o.mode = Some("client".into());
+                o.filename = None;
+            }),
+        ),
         task("source-names", TaskKind::SourceNames(|_| {})),
         task(
             "source-names/source-map",

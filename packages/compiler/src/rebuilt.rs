@@ -8,11 +8,15 @@ use solid_legacy::{
 };
 
 fn to_napi(output: solid_compile::Output) -> TransformResult {
+    let (css, css_hash) = match output.css {
+        Some(stylesheet) => (Some(stylesheet.css), stylesheet.hash),
+        None => (None, None),
+    };
     TransformResult {
         code: output.code,
         map: output.map,
-        css: None,
-        css_hash: None,
+        css,
+        css_hash,
     }
 }
 

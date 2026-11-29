@@ -1009,3 +1009,117 @@ fn rebuilt_universal_transform_probes() {
         assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
     }
 }
+
+/// Error parity: over the probes, the rebuild raises every kind of error it implements itself,
+/// with legacy's message and position: parse errors, removed 1.x attributes, the validator,
+/// fragment children, the server-function rules, and option errors.
+#[test]
+fn rebuilt_errors_match_legacy() {
+    let inputs: Vec<_> = solid_diff::inputs::discover()
+        .into_iter()
+        .filter(|input| input.path.components().any(|c| c.as_os_str() == "probes"))
+        .collect();
+    let tasks: Vec<_> = all_tasks()
+        .into_iter()
+        .filter(|task| {
+            matches!(
+                task.name.as_str(),
+                "jsx/dom"
+                    | "jsx/ssr"
+                    | "jsx/dom/source-map"
+                    | "jsx/dom-hydratable"
+                    | "lazy"
+                    | "refresh/vite"
+                    | "refresh/esm"
+                    | "server-fn/server"
+                    | "source-names"
+                    | "vite/ssr"
+            ) || task.name.starts_with("config/")
+        })
+        .collect();
+    let report = solid_diff::errors::error_parity(&inputs, &tasks, 4);
+    let disagreed: Vec<_> = report
+        .classes
+        .iter()
+        .filter(|(_, class)| class.differed > 0)
+        .collect();
+    assert!(disagreed.is_empty(), "{disagreed:?}");
+    for kind in [
+        "on <_> was removed in Solid",
+        "namespace, which was removed in Solid",
+        "The HTML provided is malformed",
+        "Fragments can only be used top level in JSX",
+        "Fragments and spread children are not implemented yet",
+        "Expected corresponding JSX closing tag",
+        "Unterminated string",
+        "Identifiers in JSX cannot contain hyphens",
+        "Missing initializer in const declaration",
+        "Unexpected token",
+        "transformRefresh _ option must be",
+        "transformRefresh does not support",
+        "transformDirectives requires a _ option of",
+        "transformDirectives _ option must be",
+        "transformDirectives requires a _ option",
+        "server functions cannot capture",
+        "module can only export server functions",
+    ] {
+        let rebuilt: usize = report
+            .classes
+            .iter()
+            .filter(|(class, _)| class.contains(kind))
+            .map(|(_, class)| class.rebuilt)
+            .sum();
+        assert!(
+            rebuilt > 0,
+            "no error of kind {kind:?} raised by the rebuild"
+        );
+    }
+}
+
+/// The `.tsrx` probes are TSRX inputs: they get `tsrx-projection` and neither `refresh` nor
+/// `source-names`, the rebuilt `transform` refuses every one of them, and legacy's outcome on
+/// each is either an error or a stylesheet (empty without a `<style>`), so the harness compares
+/// `css` and `css_hash` for TSRX.
+#[test]
+fn tsrx_probes_are_tsrx_and_refused() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    let inputs = solid_diff::inputs::discover();
+    let probes: Vec<_> = inputs
+        .iter()
+        .filter(|input| input.path.components().any(|c| c.as_os_str() == "probes"))
+        .filter(|input| input.filename.ends_with(".tsrx"))
+        .collect();
+    assert!(probes.len() >= 35, "only {} TSRX probes", probes.len());
+    let tasks = all_tasks();
+    let (mut errors, mut styled) = (0, 0);
+    for probe in &probes {
+        assert_eq!(probe.kind, InputKind::Tsrx, "{}", probe.filename);
+        for task in &tasks {
+            let applies = task.applies_to(probe);
+            if task.name == "tsrx-projection" || task.name.starts_with("jsx/") {
+                assert!(applies, "{} skips {}", task.name, probe.filename);
+            }
+            if task.name.starts_with("refresh/") || task.name.starts_with("source-names") {
+                assert!(!applies, "{} runs on {}", task.name, probe.filename);
+            }
+            if task.name == "jsx/dom" || task.name == "jsx/ssr" {
+                assert_eq!(
+                    rebuild_coverage(task, probe),
+                    Some(Coverage::Fallback("TSRX syntax")),
+                    "{} on {}",
+                    task.name,
+                    probe.filename
+                );
+            }
+        }
+        let dom = tasks.iter().find(|task| task.name == "jsx/dom").unwrap();
+        let legacy = Legacy.run(dom, probe);
+        match (&legacy.error, &legacy.css) {
+            (Some(_), _) => errors += 1,
+            (None, Some(_)) => styled += usize::from(legacy.css_hash.is_some()),
+            (None, None) => panic!("{}: a TSRX output without css", probe.filename),
+        }
+    }
+    assert!(errors >= 12, "only {errors} TSRX error probes");
+    assert!(styled >= 9, "only {styled} TSRX probes with a scoped style");
+}

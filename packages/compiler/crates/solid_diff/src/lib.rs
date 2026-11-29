@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use napi::Either;
 use solid_legacy::{RendererOption, SourceNamesOption};
 
+pub mod errors;
 pub mod facts;
 pub mod inputs;
 pub mod snapshot;
