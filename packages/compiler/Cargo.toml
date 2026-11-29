@@ -25,6 +25,7 @@ solid_plan = { path = "crates/solid_plan" }
 solid_emit_dom = { path = "crates/solid_emit_dom" }
 solid_emit_ssr = { path = "crates/solid_emit_ssr" }
 solid_passes = { path = "crates/solid_passes" }
+solid_style = { path = "crates/solid_style" }
 solid_compile = { path = "crates/solid_compile" }
 
 [package]
