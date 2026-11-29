@@ -17,10 +17,12 @@ pub use solid_semantic::StaticValue;
 mod build;
 pub mod confident;
 mod order;
+mod precheck;
 pub mod text;
 
 pub use build::build;
 pub use order::{EmitOrder, NestedOrder, Phase, emit_order};
+pub use precheck::precheck;
 
 /// Options that change what a root means (not how a mode prints it).
 #[derive(Clone, Debug, Default)]

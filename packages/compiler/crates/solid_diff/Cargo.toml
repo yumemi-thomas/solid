@@ -24,3 +24,6 @@ napi = { version = "3.12", default-features = false, features = ["napi4", "noop"
 [[bin]]
 name = "solid-diff"
 path = "src/main.rs"
+
+[dev-dependencies]
+solid_plan.workspace = true

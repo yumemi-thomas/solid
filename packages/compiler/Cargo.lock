@@ -1538,6 +1538,7 @@ dependencies = [
  "rustc-hash",
  "solid_kernel",
  "solid_legacy",
+ "solid_plan",
  "solid_semantic",
  "solid_syntax",
  "solidjs-compiler",

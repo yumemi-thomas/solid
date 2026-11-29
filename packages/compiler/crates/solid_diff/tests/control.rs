@@ -432,3 +432,37 @@ fn rebuilt_transform_falls_back_per_module() {
         );
     }
 }
+
+/// The syntactic precheck only refuses what the plan builder refuses: on every input it rejects,
+/// building the plans after a full analysis is unsupported too.
+#[test]
+fn precheck_refuses_only_what_the_builder_refuses() {
+    use solid_semantic::{Needs, Options};
+    let inputs = solid_diff::inputs::discover();
+    let mut refused = 0;
+    for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
+        let allocator = oxc_allocator::Allocator::default();
+        let document = solid_kernel::Document::new(&input.source, &input.filename);
+        let Ok(module) = solid_syntax::parse(&allocator, &document) else {
+            continue;
+        };
+        if solid_plan::precheck(&module).is_ok() {
+            continue;
+        }
+        refused += 1;
+        let facts = solid_semantic::analyze(
+            &module,
+            Needs::JSX | Needs::STATIC_VALUES,
+            &Options::default(),
+        );
+        let options = solid_plan::PlanOptions {
+            wrap_conditionals: true,
+        };
+        assert!(
+            solid_plan::build(&module, &facts, &options).is_err(),
+            "precheck refused {:?}, the builder did not",
+            input.path
+        );
+    }
+    assert!(refused > 3_000, "only {refused} refused");
+}

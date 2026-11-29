@@ -324,6 +324,9 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
     if options.tsrx {
         return unsupported("TSRX syntax");
     }
+    if options.dom.hydratable {
+        return unsupported("hydratable output");
+    }
     let path = options.filename.unwrap_or("");
     let Ok(source_type) = solid_syntax::source_type(path) else {
         return unsupported("file extension");
@@ -337,6 +340,10 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
         && !module.has_jsx_import_source(required)
     {
         return Ok(Transformed::Output(Output::source(source)));
+    }
+    // Refuse before analysis what the plan would refuse on syntax alone.
+    if let Err(unsupported) = solid_plan::precheck(&module) {
+        return Ok(Transformed::Unsupported(unsupported));
     }
     let jsx = Jsx {
         dom: DomOptions { ..options.dom },
