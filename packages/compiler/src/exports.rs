@@ -107,16 +107,6 @@ fn same_result(a: &TransformResult, b: &TransformResult) -> bool {
     *code == b.code && *map == b.map && *css == b.css && *css_hash == b.css_hash
 }
 
-/// Experimental host-independent TSRX projection for typechecking tools.
-#[cfg(feature = "tsrx")]
-#[napi]
-pub fn project_tsrx_for_typecheck(
-    code: String,
-    options: Option<solid_legacy::ProjectTsrxForTypecheckOptions>,
-) -> Result<solid_legacy::TsrxTypecheckProjectionResult> {
-    solid_legacy::project_tsrx_for_typecheck_node(code, options)
-}
-
 /// The `"use server"` directive pass — a second, independent transform over
 /// the same parse infrastructure as the JSX pass. Applies to plain
 /// `.js`/`.ts` modules as well as JSX/TSX.
