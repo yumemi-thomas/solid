@@ -903,7 +903,8 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
 4. **JSX DOM**: `solid_plan` and `DomEmitter`. `transform` with `generate: "dom"` switches.
 5. **SSR, universal, dynamic.**
 6. **TSRX** lowered directly (`docs/legacy-tsrx-inventory.md` §8; S1, the span-independent
-   traversal, is built). Decided: legacy's CSS engine moves once into a shared leaf crate,
+   traversal, is built, and S2: the frontend shared with legacy, `solid_tsrx`, reports its
+   errors as legacy does). Decided: legacy's CSS engine moves once into a shared leaf crate,
    `solid_style`, used by legacy and the rebuild; TSRX without source maps stays refused until
    the cutover, where its comment placement changes as an intended ledger change. Then
    `crates/solid_legacy` is deleted. Until then the rebuilt

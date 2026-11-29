@@ -553,12 +553,14 @@ module whose frontend fails returns legacy's exact message; any successful TSRX 
 `ssr/lazyDestructuring`, `ssr/lazyScopes`) in every ported task, plus the parse and semantic
 error probes.
 
-Open before S2 starts: where the frontend code lives. Its error path needs legacy's engine
-call and diagnostic formatting (`tsrx/mod.rs`), the tape walker (`tape.rs`, 206 lines) and the
-semantic IR (`semantic.rs`, 1,261 lines), whose walk raises the lazy-destructuring error after
-other checks in tape order. Option (c) moves them rather than copying them, which means legacy
-would import them from a shared crate (as decided for `solid_style`); legacy is frozen as the
-oracle meanwhile, so this needs the same kind of decision before S2.
+Done. Decided first: the frontend code moves, as `solid_style` will. The engine call and its
+diagnostics, the tape walker and the semantic IR moved once into the leaf crate `solid_tsrx`,
+which legacy imports (its outputs checked unchanged against a snapshot of every task). The
+rebuild's `solid_syntax::tsrx::check` (feature `tsrx`) runs the engine and the IR before
+anything else, as legacy does, and returns legacy's message on failure; a module both accept is
+still `Unsupported`. That unlocks the 4 lazy inputs and the parse and semantic error probes in
+every ported task. Errors raised later (style planning, the transform under a TSRX tree) stay
+legacy's. `<style>` will be refused in S3 until `solid_style` lands (another lane moves it).
 
 **S3: control flow (option (c) without templates or styles).** Code blocks, `@if` chains,
 `@for`, `@switch` and `@try`. It refuses:

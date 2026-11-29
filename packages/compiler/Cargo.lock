@@ -1701,6 +1701,7 @@ dependencies = [
  "oxc_syntax 0.160.0",
  "rustc-hash",
  "solid_kernel",
+ "solid_tsrx",
 ]
 
 [[package]]

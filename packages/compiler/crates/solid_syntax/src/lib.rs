@@ -4,6 +4,8 @@
 //! such as "is this expression preceded by a `/*@static*/` comment", are answered here.
 
 pub mod babel;
+#[cfg(feature = "tsrx")]
+pub mod tsrx;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{Comment, Program};

@@ -6,6 +6,10 @@ rust-version = "1.99"
 publish = false
 description = "Parses TSX/JSX into the tree every later crate reads. The only crate that reads source bytes."
 
+[features]
+# The TSRX frontend (`solid_tsrx`, shared with legacy).
+tsrx = ["dep:solid_tsrx"]
+
 [dependencies]
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
@@ -14,3 +18,4 @@ oxc_span.workspace = true
 oxc_syntax.workspace = true
 rustc-hash.workspace = true
 solid_kernel.workspace = true
+solid_tsrx = { workspace = true, optional = true }
