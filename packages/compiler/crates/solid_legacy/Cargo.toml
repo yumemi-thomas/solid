@@ -20,6 +20,9 @@ tsrx = [
   "dep:tsrx_tape_schema",
 ]
 
+# Records every classification decision, for the rebuild's fact comparison.
+trace = []
+
 [dependencies]
 html5ever = "0.39.0"
 htmlize = { version = "1", features = ["unescape"] }

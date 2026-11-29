@@ -1,0 +1,70 @@
+//! Facts about a module, computed once on the untouched tree.
+//!
+//! Facts own their data and refer to the tree by `NodeId` and `SymbolId`, never by reference,
+//! so nothing here can observe a tree that a later pass has changed.
+
+use oxc_semantic::{Scoping, SemanticBuilder};
+use solid_syntax::Module;
+
+pub mod jsx;
+
+pub use jsx::{Dynamic, JsxFacts};
+
+/// Which facts a caller needs. Analysis computes only these (and what they depend on).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Needs(u8);
+
+impl Needs {
+    pub const SCOPING: Self = Self(1);
+    pub const JSX: Self = Self(2);
+
+    pub fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+impl std::ops::BitOr for Needs {
+    type Output = Self;
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+pub struct Options<'o> {
+    /// The comment text that marks a JSX expression static, `@static` by default.
+    pub static_marker: &'o str,
+}
+
+impl Default for Options<'_> {
+    fn default() -> Self {
+        Self {
+            static_marker: "@static",
+        }
+    }
+}
+
+pub struct Facts {
+    pub scoping: Scoping,
+    jsx: Option<JsxFacts>,
+}
+
+impl Facts {
+    pub fn jsx(&self) -> &JsxFacts {
+        self.jsx
+            .as_ref()
+            .expect("analysis was not asked for Needs::JSX")
+    }
+}
+
+/// Computes the facts `needs` asks for. Scopes are always built: every other fact reads them.
+pub fn analyze(module: &Module<'_>, needs: Needs, options: &Options<'_>) -> Facts {
+    let scoping = SemanticBuilder::new()
+        .with_build_nodes(false)
+        .build(&module.program)
+        .semantic
+        .into_scoping();
+    let jsx = needs
+        .contains(Needs::JSX)
+        .then(|| jsx::analyze(module, &scoping, options));
+    Facts { scoping, jsx }
+}

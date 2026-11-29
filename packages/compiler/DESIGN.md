@@ -169,6 +169,23 @@ Each fact is one module with one `compute` function. Facts may read other facts 
 `imports` and `scoping`); `analyze` computes them in dependency order. Adding a fact means
 adding a flag, a field, a module and an accessor.
 
+Node ids are final only after `analyze`: `oxc_semantic` renumbers what the parser assigned, so
+nothing may record a `NodeId` before analysis.
+
+**JSX classification** is computed bottom-up for every expression inside a JSX root in one
+`Visit` pass (`enter_node`/`leave_node`), so a question is a hash lookup instead of a walk.
+`solid-diff --facts` checks it against every question the legacy compiler asks while compiling
+all inputs in seven modes: 258,511 questions about source nodes, 0 disagreements. The other
+7,375 (2.8%) are about nodes legacy produced itself before classifying them, and the plan must
+decide those:
+
+| Questions | Rewritten before classification                                        | Decided by            |
+| --------- | ---------------------------------------------------------------------- | --------------------- |
+| ~6,950    | `<Show>` lowered to a ternary, fragment, call, `!` or array            | plan: Show lowering   |
+| ~245      | constants inlined (`const c = "x"`, `-1`, `a + "/p"`, `f ? "a" : "b"`) | a static-value fact   |
+| ~145      | attributes normalized (`textContent`, `prop:`, `<style>` templates)    | plan: attribute slots |
+| 26        | fragment children as arrays, JSX text as strings                       | plan: children        |
+
 The classification rules move here from `shared/classify.rs`; the hand-written scope stack in
 `shared/bindings.rs` and the per-transform `push_var_scope` calls are replaced by `Scoping`.
 

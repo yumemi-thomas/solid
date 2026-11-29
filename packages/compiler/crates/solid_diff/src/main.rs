@@ -66,6 +66,60 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    if args.iter().any(|arg| arg == "--facts") {
+        let started = std::time::Instant::now();
+        let report = solid_diff::facts::compare_facts(&inputs, threads);
+        println!(
+            "facts: {} inputs, {} questions: {} agreed, {} agreed without the marker, {} disagreed, {} unanswered, {} about rewritten nodes ({:.1}s)",
+            report.inputs,
+            report.questions,
+            report.agreed,
+            report.agreed_without_marker,
+            report.disagreed.len(),
+            report.unanswered.len(),
+            report.rewritten.len(),
+            started.elapsed().as_secs_f64()
+        );
+        for (label, list) in [
+            ("disagreed", &report.disagreed),
+            ("unanswered", &report.unanswered),
+            ("rewritten", &report.rewritten),
+        ] {
+            for m in list.iter().take(show) {
+                println!(
+                    "  {label} {} {}:{}-{} tags={} legacy={} new={:?}  `{}`",
+                    m.mode,
+                    m.input,
+                    m.span.0,
+                    m.span.1,
+                    m.check_tags,
+                    m.legacy,
+                    m.new,
+                    m.text.replace('\n', " ")
+                );
+            }
+        }
+        let mut groups: BTreeMap<String, (usize, String)> = BTreeMap::new();
+        for m in &report.rewritten {
+            let key = format!("{:?} asked at {:?}", m.kinds.0, m.kinds.1.first());
+            let entry = groups.entry(key).or_insert((0, m.text.replace('\n', " ")));
+            entry.0 += 1;
+        }
+        let mut groups: Vec<_> = groups.into_iter().collect();
+        groups.sort_by_key(|group| std::cmp::Reverse(group.1.0));
+        for (key, (count, example)) in groups {
+            println!(
+                "  {count:>6} rewritten: {key}  e.g. `{}`",
+                example.chars().take(70).collect::<String>()
+            );
+        }
+        return if report.disagreed.is_empty() && report.unanswered.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
     if let Some(file) = value("--record") {
         let text = snapshot::record(&Legacy, &inputs, &tasks, threads);
         std::fs::write(&file, &text).expect("write snapshot");

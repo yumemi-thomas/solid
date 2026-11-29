@@ -5,6 +5,20 @@ members = ["crates/*"]
 default-members = ["."]
 resolver = "3"
 
+# Versions shared by the rebuilt crates (the legacy crate pins its own).
+[workspace.dependencies]
+oxc_allocator = "0.160"
+oxc_ast = "0.160"
+oxc_ast_visit = "0.160"
+oxc_parser = "0.160"
+oxc_semantic = "0.160"
+oxc_span = "0.160"
+oxc_syntax = "0.160"
+rustc-hash = "2"
+solid_kernel = { path = "crates/solid_kernel" }
+solid_syntax = { path = "crates/solid_syntax" }
+solid_semantic = { path = "crates/solid_semantic" }
+
 [package]
 name = "solidjs-compiler"
 version = "0.0.0"

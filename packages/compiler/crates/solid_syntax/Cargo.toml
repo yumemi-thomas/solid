@@ -1,0 +1,15 @@
+[package]
+name = "solid_syntax"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "Parses TSX/JSX into the tree every later crate reads. The only crate that reads source bytes."
+
+[dependencies]
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_parser.workspace = true
+oxc_span.workspace = true
+oxc_syntax.workspace = true
+solid_kernel.workspace = true

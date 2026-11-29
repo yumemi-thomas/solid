@@ -1517,7 +1517,23 @@ name = "solid_diff"
 version = "0.0.0"
 dependencies = [
  "napi",
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_syntax 0.160.0",
+ "rustc-hash",
+ "solid_kernel",
  "solid_legacy",
+ "solid_semantic",
+ "solid_syntax",
+]
+
+[[package]]
+name = "solid_kernel"
+version = "0.0.0"
+dependencies = [
+ "oxc_span 0.160.0",
 ]
 
 [[package]]
@@ -1542,6 +1558,33 @@ dependencies = [
  "tsrx_parser_engine",
  "tsrx_syntax",
  "tsrx_tape_schema",
+]
+
+[[package]]
+name = "solid_semantic"
+version = "0.0.0"
+dependencies = [
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_semantic 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_syntax 0.160.0",
+ "rustc-hash",
+ "solid_kernel",
+ "solid_syntax",
+]
+
+[[package]]
+name = "solid_syntax"
+version = "0.0.0"
+dependencies = [
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_parser 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_syntax 0.160.0",
+ "solid_kernel",
 ]
 
 [[package]]

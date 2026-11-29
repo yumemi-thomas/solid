@@ -7,7 +7,16 @@ publish = false
 description = "Runs two compilers over every input and option set and compares their output byte for byte."
 
 [dependencies]
-solid_legacy = { path = "../solid_legacy" }
+solid_legacy = { path = "../solid_legacy", features = ["trace"] }
+solid_kernel.workspace = true
+solid_syntax.workspace = true
+solid_semantic.workspace = true
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
+oxc_span.workspace = true
+oxc_syntax.workspace = true
+rustc-hash.workspace = true
 # `noop` stubs the Node-API symbols so the harness runs as a plain binary.
 napi = { version = "3.12", default-features = false, features = ["napi4", "noop"] }
 
