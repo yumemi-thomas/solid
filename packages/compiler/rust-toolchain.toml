@@ -1,0 +1,6 @@
+# The compiler's Rust toolchain: the latest stable. The WASI build overrides it
+# with RUSTUP_TOOLCHAIN (see .github/workflows/compiler-binaries.yml).
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-wasip1-threads"]
