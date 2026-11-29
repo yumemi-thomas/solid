@@ -34,6 +34,9 @@ pub const LEGACY: Exports = Exports {
 pub const REBUILT: Exports = Exports {
     lazy: |code, options| solidjs_compiler::rebuilt::transform_lazy(&code, options.as_ref()),
     refresh: |code, options| solidjs_compiler::rebuilt::transform_refresh(&code, options.as_ref()),
+    source_names: |code, options| {
+        solidjs_compiler::rebuilt::transform_source_names(&code, options.as_ref())
+    },
     ..LEGACY
 };
 
@@ -45,9 +48,8 @@ pub enum TaskKind {
     },
     Refresh(fn(&mut TransformRefreshOptions)),
     Directives(fn(&mut TransformDirectivesOptions)),
-    SourceNames {
-        source_map: bool,
-    },
+    /// `transformSourceNames`; the function adjusts the options after `filename` and `root`.
+    SourceNames(fn(&mut TransformSourceNamesOptions)),
     TsrxProjection,
     /// lazy → refresh (client only) → transform, as `@solidjs/vite-plugin` chains them.
     ViteChain {
@@ -67,7 +69,7 @@ impl Task {
             TaskKind::Lazy { .. } => true,
             TaskKind::Refresh(_) => input.kind == InputKind::Jsx,
             TaskKind::Directives(_) => input.mentions("use server"),
-            TaskKind::SourceNames { .. } => input.kind != InputKind::Tsrx,
+            TaskKind::SourceNames(_) => input.kind != InputKind::Tsrx,
             TaskKind::TsrxProjection => input.kind == InputKind::Tsrx,
         }
     }
@@ -320,10 +322,22 @@ pub fn all_tasks() -> Vec<Task> {
                 o.source_map = Some(true);
             }),
         ),
-        task("source-names", TaskKind::SourceNames { source_map: false }),
+        task("source-names", TaskKind::SourceNames(|_| {})),
         task(
             "source-names/source-map",
-            TaskKind::SourceNames { source_map: true },
+            TaskKind::SourceNames(|o| o.source_map = Some(true)),
+        ),
+        task(
+            "source-names/no-locations",
+            TaskKind::SourceNames(|o| o.locations = Some(false)),
+        ),
+        task(
+            "source-names/cwd-root",
+            TaskKind::SourceNames(|o| o.root = None),
+        ),
+        task(
+            "source-names/no-filename",
+            TaskKind::SourceNames(|o| o.filename = None),
         ),
         task("tsrx-projection", TaskKind::TsrxProjection),
         task("vite/client-dev", TaskKind::ViteChain { ssr: false }),
@@ -405,15 +419,15 @@ pub(crate) fn run(exports: &Exports, task: &Task, input: &Input) -> Outcome {
                 },
             }
         }
-        TaskKind::SourceNames { source_map } => outcome_of((exports.source_names)(
-            code,
-            Some(TransformSourceNamesOptions {
+        TaskKind::SourceNames(adjust) => {
+            let mut options = TransformSourceNamesOptions {
                 filename: filename(input),
                 root: Some("/".into()),
-                source_map: Some(*source_map),
                 ..Default::default()
-            }),
-        )),
+            };
+            adjust(&mut options);
+            outcome_of((exports.source_names)(code, Some(options)))
+        }
         TaskKind::TsrxProjection => {
             let options = solid_legacy::TsrxTypecheckProjectionOptions {
                 filename: filename(input),

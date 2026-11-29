@@ -156,3 +156,42 @@ fn rebuilt_refresh_rewrites_real_inputs() {
         }
     }
 }
+
+/// The rebuilt `source-names` export is exercised: in every option set it rewrites real inputs
+/// and the probes, and agrees with legacy on them.
+#[test]
+fn rebuilt_source_names_rewrites_real_inputs() {
+    let inputs = solid_diff::inputs::discover();
+    for task in all_tasks()
+        .into_iter()
+        .filter(|t| t.name.starts_with("source-names"))
+    {
+        let rewritten: Vec<_> = inputs
+            .iter()
+            .filter(|input| task.applies_to(input))
+            .filter(|input| solid_diff::Rebuilt.run(&task, input).code != input.source)
+            .collect();
+        assert!(
+            rewritten.len() >= 1_000,
+            "{}: only {} inputs rewritten",
+            task.name,
+            rewritten.len()
+        );
+        for probe in ["source-names-primitives.ts", "source-names-prefixes.tsx"] {
+            assert!(
+                rewritten.iter().any(|input| input.filename == probe),
+                "{}: {probe} not rewritten",
+                task.name
+            );
+        }
+        for input in rewritten {
+            assert_eq!(
+                solid_diff::Rebuilt.run(&task, input),
+                Legacy.run(&task, input),
+                "{}: {}",
+                task.name,
+                input.path.display()
+            );
+        }
+    }
+}
