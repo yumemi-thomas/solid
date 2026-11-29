@@ -587,12 +587,21 @@ impl Builder<'_, '_> {
                             let mut slot = self.runtime_attribute(name, expression, span)?;
                             if let AttrSlot::Write { name, child, .. } = &mut slot
                                 && matches!(attribute.name, JSXAttributeName::Identifier(_))
-                                && matches!(
+                            {
+                                if matches!(
                                     name.as_str(),
                                     "innerHTML" | "textContent" | "innerText"
-                                )
-                            {
-                                *child = Some(Box::new(self.child_value(expression, span)?));
+                                ) {
+                                    *child = Some(Box::new(self.child_value(expression, span)?));
+                                } else if tag.eq_ignore_ascii_case("textarea")
+                                    && matches!(name.as_str(), "value" | "defaultValue")
+                                {
+                                    // A textarea's default value is its content to the server,
+                                    // read as a child expression is (folded as one).
+                                    let mut insert = self.hole(container, expression, false)?;
+                                    insert.span = span;
+                                    *child = Some(Box::new(insert));
+                                }
                             }
                             attrs.push(slot);
                             continue;
@@ -612,11 +621,6 @@ impl Builder<'_, '_> {
         }
         if tag == "input" {
             flags.maybe_checkable = input_may_be_checkable(&opening.attributes);
-        }
-        if spread.is_none() && tag.eq_ignore_ascii_case("textarea") && folds_textarea_value(&attrs)
-        {
-            // The default value becomes the element's content (`ChildrenSource::TextareaValue`).
-            return Err(Unsupported::new(element.span, "textarea value"));
         }
         if tag.contains('-') {
             flags.custom_element = true;
@@ -1379,22 +1383,6 @@ fn native_tag(name: &JSXElementName<'_>) -> Option<String> {
         }
         JSXElementName::MemberExpression(_) | JSXElementName::ThisExpression(_) => None,
     }
-}
-
-/// Whether a textarea's default value is known at compile time, which Babel moves into its
-/// content: the first `defaultValue`, or the first `value` when there is no `defaultValue`.
-fn folds_textarea_value(attrs: &[AttrSlot]) -> bool {
-    let first = |key: &str| {
-        attrs.iter().find(|slot| match slot {
-            AttrSlot::Inline { name, .. }
-            | AttrSlot::Write { name, .. }
-            | AttrSlot::Event { name, .. } => name == key,
-            AttrSlot::Ref(_) | AttrSlot::Children(_) => false,
-        })
-    };
-    let inline = |slot: Option<&AttrSlot>| matches!(slot, Some(AttrSlot::Inline { .. }));
-    let default = first("defaultValue");
-    inline(default) || (default.is_none() && inline(first("value")))
 }
 
 /// Whether an attribute is written with this (identifier) name.

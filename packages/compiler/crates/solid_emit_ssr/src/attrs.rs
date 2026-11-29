@@ -54,9 +54,12 @@ impl solid_html::NamedAttribute for Planned<'_> {
 
 /// The SSR attribute planning: `$key` becomes `_key` (server markup identity), the stateful
 /// properties' special case renames every default to its attribute (a textarea's default is
-/// its content), then the last attribute of a name wins. No style or class splitting. Also
-/// whether the element is a link-claim anchor.
-pub(crate) fn plan(element: &Element) -> Result<(Vec<Planned<'_>>, bool), Refusal> {
+/// its content, taken out), then the last attribute of a name wins. No style or class
+/// splitting. Also whether the element is a link-claim anchor.
+#[allow(clippy::type_complexity)]
+pub(crate) fn plan(
+    element: &Element,
+) -> Result<(Vec<Planned<'_>>, bool, Option<Planned<'_>>), Refusal> {
     let mut attributes = Vec::with_capacity(element.attrs.len());
     for slot in &element.attrs {
         let (key, span, value) = match slot {
@@ -92,12 +95,11 @@ pub(crate) fn plan(element: &Element) -> Result<(Vec<Planned<'_>>, bool), Refusa
             span,
         });
     }
-    if solid_html::special_case_properties(&element.tag, &mut attributes, true).is_some() {
-        return Err(Unsupported::new(element.span, "SSR textarea value").into());
-    }
+    let content = solid_html::special_case_properties(&element.tag, &mut attributes, true)
+        .map(|index| attributes.remove(index));
     solid_html::dedupe(&mut attributes);
     let link_claim = element.tag == "a" && is_link_claim_candidate(&attributes);
-    Ok((attributes, link_claim))
+    Ok((attributes, link_claim, content))
 }
 
 /// What an element's child properties (`innerHTML`, `textContent`, `innerText`, `children`)

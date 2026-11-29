@@ -30,7 +30,7 @@ pub use order::{
     Body, Capture, CapturePlacement, EmitOrder, Lower, Mode, Out, Placement, Shape, Step, Stmt,
     traverse,
 };
-pub use precheck::precheck;
+pub use precheck::{Prechecked, precheck};
 
 /// Options that change what a root means (not how a mode prints it).
 #[derive(Clone, Debug, Default)]
@@ -271,8 +271,6 @@ pub enum ChildrenSource {
     Jsx,
     /// A `children` attribute on an element without JSX children.
     ChildrenAttribute,
-    /// A `<textarea>`'s literal `value`.
-    TextareaValue,
 }
 
 #[derive(Debug)]
@@ -318,8 +316,9 @@ pub enum AttrSlot {
         object: Option<Box<ObjectValue>>,
         /// A `class` array of string literals ending in an object literal (`["a", { b: c }]`).
         class_array: Option<Box<ClassArray>>,
-        /// For a child property (`innerHTML`, `textContent`, `innerText`), the value planned as
-        /// a child: a mode may render it as the element's content.
+        /// For a child property (`innerHTML`, `textContent`, `innerText`) or a textarea's
+        /// `value` or `defaultValue`, the value planned as a child: a mode may render it as the
+        /// element's content.
         child: Option<Box<Insert>>,
     },
     /// A `children` attribute with a value, on an element without a spread: content, not an

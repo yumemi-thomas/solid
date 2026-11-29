@@ -636,3 +636,14 @@ pub(crate) fn register(
     });
     name
 }
+
+/// Refuses, before any analysis, what the DOM emitter refuses on syntax alone: a textarea's
+/// literal default value (which the DOM would move into its content), which the plan's precheck
+/// saw. Every JSX element belongs to a planned root, so this changes no outcome, only how fast
+/// the refusal comes.
+pub fn precheck(prechecked: &solid_plan::Prechecked) -> Result<(), solid_plan::Unsupported> {
+    match prechecked.literal_textarea {
+        Some(span) => Err(solid_plan::Unsupported::new(span, "textarea value")),
+        None => Ok(()),
+    }
+}

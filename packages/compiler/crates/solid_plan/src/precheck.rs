@@ -1,7 +1,7 @@
 //! A syntactic pass that finds, before any analysis, the constructs [`build`](crate::build)
-//! rejects whatever the facts say: JSX attribute values, coverage pragmas, a textarea's literal
-//! value, and the positions legacy reaches out of source order, in every root, nested ones
-//! included. A module that holds one costs a parse and this walk, not an analysis.
+//! rejects whatever the facts say (JSX attribute values, coverage pragmas, and the positions
+//! legacy reaches out of source order, in every root, nested ones included), and what an
+//! output mode refuses on syntax alone ([`Prechecked`]). A module that holds one costs a parse and this walk, not an analysis.
 //!
 //! It only ever rejects what the builder rejects too (the builder checks everything again), so
 //! it changes no outcome, only how fast the refusal comes.
@@ -10,25 +10,39 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use solid_syntax::Module;
 
-use crate::component::{has_coverage_pragma, is_component_tag};
+use crate::component::has_coverage_pragma;
 use crate::{PlanOptions, Unsupported};
 
-/// The first construct the builder will reject on syntax alone.
-pub fn precheck(module: &Module<'_>, _options: &PlanOptions<'_>) -> Result<(), Unsupported> {
+/// What the walk saw that an output mode may refuse on syntax alone.
+#[derive(Debug, Default)]
+pub struct Prechecked {
+    /// The first native textarea without a spread whose default value is a literal as written
+    /// (the first `defaultValue`, else the first `value`): content the DOM moves out of its
+    /// attributes.
+    pub literal_textarea: Option<oxc_span::Span>,
+}
+
+/// The first construct the builder will reject on syntax alone, or what the walk saw.
+pub fn precheck(
+    module: &Module<'_>,
+    _options: &PlanOptions<'_>,
+) -> Result<Prechecked, Unsupported> {
     let mut check = Precheck {
         source: module.source(),
         found: None,
+        seen: Prechecked::default(),
     };
     check.visit_program(&module.program);
     match check.found {
         Some(unsupported) => Err(unsupported),
-        None => Ok(()),
+        None => Ok(check.seen),
     }
 }
 
 struct Precheck<'m> {
     source: &'m str,
     found: Option<Unsupported>,
+    seen: Prechecked,
 }
 
 impl Precheck<'_> {
@@ -43,19 +57,16 @@ impl Precheck<'_> {
         if self.found.is_some() {
             return;
         }
-        let name = &element.opening_element.name;
-        let component = is_component_tag(name);
-        let spread = element
-            .opening_element
-            .attributes
-            .iter()
-            .any(|item| matches!(item, JSXAttributeItem::SpreadAttribute(_)));
-        if !component
-            && !spread
-            && matches!(&name, JSXElementName::Identifier(tag) if tag.name.eq_ignore_ascii_case("textarea"))
-            && literal_textarea_value(&element.opening_element.attributes)
+        let attributes = &element.opening_element.attributes;
+        if self.seen.literal_textarea.is_none()
+            && matches!(&element.opening_element.name,
+                JSXElementName::Identifier(tag) if tag.name.eq_ignore_ascii_case("textarea"))
+            && !attributes
+                .iter()
+                .any(|item| matches!(item, JSXAttributeItem::SpreadAttribute(_)))
+            && literal_textarea_value(attributes)
         {
-            return self.fail(element.span, "textarea value");
+            self.seen.literal_textarea = Some(element.span);
         }
         for item in &element.opening_element.attributes {
             let attribute = match item {
@@ -111,8 +122,8 @@ impl Precheck<'_> {
     }
 }
 
-/// `Builder::element`'s textarea check, for values that are literals as written: the first
-/// `defaultValue`, or the first `value` when there is no `defaultValue`.
+/// Whether a textarea's default value is a literal as written: the first `defaultValue`, or
+/// the first `value` when there is no `defaultValue`.
 fn literal_textarea_value(attributes: &[JSXAttributeItem<'_>]) -> bool {
     let first = |key: &str| {
         attributes.iter().find_map(|item| match item {

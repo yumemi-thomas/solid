@@ -26,6 +26,10 @@ rustc-hash.workspace = true
 # `noop` stubs the Node-API symbols so the harness runs as a plain binary.
 napi = { version = "3.12", default-features = false, features = ["napi4", "noop"] }
 
+[dev-dependencies]
+# The DOM precheck's control.
+solid_emit_dom.workspace = true
+
 [[bin]]
 name = "solid-diff"
 path = "src/main.rs"

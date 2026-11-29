@@ -325,8 +325,14 @@ DOM's rule; the server renders the last child property instead, so the plan also
 an attribute's, else planned as a child), and plans the value of each runtime `innerHTML`,
 `textContent` and `innerText` as a child too (`AttrSlot::Write::child`: its condition, whether it
 renders nodes, whether it is a function). The DOM emitter skips `AttrSlot::Children`. A
-textarea's literal default value, which legacy moves into its content the same way, is still
-refused.
+textarea's `value` and `defaultValue` are planned as attributes like any other, the runtime one
+with its value planned as a child expression too (`Write::child`, folded as a child's is), and
+each emitter decides from the slots, after its own special case: the DOM refuses a literal
+default (which Babel moves into the content), the server moves any default but `null` into the
+content. The plan's textarea refusal is gone; the DOM emitter's stays, and the DOM pipeline
+refuses a literal one before analysis from the plan's syntactic precheck
+(`Prechecked::literal_textarea`, a fact about the syntax; `solid_emit_dom::precheck`), so those
+modules still cost a parse and one walk.
 
 **Removed 1.x attributes** (as built: `classList`, `on:`, `oncapture:`, `attr:`, `bool:`,
 `use:` on native elements) are not refusals: an element records the first of its own
@@ -481,6 +487,15 @@ takes its `_v$`, and escaped unless the element's text is raw. A component `ref`
 an expression (`ref`, `ref="x"`) is a prop as written in the plan (`PropEntry::is_literal_ref`):
 SSR passes it, the DOM's ref protocol drops it.
 
+A textarea's default value (its `defaultValue`, else its `value`, not `null`) replaces its
+children (Babel's `transformSpecialCaseAttributes` replacement, which the SSR special case
+returns): a string as the JSX text Babel makes of it (escaped, then trimmed as JSX text), a value
+known at compile time as static text (escaped unless raw), any other a hole that never takes
+`_$scope`. A textarea that also has JSX children (dropped with the roots in them) and a bare or
+boolean value are refused. Legacy reads the replacement for the content and the markers (one
+child, never boxed) and the authored children for `has_children`, which the replacement makes
+true anyway; nothing else reads either, so no plan flag is involved.
+
 Child properties (`innerHTML`, `textContent`, `innerText`, `children`) follow Babel's SSR
 `transformAttributes` on the planned attributes (deduplicated, so each is its last occurrence):
 any `innerHTML` with a value leaves the element's children unescaped, and without JSX children
@@ -581,7 +596,7 @@ a bare element beside it writes in place (`elements_beside`, checked by the root
 Also refused: a nested template of one part with temps (a ref) where escaping may leave it,
 which legacy writes as its name and drops the temps; one dynamic component child wrapped without
 a memo helper, whose getter takes the body of any call with a function first argument;
-textarea values, bound selects and options outside them; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
+bound selects and options outside them; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
 with a binding named `Array`.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in

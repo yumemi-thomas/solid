@@ -390,7 +390,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         if tag == "option" && select != Select::Unbound {
             return Err(Unsupported::new(element.span, "SSR option").into());
         }
-        let (attributes, link_claim) = attrs::plan(element)?;
+        let (attributes, link_claim, textarea) = attrs::plan(element)?;
         // A link-claim anchor's link attributes, as its link hole reads them.
         let mut links = link_claim.then(Vec::new);
         let mut content = attrs::Content::default();
@@ -410,15 +410,26 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             (matches!(tag, "script" | "style") && !element.flags.foreign_raw_text) || content.raw;
         // Hydratable output boxes each hole of an element with several children in markers.
         let markers = self.emitter.options.hydratable && element.flags.several_children;
-        if element.children_source == solid_plan::ChildrenSource::Jsx {
-            self.children(element, parts, raw, markers, select)?;
-        }
-        // Without JSX children (a `children` attribute the DOM renders counts as none), the last
-        // child property is the content.
-        let jsx_children = element.flags.has_jsx_children
-            && element.children_source == solid_plan::ChildrenSource::Jsx;
-        if !jsx_children && let Some(property) = content.last {
-            self.child_property(property, parts, raw)?;
+        if let Some(value) = textarea {
+            // A textarea's default value replaces its children (which would be dropped, the
+            // roots in them with them).
+            if element.flags.has_jsx_children {
+                return Err(
+                    Unsupported::new(element.span, "SSR textarea value and children").into(),
+                );
+            }
+            self.textarea_value(&value, parts, raw)?;
+        } else {
+            if element.children_source == solid_plan::ChildrenSource::Jsx {
+                self.children(element, parts, raw, markers, select)?;
+            }
+            // Without JSX children (a `children` attribute the DOM renders counts as none), the
+            // last child property is the content.
+            let jsx_children = element.flags.has_jsx_children
+                && element.children_source == solid_plan::ChildrenSource::Jsx;
+            if !jsx_children && let Some(property) = content.last {
+                self.child_property(property, parts, raw)?;
+            }
         }
         parts.push_str("</");
         parts.push_str(tag);
@@ -516,6 +527,54 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
     fn hole(&mut self, insert: &'p Insert, parts: &mut Parts, raw: bool) -> Result<(), Refusal> {
         let init = self.child(insert, raw);
         self.hoist(parts, insert.span, init, false, false);
+        Ok(())
+    }
+
+    /// A textarea's default value as its one child (Babel's `transformSpecialCaseAttributes`
+    /// replacement): a string as JSX text (escaped, then trimmed as JSX text is), a value known
+    /// at compile time as static text, any other a hole that never reserves hydration ids.
+    fn textarea_value(
+        &mut self,
+        value: &attrs::Planned<'p>,
+        parts: &mut Parts,
+        raw: bool,
+    ) -> Result<(), Refusal> {
+        use solid_plan::Confident;
+        let text = match &value.value {
+            attrs::Value::Text(text) => {
+                let text = solid_plan::text::trim_jsx_text(&solid_html::escape_text_value(text));
+                parts.push_str(&text);
+                return Ok(());
+            }
+            attrs::Value::Folded(Confident::Str(text)) => text.clone(),
+            attrs::Value::Folded(Confident::Num(number)) => {
+                solid_semantic::static_value::format_number(*number)
+            }
+            attrs::Value::Runtime(AttrSlot::Write {
+                child: Some(insert),
+                ..
+            }) => match &insert.folded {
+                Some(folded) => folded.clone().into_text(),
+                None => {
+                    let PlanExpr::Source(source) = &insert.value else {
+                        unreachable!("an attribute value comes from source");
+                    };
+                    let init = self.child_with(insert, ChildValue::Source(*source), raw, false);
+                    self.hoist(parts, insert.span, init, false, false);
+                    return Ok(());
+                }
+            },
+            attrs::Value::Bare
+            | attrs::Value::Folded(Confident::Bool(_))
+            | attrs::Value::Runtime(_) => {
+                return Err(Unsupported::new(value.span, "SSR textarea boolean value").into());
+            }
+        };
+        if raw {
+            parts.push_str(&text);
+        } else {
+            parts.push_str(&solid_html::escape_text_value(&text));
+        }
         Ok(())
     }
 

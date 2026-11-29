@@ -581,7 +581,79 @@ fn precheck_refuses_only_what_the_builder_refuses() {
     eprintln!("precheck refused {refused}");
     // The floor falls as the builder learns what the precheck used to refuse; it only keeps
     // the check from passing on nothing.
-    assert!(refused > 5, "only {refused} refused");
+    assert!(refused > 2, "only {refused} refused");
+}
+
+/// The DOM precheck only refuses what the DOM emitter refuses: every module it rejects either
+/// has no plan or plans a native textarea whose default value is an attribute known at compile
+/// time, which the emitter refuses wherever it is laid out.
+#[test]
+fn dom_precheck_refuses_only_what_the_emitter_refuses() {
+    use solid_plan::{AttrSlot, ComponentChild, FragmentChild, PlanNode};
+    use solid_semantic::{CollectAt, Needs, Options};
+    fn textarea(node: &PlanNode) -> bool {
+        match node {
+            PlanNode::Element(element) => {
+                (element.spread.is_none()
+                    && element.tag.eq_ignore_ascii_case("textarea")
+                    && element.attrs.iter().any(|slot| {
+                        matches!(slot, AttrSlot::Inline { name, .. }
+                            if name == "value" || name == "defaultValue")
+                    }))
+                    || element.children.iter().any(textarea)
+            }
+            PlanNode::Component(component) => component
+                .children
+                .iter()
+                .any(|child| matches!(child, ComponentChild::Node(node) if textarea(node))),
+            PlanNode::Fragment(fragment) => fragment
+                .children
+                .iter()
+                .any(|child| matches!(child, FragmentChild::Node(node) if textarea(node))),
+            PlanNode::Text { .. } | PlanNode::Insert(_) | PlanNode::Foreign(_) => false,
+        }
+    }
+    let inputs = solid_diff::inputs::discover();
+    let built_ins = solid_compile::default_built_ins();
+    let options = solid_plan::PlanOptions {
+        wrap_conditionals: true,
+        built_ins: &built_ins,
+        lower_show: Some("@solidjs/web"),
+    };
+    let mut refused = 0;
+    for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
+        let allocator = oxc_allocator::Allocator::default();
+        let document = solid_kernel::Document::new(&input.source, &input.filename);
+        let Ok(module) = solid_syntax::parse(&allocator, &document) else {
+            continue;
+        };
+        let Ok(prechecked) = solid_plan::precheck(&module, &options) else {
+            continue;
+        };
+        if solid_emit_dom::precheck(&prechecked).is_ok() {
+            continue;
+        }
+        refused += 1;
+        let built_ins = solid_compile::DEFAULT_BUILT_INS;
+        let facts = solid_semantic::analyze(
+            &module,
+            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
+            &Options {
+                built_ins: &built_ins,
+                lower_show: Some("@solidjs/web"),
+                collect_at: CollectAt::StatementEnd,
+                ..Options::default()
+            },
+        );
+        if let Ok(plans) = solid_plan::build(&module, &facts, &options) {
+            assert!(
+                plans.roots.values().any(|root| textarea(&root.node)),
+                "the DOM precheck refused {:?}, which plans no literal textarea value",
+                input.path
+            );
+        }
+    }
+    assert!(refused > 2, "only {refused} refused");
 }
 
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their
@@ -740,6 +812,7 @@ fn rebuilt_ssr_transform_probes() {
     assert_eq!(coverage("ssr-static-link-claim.tsx"), Coverage::Templates);
     assert_eq!(coverage("ssr-spreads.tsx"), Coverage::Templates);
     assert_eq!(coverage("ssr-child-properties.tsx"), Coverage::Templates);
+    assert_eq!(coverage("ssr-textarea.tsx"), Coverage::Templates);
     // Hydratable output compiles too.
     let hydratable = all_tasks()
         .into_iter()
@@ -751,6 +824,7 @@ fn rebuilt_ssr_transform_probes() {
         "ssr-static-link-claim.tsx",
         "ssr-spreads.tsx",
         "ssr-child-properties.tsx",
+        "ssr-textarea.tsx",
     ] {
         let input = inputs
             .iter()
