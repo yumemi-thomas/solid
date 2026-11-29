@@ -20,6 +20,7 @@ use crate::shared::component_props::{
 };
 use crate::shared::condition::{is_condition_shape, transform_condition_inline};
 use crate::shared::mode_lower::mode_ast;
+use crate::shared::oxc_compat::legacy_str;
 use crate::shared::refs::component_ref_property;
 use crate::shared::utils::decode_jsx_attribute_entities;
 
@@ -106,7 +107,7 @@ pub(crate) fn lower_component_with_setup<'a, C: ComponentLower<'a>>(
             ),
             Some(JSXAttributeValue::StringLiteral(value)) => {
                 let span = value.span;
-                let value = decode_jsx_attribute_entities(&value.value);
+                let value = decode_jsx_attribute_entities(&legacy_str(value.value));
                 (
                     ast.expression_string_literal(span, ast.str(&value), None),
                     false,

@@ -25,6 +25,7 @@ use super::{
     },
     tape::Node,
 };
+use crate::shared::oxc_compat::legacy_str;
 use crate::style::ClassMapEntry;
 use crate::{error::CompileError, shared::ast_builder::AstBuilder};
 
@@ -1245,7 +1246,10 @@ impl<'a, 'm> StyleScaffoldLowerer<'a, 'm> {
                 ));
             }
             Some(JSXAttributeValue::StringLiteral(value)) => {
-                value.value = self.ast.str(&format!("{} {hash}", value.value));
+                value.value = self
+                    .ast
+                    .str(&format!("{} {hash}", legacy_str(value.value)))
+                    .into();
                 value.raw = None;
             }
             Some(JSXAttributeValue::ExpressionContainer(container)) => {
@@ -1259,23 +1263,21 @@ impl<'a, 'm> StyleScaffoldLowerer<'a, 'm> {
                 let empty = self.ast.str("");
                 let suffix = self.ast.str(&format!(" {hash}"));
                 let quasis = self.ast.vec_from_array([
-                    self.ast.template_element_with_lone_surrogates(
+                    self.ast.template_element(
                         Span::default(),
                         TemplateElementValue {
                             raw: empty,
-                            cooked: Some(empty),
+                            cooked: Some(empty.into()),
                         },
                         false,
-                        false,
                     ),
-                    self.ast.template_element_with_lone_surrogates(
+                    self.ast.template_element(
                         Span::default(),
                         TemplateElementValue {
                             raw: suffix,
-                            cooked: Some(suffix),
+                            cooked: Some(suffix.into()),
                         },
                         true,
-                        false,
                     ),
                 ]);
                 container.expression = self

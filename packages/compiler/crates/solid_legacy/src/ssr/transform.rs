@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::error::{Error, Result};
 use oxc_allocator::{Allocator, CloneIn, Vec as ArenaVec};
 use oxc_ast::ast::{
@@ -32,6 +34,7 @@ use crate::shared::constants::{
     DomPropertyState, child_properties, dom_with_state, is_event_name, is_link_attribute,
     reserved_namespace,
 };
+use crate::shared::oxc_compat::legacy_str;
 use crate::shared::utils::{
     child_slot_allocates_ids, decode_html_entities, decode_jsx_attribute_entities, element_name,
     escape_html_attribute, escape_html_text_expression, expression_can_return_hydratable_child,
@@ -1112,12 +1115,8 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     .expression_identifier(SPAN, self.ast().ident("_$ssrGroup")),
                 vec![
                     group_arrow,
-                    self.ast().expression_numeric_literal(
-                        SPAN,
-                        count as f64,
-                        None,
-                        oxc_ast::ast::NumberBase::Decimal,
-                    ),
+                    self.ast()
+                        .expression_numeric_literal(SPAN, count as f64, None),
                 ],
             );
             template.declarations[first_slot] = Some((group_id.clone(), group_init));
@@ -1200,7 +1199,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                     std::vec::Vec::new(),
                 ),
                 Some(JSXAttributeValue::StringLiteral(value)) => {
-                    let value = decode_jsx_attribute_entities(&value.value);
+                    let value = decode_jsx_attribute_entities(&legacy_str(value.value));
                     (
                         self.ast().expression_string_literal(
                             attr.span,
@@ -1859,7 +1858,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 self.ast().expression_boolean_literal(attr.span, true),
             )))),
             Some(JSXAttributeValue::StringLiteral(value)) => {
-                let value = decode_jsx_attribute_entities(&value.value);
+                let value = decode_jsx_attribute_entities(&legacy_str(value.value));
                 Ok(Some(SpreadProp::Source(
                     self.object_property(
                         attr.span,
@@ -2329,9 +2328,13 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 }
                 Expression::StringLiteral(literal) => {
                     if link {
-                        record_link_static(link_entries, &key, literal.value.to_string());
+                        record_link_static(
+                            link_entries,
+                            &key,
+                            legacy_str(literal.value).into_owned(),
+                        );
                     }
-                    let text = normalize_static_attribute_value(&key, &literal.value);
+                    let text = normalize_static_attribute_value(&key, &legacy_str(literal.value));
                     append_ssr_static_attribute(template.current_mut(), &key, &text);
                 }
                 Expression::NumericLiteral(literal) => {
@@ -2595,7 +2598,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 continue;
             }
             let value_escaped = self.escape_expression_recursive(property.value, true, true);
-            let name = if property.computed {
+            let name = if property.key.is_computed() {
                 // Computed keys are user-controlled at runtime; wrap with
                 // `_$escape(..., true)` so the style helpers can stay pure
                 // string concat (the literal-key path is already safe).
@@ -2689,17 +2692,19 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             }
             let is_last = index == total - 1;
             let span = property.span;
-            let static_key = if property.computed {
+            let static_key = if property.key.is_computed() {
                 None
             } else {
                 match &property.key {
                     oxc_ast::ast::PropertyKey::StaticIdentifier(identifier) => {
                         Some(identifier.name.to_string())
                     }
-                    oxc_ast::ast::PropertyKey::StringLiteral(value) => {
-                        Some(escape_html_attribute(&value.value))
+                    oxc_ast::ast::PropertyKey::StringLiteral(value)
+                    | oxc_ast::ast::PropertyKey::StaticStringLiteral(value) => {
+                        Some(escape_html_attribute(&legacy_str(value.value)))
                     }
-                    oxc_ast::ast::PropertyKey::NumericLiteral(value) => {
+                    oxc_ast::ast::PropertyKey::NumericLiteral(value)
+                    | oxc_ast::ast::PropertyKey::StaticNumericLiteral(value) => {
                         Some(format_number(value.value))
                     }
                     _ => continue,
@@ -2786,14 +2791,13 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                         .replace('\\', "\\\\")
                         .replace('`', "\\`")
                         .replace("${", "\\${");
-                    self.ast().template_element_with_lone_surrogates(
+                    self.ast().template_element(
                         SPAN,
                         oxc_ast::ast::TemplateElementValue {
                             raw: self.ast().str(&raw),
-                            cooked: Some(self.ast().str(&cooked)),
+                            cooked: Some(self.ast().str(&cooked).into()),
                         },
                         index == quasi_count - 1,
-                        true,
                     )
                 }));
         let expressions = self.ast().vec_from_iter(values);
@@ -3028,14 +3032,14 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         match &value {
             Expression::StringLiteral(literal) => {
                 if inner_html {
-                    template.push_opaque(&literal.value);
+                    template.push_opaque(&legacy_str(literal.value));
                 } else if do_not_escape {
-                    let text = literal.value.to_string();
+                    let text = legacy_str(literal.value).into_owned();
                     template.current_mut().push_str(&text);
                 } else {
                     template
                         .current_mut()
-                        .push_str(&escape_html_text_expression(&literal.value));
+                        .push_str(&escape_html_text_expression(&legacy_str(literal.value)));
                 }
                 return Ok(());
             }
@@ -3259,14 +3263,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         let mut own: Option<Expression<'a>> = None;
         let mut dynamic = false;
         let mut has_value = false;
-        let one = |this: &Self| {
-            this.ast().expression_numeric_literal(
-                span,
-                1.0,
-                None,
-                oxc_ast::ast::NumberBase::Decimal,
-            )
-        };
+        let one = |this: &Self| this.ast().expression_numeric_literal(span, 1.0, None);
         for attr in &element.opening_element.attributes {
             let JSXAttributeItem::Attribute(attr) = attr else {
                 continue;
@@ -3303,7 +3300,9 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             has_value = true;
             let text = match &attr.value {
                 None => Some(String::new()),
-                Some(JSXAttributeValue::StringLiteral(literal)) => Some(literal.value.to_string()),
+                Some(JSXAttributeValue::StringLiteral(literal)) => {
+                    Some(legacy_str(literal.value).into_owned())
+                }
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
                     self.static_jsx_expression_value(&container.expression)
                 }
@@ -3472,7 +3471,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
         match value {
             Expression::StringLiteral(literal) => {
                 if escape_literals {
-                    let escaped = escape_static(&literal.value);
+                    let escaped = escape_static(&legacy_str(literal.value));
                     *value = self.ast().expression_string_literal(
                         literal.span,
                         self.ast().str(&escaped),
@@ -3484,8 +3483,10 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             Expression::TemplateLiteral(template) if template.expressions.is_empty() => {
                 if escape_literals {
                     let quasi = &template.quasis[0].value;
-                    let text = quasi.cooked.as_deref().unwrap_or(quasi.raw.as_str());
-                    let escaped = escape_static(text);
+                    let text = quasi
+                        .cooked
+                        .map_or(Cow::Borrowed(quasi.raw.as_str()), legacy_str);
+                    let escaped = escape_static(&text);
                     *value = self.ast().expression_string_literal(
                         template.span,
                         self.ast().str(&escaped),
@@ -3589,10 +3590,9 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
                 let src = quasi
                     .value
                     .cooked
-                    .as_deref()
-                    .unwrap_or(quasi.value.raw.as_str());
-                let escaped = escape_html_attribute(src);
-                if escaped == src {
+                    .map_or(Cow::Borrowed(quasi.value.raw.as_str()), legacy_str);
+                let escaped = escape_html_attribute(&src);
+                if escaped == *src {
                     None
                 } else {
                     let raw = escaped
@@ -3609,7 +3609,7 @@ impl<'a, 'source> AstSsrTransform<'a, 'source> {
             };
             let cooked_atom = self.ast().str(&cooked);
             let raw_atom = self.ast().str(&raw);
-            quasi.value.cooked = Some(cooked_atom);
+            quasi.value.cooked = Some(cooked_atom.into());
             quasi.value.raw = raw_atom;
         }
     }
@@ -4248,7 +4248,7 @@ impl<'a> AstSsrTransform<'a, '_> {
             Some(JSXAttributeValue::StringLiteral(value)) => {
                 let text = normalize_static_attribute_value(
                     key,
-                    &decode_jsx_attribute_entities(&value.value),
+                    &decode_jsx_attribute_entities(&legacy_str(value.value)),
                 );
                 append_ssr_static_attribute(&mut markup, key, &text);
             }
@@ -4260,7 +4260,8 @@ impl<'a> AstSsrTransform<'a, '_> {
                         }
                     }
                     JSXExpression::StringLiteral(literal) => {
-                        let text = normalize_static_attribute_value(key, &literal.value);
+                        let text =
+                            normalize_static_attribute_value(key, &legacy_str(literal.value));
                         append_ssr_static_attribute(&mut markup, key, &text);
                     }
                     JSXExpression::NumericLiteral(literal) => {
@@ -4445,7 +4446,7 @@ fn link_static_value(value: &PlanValue<'_>) -> Option<LinkStatic> {
         PlanValue::None => Some(LinkStatic::Bare),
         PlanValue::Literal(text) => Some(LinkStatic::Text(text.clone())),
         PlanValue::Expr(Expression::StringLiteral(literal)) => {
-            Some(LinkStatic::Text(literal.value.to_string()))
+            Some(LinkStatic::Text(legacy_str(literal.value).into_owned()))
         }
         PlanValue::Expr(Expression::NumericLiteral(literal)) => {
             Some(LinkStatic::Text(format_number(literal.value)))

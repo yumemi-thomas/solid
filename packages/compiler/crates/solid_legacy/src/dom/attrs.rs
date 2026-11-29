@@ -14,6 +14,7 @@ use crate::shared::bindings::push_unique;
 use crate::shared::constants::{
     ALWAYS_CLOSE_ELEMENTS, BLOCK_ELEMENTS, child_properties, is_event_name, is_integration_point,
 };
+use crate::shared::oxc_compat::legacy_str;
 use crate::shared::refs::{callable_test, ref_assignment_fallback};
 use crate::shared::utils::{
     format_attribute_value_with_quotes, format_number, is_void_element,
@@ -46,10 +47,14 @@ fn input_may_be_checkable(attributes: &[JSXAttributeItem<'_>]) -> bool {
                 }
                 let literal = match &attr.value {
                     None => None,
-                    Some(JSXAttributeValue::StringLiteral(literal)) => Some(literal.value.as_str()),
+                    Some(JSXAttributeValue::StringLiteral(literal)) => {
+                        Some(legacy_str(literal.value))
+                    }
                     Some(JSXAttributeValue::ExpressionContainer(container)) => {
                         match &container.expression {
-                            JSXExpression::StringLiteral(literal) => Some(literal.value.as_str()),
+                            JSXExpression::StringLiteral(literal) => {
+                                Some(legacy_str(literal.value))
+                            }
                             _ => return true,
                         }
                     }
@@ -309,7 +314,7 @@ impl<'a> AstDomTransform<'a, '_> {
                         if child_properties(&plan.key) || select_value {
                             PlanDisposition::Runtime
                         } else {
-                            PlanDisposition::Inline(Some(literal.value.to_string()))
+                            PlanDisposition::Inline(Some(legacy_str(literal.value).into_owned()))
                         }
                     }
                     Expression::NumericLiteral(literal) => {

@@ -17,6 +17,7 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::Span;
 
 use crate::shared::constants::{mathml_elements, svg_elements};
+use crate::shared::oxc_compat::legacy_str;
 use crate::shared::utils::{element_name, is_component_name};
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
@@ -101,9 +102,9 @@ fn static_attribute(element: &JSXElement<'_>, name: &str) -> Option<String> {
             return None;
         }
         match &attr.value {
-            Some(JSXAttributeValue::StringLiteral(s)) => Some(s.value.to_string()),
+            Some(JSXAttributeValue::StringLiteral(s)) => Some(legacy_str(s.value).into_owned()),
             Some(JSXAttributeValue::ExpressionContainer(c)) => match &c.expression {
-                JSXExpression::StringLiteral(s) => Some(s.value.to_string()),
+                JSXExpression::StringLiteral(s) => Some(legacy_str(s.value).into_owned()),
                 _ => None,
             },
             _ => None,

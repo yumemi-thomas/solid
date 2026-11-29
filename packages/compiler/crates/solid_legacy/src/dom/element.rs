@@ -9,6 +9,7 @@ use crate::dom::template::DomTemplateState;
 use crate::shared::ast_builder::AstBuilder;
 use crate::shared::bindings::BindingTable;
 use crate::shared::component::lower_component_with_setup;
+use crate::shared::oxc_compat::legacy_str;
 use crate::shared::utils::{
     StaticValue, element_name, is_component_name, is_void_element, static_jsx_expression,
 };
@@ -626,11 +627,13 @@ fn xmlns_attribute_value(element: &JSXElement<'_>) -> Option<String> {
         }
         match &attr.value {
             Some(oxc_ast::ast::JSXAttributeValue::StringLiteral(value)) => {
-                Some(value.value.to_string())
+                Some(legacy_str(value.value).into_owned())
             }
             Some(oxc_ast::ast::JSXAttributeValue::ExpressionContainer(container)) => {
                 match &container.expression {
-                    JSXExpression::StringLiteral(value) => Some(value.value.to_string()),
+                    JSXExpression::StringLiteral(value) => {
+                        Some(legacy_str(value.value).into_owned())
+                    }
                     _ => None,
                 }
             }
@@ -698,7 +701,7 @@ pub(crate) fn children_attribute_child_from_item<'a>(
                 value.span,
                 JSXExpression::from(ast.expression_string_literal(
                     value.span,
-                    ast.str(&value.value),
+                    ast.str(&legacy_str(value.value)),
                     None,
                 )),
             ))

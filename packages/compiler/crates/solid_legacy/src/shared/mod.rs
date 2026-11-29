@@ -14,6 +14,7 @@ pub(crate) mod fragment;
 pub(crate) mod location;
 pub(crate) mod lower_show;
 pub(crate) mod mode_lower;
+pub(crate) mod oxc_compat;
 pub(crate) mod parser;
 pub(crate) mod refs;
 pub(crate) mod removed;

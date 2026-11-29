@@ -5,7 +5,6 @@ use oxc_ast::ast::{
     TemplateElementValue, VariableDeclarationKind,
 };
 use oxc_span::Span;
-use oxc_syntax::number::NumberBase;
 
 use crate::dom::element::AstDomTransform;
 use crate::shared::ast::{
@@ -648,12 +647,10 @@ impl<'a> AstDomTransform<'a, '_> {
         let template_literal = self.template_literal_expression(span, &template.html);
         let mut args = vec![template_literal];
         if let Some(flag) = template.flag {
-            args.push(self.ast().expression_numeric_literal(
-                span,
-                f64::from(flag),
-                None,
-                NumberBase::Decimal,
-            ));
+            args.push(
+                self.ast()
+                    .expression_numeric_literal(span, f64::from(flag), None),
+            );
         }
         let mut init = self.call_identifier(span, "_$template", args);
         if let Expression::CallExpression(call) = &mut init {
@@ -670,13 +667,12 @@ impl<'a> AstDomTransform<'a, '_> {
             .replace('\\', "\\\\")
             .replace('`', "\\`")
             .replace("${", "\\${");
-        let element = self.ast().template_element_with_lone_surrogates(
+        let element = self.ast().template_element(
             span,
             TemplateElementValue {
                 raw: self.ast().str(&raw),
-                cooked: Some(self.ast().str(value)),
+                cooked: Some(self.ast().str(value).into()),
             },
-            true,
             true,
         );
         self.ast()

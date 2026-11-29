@@ -23,6 +23,7 @@ use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::{ParseOptions, Parser};
 
 use crate::config::secondary_source_type;
+use crate::shared::oxc_compat::legacy_str;
 use transform::{DirectivesTransform, Env, ImportDef, ImportKind, Mode, UnsupportedExport};
 
 const DEFAULT_RUNTIME: &str = "@solidjs/web/server-functions";
@@ -140,7 +141,7 @@ pub fn transform_directives(
     let is_module_level = program
         .directives
         .iter()
-        .any(|entry| entry.expression.value == directive);
+        .any(|entry| legacy_str(entry.expression.value) == directive);
     if !is_module_level {
         validate::validate_captures(&program, &code, filename, &directive)
             .map_err(Error::from_reason)?;

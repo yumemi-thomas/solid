@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::error::{Error, Result};
 use oxc_ast::ast::BinaryOperator;
 use oxc_ast::ast::{Expression, JSXChild, JSXElementName, JSXExpression};
@@ -7,6 +9,7 @@ use oxc_syntax::line_terminator::is_line_terminator;
 use oxc_syntax::xml_entities::XML_ENTITIES;
 
 use crate::shared::constants::void_elements;
+use crate::shared::oxc_compat::legacy_str;
 
 #[derive(Clone)]
 pub(crate) enum StaticValue {
@@ -63,7 +66,9 @@ pub(crate) fn static_jsx_expression(
     bindings: Option<&crate::shared::bindings::BindingTable>,
 ) -> Option<StaticValue> {
     match expression {
-        JSXExpression::StringLiteral(value) => Some(StaticValue::String(value.value.to_string())),
+        JSXExpression::StringLiteral(value) => {
+            Some(StaticValue::String(legacy_str(value.value).into_owned()))
+        }
         JSXExpression::NumericLiteral(value) => Some(StaticValue::Number(value.value)),
         JSXExpression::Identifier(identifier) => {
             static_identifier(identifier.name.as_str(), bindings)
@@ -84,7 +89,9 @@ pub(crate) fn static_expression(
     bindings: Option<&crate::shared::bindings::BindingTable>,
 ) -> Option<StaticValue> {
     match expression {
-        Expression::StringLiteral(value) => Some(StaticValue::String(value.value.to_string())),
+        Expression::StringLiteral(value) => {
+            Some(StaticValue::String(legacy_str(value.value).into_owned()))
+        }
         Expression::NumericLiteral(value) => Some(StaticValue::Number(value.value)),
         Expression::Identifier(identifier) => static_identifier(identifier.name.as_str(), bindings),
         Expression::UnaryExpression(unary) => {
@@ -195,12 +202,10 @@ fn static_template_literal(
     let mut expressions = template.expressions.iter();
     for (index, quasi) in template.quasis.iter().enumerate() {
         result.push_str(
-            quasi
+            &quasi
                 .value
                 .cooked
-                .as_ref()
-                .map(|cooked| cooked.as_str())
-                .unwrap_or(quasi.value.raw.as_str()),
+                .map_or(Cow::Borrowed(quasi.value.raw.as_str()), legacy_str),
         );
         if index < template.quasis.len() - 1 {
             let value = static_expression(expressions.next()?, bindings)?;

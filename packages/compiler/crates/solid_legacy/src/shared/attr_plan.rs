@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::error::{Error, Result};
 use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::{
@@ -8,6 +10,7 @@ use oxc_span::{GetSpan, SPAN, Span};
 
 use crate::shared::ast_builder::AstBuilder;
 use crate::shared::bindings::BindingTable;
+use crate::shared::oxc_compat::legacy_str;
 use crate::shared::utils::{
     StaticValue, decode_jsx_attribute_entities, escape_html_text_expression, format_number,
     leading_comment_is,
@@ -112,7 +115,9 @@ impl<'a> AttrPlanner<'a, '_> {
     /// object/array literals.
     pub(crate) fn evaluate_confident(&self, expression: &Expression<'a>) -> Option<ConfidentValue> {
         match expression {
-            Expression::StringLiteral(value) => Some(ConfidentValue::Str(value.value.to_string())),
+            Expression::StringLiteral(value) => {
+                Some(ConfidentValue::Str(legacy_str(value.value).into_owned()))
+            }
             Expression::NumericLiteral(value) => Some(ConfidentValue::Num(value.value)),
             Expression::BooleanLiteral(value) => Some(ConfidentValue::Bool(value.value)),
             Expression::NullLiteral(_) => Some(ConfidentValue::Nullish),
@@ -142,12 +147,10 @@ impl<'a> AttrPlanner<'a, '_> {
                 let mut expressions = template.expressions.iter();
                 for (index, quasi) in template.quasis.iter().enumerate() {
                     result.push_str(
-                        quasi
+                        &quasi
                             .value
                             .cooked
-                            .as_ref()
-                            .map(|cooked| cooked.as_str())
-                            .unwrap_or(quasi.value.raw.as_str()),
+                            .map_or(Cow::Borrowed(quasi.value.raw.as_str()), legacy_str),
                     );
                     if index < template.quasis.len() - 1 {
                         let expression = expressions.next()?;
@@ -250,7 +253,7 @@ impl<'a> AttrPlanner<'a, '_> {
                     let ObjectPropertyKind::ObjectProperty(property) = property else {
                         return None;
                     };
-                    if property.computed {
+                    if property.key.is_computed() {
                         let key = property.key.as_expression()?;
                         self.evaluate_confident(key)?;
                     }
@@ -297,12 +300,9 @@ impl<'a> AttrPlanner<'a, '_> {
                     );
                 }
                 Some(ConfidentValue::Num(value)) => {
-                    *expression = self.ast().expression_numeric_literal(
-                        expression.span(),
-                        value,
-                        None,
-                        oxc_ast::ast::NumberBase::Decimal,
-                    );
+                    *expression =
+                        self.ast()
+                            .expression_numeric_literal(expression.span(), value, None);
                 }
                 Some(ConfidentValue::Bool(value)) => {
                     *expression = self
@@ -375,7 +375,7 @@ impl<'a> AttrPlanner<'a, '_> {
             let (value, marker_static) = match &attr.value {
                 None => (PlanValue::None, false),
                 Some(JSXAttributeValue::StringLiteral(value)) => (
-                    PlanValue::Literal(decode_jsx_attribute_entities(&value.value)),
+                    PlanValue::Literal(decode_jsx_attribute_entities(&legacy_str(value.value))),
                     false,
                 ),
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
@@ -551,13 +551,12 @@ impl<'a> AttrPlanner<'a, '_> {
     /// string survives the no-`inlineStyles` wrap.
     pub(crate) fn style_string_template_literal(&self, span: Span, text: &str) -> Expression<'a> {
         let raw = self.ast().str(text);
-        let quasi = self.ast().template_element_with_lone_surrogates(
+        let quasi = self.ast().template_element(
             SPAN,
             TemplateElementValue {
                 raw,
-                cooked: Some(raw),
+                cooked: Some(raw.into()),
             },
-            true,
             true,
         );
         self.ast()
@@ -625,7 +624,7 @@ impl<'a> AttrPlanner<'a, '_> {
                             retained.push(property.clone_in(self.allocator));
                             continue;
                         };
-                        if property.computed {
+                        if property.key.is_computed() {
                             // Computed keys can't inline (values were already
                             // folded by `fold_confident`).
                             retained.push(ObjectPropertyKind::ObjectProperty(
@@ -641,7 +640,8 @@ impl<'a> AttrPlanner<'a, '_> {
                         };
                         match &property.value {
                             Expression::StringLiteral(value) => {
-                                inlined_style.push_str(&format!("{key}:{};", value.value.as_str()));
+                                inlined_style
+                                    .push_str(&format!("{key}:{};", legacy_str(value.value)));
                             }
                             Expression::NumericLiteral(value) => {
                                 inlined_style
@@ -721,7 +721,7 @@ impl<'a> AttrPlanner<'a, '_> {
             let ObjectPropertyKind::ObjectProperty(property) = property else {
                 continue;
             };
-            if property.computed {
+            if property.key.is_computed() {
                 retained.push(ObjectPropertyKind::ObjectProperty(
                     property.clone_in(self.allocator),
                 ));
@@ -778,7 +778,7 @@ impl<'a> AttrPlanner<'a, '_> {
         let mut static_classes = std::vec::Vec::new();
         let mut cursor = 0;
         while let Some(ArrayExpressionElement::StringLiteral(value)) = array.elements.get(cursor) {
-            static_classes.push(value.value.to_string());
+            static_classes.push(legacy_str(value.value).into_owned());
             cursor += 1;
         }
         if static_classes.is_empty() || cursor != array.elements.len() - 1 {
@@ -795,7 +795,7 @@ impl<'a> AttrPlanner<'a, '_> {
         let conflicting = object.properties.iter().any(|property| match property {
             ObjectPropertyKind::SpreadProperty(_) => true,
             ObjectPropertyKind::ObjectProperty(property) => {
-                if property.computed {
+                if property.key.is_computed() {
                     return true;
                 }
                 match static_style_key(&property.key) {
@@ -841,9 +841,10 @@ impl<'a> AttrPlanner<'a, '_> {
                         if !object.properties.iter().any(|property| match property {
                             ObjectPropertyKind::SpreadProperty(_) => true,
                             ObjectPropertyKind::ObjectProperty(property) => {
-                                property.computed
+                                property.key.is_computed()
                                     || match &property.key {
-                                        oxc_ast::ast::PropertyKey::StringLiteral(key) => {
+                                        oxc_ast::ast::PropertyKey::StringLiteral(key)
+                                        | oxc_ast::ast::PropertyKey::StaticStringLiteral(key) => {
                                             key.value.contains(' ') || key.value.contains(':')
                                         }
                                         _ => false,
@@ -965,14 +966,13 @@ impl<'a> AttrPlanner<'a, '_> {
                 self.ast()
                     .vec_from_iter(quasis.into_iter().enumerate().map(|(index, raw)| {
                         let atom = self.ast().str(&raw);
-                        self.ast().template_element_with_lone_surrogates(
+                        self.ast().template_element(
                             SPAN,
                             TemplateElementValue {
                                 raw: atom,
-                                cooked: Some(atom),
+                                cooked: Some(atom.into()),
                             },
                             index == quasi_count - 1,
-                            true,
                         )
                     }));
             let expressions = self.ast().vec_from_iter(values);
@@ -1010,8 +1010,12 @@ pub(crate) fn static_style_key(key: &oxc_ast::ast::PropertyKey<'_>) -> Option<St
         oxc_ast::ast::PropertyKey::StaticIdentifier(identifier) => {
             Some(identifier.name.to_string())
         }
-        oxc_ast::ast::PropertyKey::StringLiteral(value) => Some(value.value.to_string()),
-        oxc_ast::ast::PropertyKey::NumericLiteral(value) => Some(value.value.to_string()),
+        oxc_ast::ast::PropertyKey::StringLiteral(value)
+        | oxc_ast::ast::PropertyKey::StaticStringLiteral(value) => {
+            Some(legacy_str(value.value).into_owned())
+        }
+        oxc_ast::ast::PropertyKey::NumericLiteral(value)
+        | oxc_ast::ast::PropertyKey::StaticNumericLiteral(value) => Some(value.value.to_string()),
         _ => None,
     }
 }

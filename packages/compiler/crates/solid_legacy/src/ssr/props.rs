@@ -42,6 +42,7 @@ use oxc_syntax::{
 
 use crate::shared::ast::expression_to_argument;
 use crate::shared::ast_builder::AstBuilder;
+use crate::shared::oxc_compat::legacy_str;
 use crate::shared::utils::indexed_local;
 
 const RECEIVER_MESSAGE: &str = "A props getter was read on an object that is not its props (a copied property descriptor?). Read through the props object, or use omit()/merge().";
@@ -207,12 +208,14 @@ enum Member<'s, 'a> {
 }
 
 fn key_name(property: &ObjectProperty<'_>) -> Option<String> {
-    if property.computed {
+    if property.key.is_computed() {
         return None;
     }
     match &property.key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-        PropertyKey::StringLiteral(s) => Some(s.value.to_string()),
+        PropertyKey::StringLiteral(s) | PropertyKey::StaticStringLiteral(s) => {
+            Some(legacy_str(s.value).into_owned())
+        }
         _ => None,
     }
 }
