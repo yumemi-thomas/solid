@@ -3,14 +3,20 @@
 
 use oxc_span::{SPAN, Span};
 use solid_kernel::Diagnostic;
-use solid_kernel::{Imports, Names};
-use solid_plan::{Element, Hole, Insert, InsertKind, PlanNode, Unsupported};
+use solid_plan::{Element, Hole, Inline, Insert, InsertKind, PlanNode, Unsupported};
 
 use crate::html::*;
 use crate::{
     Declaration, DeclarationInit, DomEmitter, EffectSlot, InsertCall, Label, Marker, NodeInsert,
-    NodeLayout, Operation, Refusal, RootLayout, Shape, Template, Walk, register,
+    NodeLayout, Operation, Refusal, RootLayout, RootLowering, Shape, Walk, register,
 };
+
+/// The traversal's re-entry hook, for as long as `inline` is borrowed.
+pub(crate) fn reborrow<'s, L: solid_plan::Lower>(
+    inline: &'s mut (dyn Inline<L> + '_),
+) -> &'s mut (dyn Inline<L> + 's) {
+    inline
+}
 
 /// Where an element sits, for closing-tag omission.
 #[derive(Clone, Default)]
@@ -54,20 +60,23 @@ impl TemplateHtml {
     }
 }
 
-/// The state of laying out one template root, and the module-wide state every root shares.
-pub(crate) struct Lowering<'e, 'o, 'n, 't, 'p> {
+/// The state of laying out one template root, and the module-wide state every root shares
+/// (through the [`RootLowering`] it lays out for).
+pub(crate) struct Lowering<'r, 'e, 'o, 'n, 't, 'p> {
     pub(crate) emitter: &'e DomEmitter<'o>,
-    pub(crate) names: &'n mut Names<'t>,
-    pub(crate) imports: &'n mut Imports,
-    pub(crate) templates: &'n mut Vec<Template>,
     pub(crate) source: &'e str,
+    /// The module's names, imports, templates and delegated events, and the roots laid out so
+    /// far.
+    pub(crate) cx: &'r mut RootLowering<'e, 'o, 'n, 't, 'p>,
+    /// Universal output, for a root that holds other roots: the traversal, re-entered for one of
+    /// the root's expressions while the root is laid out (legacy lowers the roots in it first).
+    pub(crate) inline: Option<&'r mut dyn Inline<RootLowering<'e, 'o, 'n, 't, 'p>>>,
     pub(crate) declarations: Vec<Declaration>,
     pub(crate) operations: Vec<Operation<'p>>,
     /// The root's dynamic attribute bindings, for its one effect.
     pub(crate) effect_slots: Vec<EffectSlot>,
     /// Claim targets with a binding, claimed at the effect's tail.
     pub(crate) claims: Vec<String>,
-    pub(crate) delegated_events: &'n mut Vec<String>,
     /// The last positional walk of the current parent, and its child index.
     last_walk: Option<(String, usize)>,
     /// A walk name a hole claimed as its marker, for the next template child to declare.
@@ -81,26 +90,20 @@ pub(crate) struct Lowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) replay_events: bool,
 }
 
-impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
+impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
     pub(crate) fn new(
-        emitter: &'e DomEmitter<'o>,
-        names: &'n mut Names<'t>,
-        imports: &'n mut Imports,
-        delegated_events: &'n mut Vec<String>,
-        templates: &'n mut Vec<Template>,
-        source: &'e str,
+        cx: &'r mut RootLowering<'e, 'o, 'n, 't, 'p>,
+        inline: Option<&'r mut dyn Inline<RootLowering<'e, 'o, 'n, 't, 'p>>>,
     ) -> Self {
         Self {
-            emitter,
-            names,
-            imports,
-            templates,
-            source,
+            emitter: cx.emitter,
+            source: cx.source,
+            cx,
+            inline,
             declarations: Vec::new(),
             operations: Vec::new(),
             effect_slots: Vec::new(),
             claims: Vec::new(),
-            delegated_events,
             last_walk: None,
             pending_walk: None,
             pending_for: None,
@@ -111,7 +114,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
 
     pub(crate) fn request(&mut self, helper: &str) {
         let module = self.emitter.options.module_name;
-        self.imports.request(
+        self.cx.imports.request(
             self.emitter.helper_rank(helper),
             module,
             helper,
@@ -123,7 +126,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) fn request_memo(&mut self) {
         let options = self.emitter.options;
         if let Some(memo) = options.memo_wrapper {
-            self.imports.request(
+            self.cx.imports.request(
                 self.emitter.helper_rank("memo"),
                 options.module_name,
                 memo,
@@ -132,16 +135,10 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         }
     }
 
-    /// A lowering for another template root, sharing this one's names, imports and templates.
-    pub(crate) fn fresh(&mut self) -> Lowering<'e, 'o, '_, 't, 'p> {
-        Lowering::new(
-            self.emitter,
-            self.names,
-            self.imports,
-            self.delegated_events,
-            self.templates,
-            self.source,
-        )
+    /// A lowering for another template root, sharing this one's module state.
+    pub(crate) fn fresh(&mut self) -> Lowering<'_, 'e, 'o, 'n, 't, 'p> {
+        let inline = self.inline.as_mut().map(|inline| reborrow(&mut **inline));
+        Lowering::new(self.cx, inline)
     }
 
     /// Lays out a node lowered in place: a template root, a component call or a fragment.
@@ -167,7 +164,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             return Err(Refusal::Error(error));
         }
         let tag = element.tag.as_str();
-        let element_id = self.names.fresh("_el$");
+        let element_id = self.cx.names.fresh("_el$");
         let wrapper = solid_html::xml_wrapper(tag, element.xmlns.as_deref());
         let skip_xmlns = wrapper.is_some() || tag == "svg" || tag == "math";
         let mut template = TemplateHtml::open(tag);
@@ -243,7 +240,13 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             hydrate && (element.flags.server_only || matches!(tag, "html" | "head" | "body"));
         let template = (!adopted).then(|| {
             self.request("template");
-            register(self.templates, self.names, template, flag, element.span)
+            register(
+                &mut self.cx.layout.templates,
+                self.cx.names,
+                template,
+                flag,
+                element.span,
+            )
         });
         if hydrate {
             self.request("getNextElement");
@@ -396,7 +399,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                         template.append(nested);
                         let claimed = self.take_claim(&children[index])?;
                         if claimed.is_some() || detect_expressions(emitter, children, index) {
-                            let name = claimed.unwrap_or_else(|| self.names.fresh("_el$"));
+                            let name = claimed.unwrap_or_else(|| self.cx.names.fresh("_el$"));
                             let lookup =
                                 self.element_walk(child.span, element_id, node_index, &child.tag);
                             self.declarations.push(Declaration {
@@ -480,7 +483,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
     ) -> Result<(), Refusal> {
         let claimed = self.take_claim(&children[index])?;
         if claimed.is_some() || detect_expressions(self.emitter, children, index) {
-            let name = claimed.unwrap_or_else(|| self.names.fresh("_el$"));
+            let name = claimed.unwrap_or_else(|| self.cx.names.fresh("_el$"));
             let lookup = self.walk(element.span, element_id, *node_index);
             self.declarations.push(Declaration {
                 name: name.clone(),
@@ -543,15 +546,15 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             return None;
         }
         template.push_both("<!$><!/>");
-        let start = self.names.fresh("_el$");
+        let start = self.cx.names.fresh("_el$");
         let lookup = self.walk(element.span, element_id, *node_index);
         self.declarations.push(Declaration {
             name: start.clone(),
             span: element.span,
             init: DeclarationInit::Walk(lookup),
         });
-        let end = self.names.fresh("_el$");
-        let current = self.names.fresh("_el$");
+        let end = self.cx.names.fresh("_el$");
+        let current = self.cx.names.fresh("_el$");
         self.request("getNextMarker");
         self.declarations.push(Declaration {
             name: end.clone(),
@@ -574,7 +577,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         element_id: &str,
         node_index: &mut usize,
     ) -> String {
-        let name = self.names.fresh("_el$");
+        let name = self.cx.names.fresh("_el$");
         let lookup = self.walk(element.span, element_id, *node_index);
         self.declarations.push(Declaration {
             name: name.clone(),
@@ -645,7 +648,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         if !template_node || !detect_expressions(self.emitter, children, position) {
             return None;
         }
-        let name = self.names.fresh("_el$");
+        let name = self.cx.names.fresh("_el$");
         self.pending_walk = Some(name.clone());
         self.pending_for = Some(child);
         Some(name)
@@ -681,7 +684,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             Hole::Callee => Shape::Callee,
             Hole::Condition(condition) => {
                 self.request_memo();
-                let memoized = condition.memoizes().then(|| self.names.fresh("_c$"));
+                let memoized = condition.memoizes().then(|| self.cx.names.fresh("_c$"));
                 Shape::Condition {
                     condition: condition.clone(),
                     memoized,
@@ -745,7 +748,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         claimed: Option<String>,
     ) -> Result<String, Refusal> {
         let tag = element.tag.as_str();
-        let element_id = claimed.unwrap_or_else(|| self.names.fresh("_el$"));
+        let element_id = claimed.unwrap_or_else(|| self.cx.names.fresh("_el$"));
         let position = self.declarations.len();
         let mut template = TemplateHtml::open(tag);
         let placeholder =

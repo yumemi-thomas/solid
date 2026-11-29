@@ -98,13 +98,10 @@ describeNative("SOLID_COMPILER_STATS", () => {
           "dom-hydratable": { rebuilt: 1, fallback: 0 },
           ssr: { rebuilt: 1, fallback: 0 },
           "ssr-hydratable": { rebuilt: 1, fallback: 0 },
-          universal: { rebuilt: 0, fallback: 1 },
+          universal: { rebuilt: 1, fallback: 0 },
           dynamic: { rebuilt: 0, fallback: 1 }
         });
-        expect(refusals).toEqual([
-          { mode: "dynamic", reason: "generate mode", count: 1 },
-          { mode: "universal", reason: "universal nested root", count: 1 }
-        ]);
+        expect(refusals).toEqual([{ mode: "dynamic", reason: "generate mode", count: 1 }]);
       }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -113,7 +110,7 @@ describeNative("SOLID_COMPILER_STATS", () => {
 
   it("prints to stderr for 1, and nothing when unset or on legacy", () => {
     expect(spawn("new", "1").stderr).toContain(
-      "[@solidjs/compiler stats] transform: 6 rebuilt, 2 legacy fallback"
+      "[@solidjs/compiler stats] transform: 7 rebuilt, 1 legacy fallback"
     );
     expect(spawn("new", undefined).stderr).not.toContain("@solidjs/compiler stats");
     expect(spawn(undefined, "1").stderr).not.toContain("@solidjs/compiler stats");

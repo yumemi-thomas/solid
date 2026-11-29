@@ -731,6 +731,13 @@ call, a fragment its value (`[]`, its one child's value, or an array of them; a 
 `memo` call, a thunk without a memo helper, `PlanOptions::memo_wrapper`). A fragment deeper in a
 branch, or JSX inside a fragment child of one, is refused.
 
+A universal root's output is described to the traversal like a template's (`universal::shape`,
+next to `universal::build`): its declarations' props, then its calls (refs as the DOM's, `setProp`
+values, spread sources and running objects with their getters, holes as the DOM's, components and
+fragments in place), then its effect's getter. The roots nested in deferred positions (dynamic
+attributes, spread sources and props after the first spread, component props and children,
+fragment expressions) are then lowered by the deferred walk as in the DOM.
+
 ## Passes
 
 ```rust

@@ -980,17 +980,21 @@ fn rebuilt_universal_transform_probes() {
         "universal-effects.tsx",
         "universal-refs.tsx",
         "universal-spreads.tsx",
+        "universal-nested-deferred.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
     for (probe, reason) in [
-        // A fragment in a hole is a root of its own.
+        // A fragment in a hole is a root of its own, lowered inline.
         (
             "universal-conditions-fragments.tsx",
-            "universal nested root",
+            "universal nested root lowered inline",
         ),
-        ("universal-conditions-show.tsx", "universal nested root"),
-        ("universal-nested.tsx", "universal nested root"),
+        ("universal-conditions-show.tsx", "universal Show hole"),
+        (
+            "universal-nested.tsx",
+            "universal nested root lowered inline",
+        ),
         (
             "universal-conditions-deep.tsx",
             "fragment inside a condition branch",
@@ -999,8 +1003,7 @@ fn rebuilt_universal_transform_probes() {
             "universal-declarators.tsx",
             "JSX under TypeScript wrappers beside a bare root",
         ),
-        // A lowered `<Show>`'s body is a root of its own.
-        ("universal-options.tsx", "universal nested root"),
+        ("universal-options.tsx", "universal Show hole"),
         (
             "universal-children-attribute.tsx",
             "universal children attribute",

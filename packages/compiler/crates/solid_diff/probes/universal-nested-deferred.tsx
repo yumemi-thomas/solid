@@ -23,3 +23,25 @@ export const statement = () => {
 export class Fields {
   list = <For each={store.items}>{(item) => <row>{item}</row>}</For>;
 }
+export const chain = <view a={store.ok ? <b c={store.c ? <i d={store.d && <u />} /> : null} /> : null} />;
+export const slots = <view a={store.ok && <b />} b={store.no || <i />} c={store.c} />;
+export const called = <view a={(() => <b />)()} />;
+export const hoisted = function () {
+  const v = <view a={store.ok && <b />}>{store.x}</view>;
+  return v;
+};
+export const componentInNative = (
+  <view>
+    <Comp render={<i />} when={store.ok && <b />} />
+    <text>{store.a}</text>
+  </view>
+);
+export const fragmentInNative = <view><>{store.ok && <a />}</></view>;
+export const nativeInComponent = (
+  <Comp>
+    <view a={store.ok && <i />} />
+    {store.ok ? <b /> : null}
+  </Comp>
+);
+export const getters = <view {...store.p} a={store.ok ? <a /> : <b />} b={<c />} />;
+export const inFunction = <view a={store.ok && (() => <b c={store.c && <i />} />)} />;

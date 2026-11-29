@@ -10,7 +10,7 @@ use solid_plan::{
 use crate::lower::Lowering;
 use crate::{ComponentLayout, FragmentLayout, Label, Refusal};
 
-impl<'p> Lowering<'_, '_, '_, '_, 'p> {
+impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
     pub(crate) fn component(
         &mut self,
         component: &'p Component,
@@ -19,7 +19,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         if let Callee::BuiltIn(name) = &component.callee {
             // Built-ins print after every helper, in the order they are first used.
             let module = self.emitter.options.module_name;
-            self.imports.request(
+            self.cx.imports.request(
                 self.emitter.built_in_rank(),
                 module,
                 name,
@@ -32,7 +32,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
             // or written without an expression) before it drops it.
             if self.emitter.universal && (prop.is_dropped_ref() || prop.is_literal_ref()) {
                 self.request("applyRef");
-                self.names.fresh("_ref$");
+                self.cx.names.fresh("_ref$");
                 continue;
             }
             match prop {
@@ -45,7 +45,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                     ..
                 } => {
                     self.request("applyRef");
-                    ref_ids.push(self.names.fresh("_ref$"));
+                    ref_ids.push(self.cx.names.fresh("_ref$"));
                 }
                 PropEntry::Bare { .. }
                 | PropEntry::Text { .. }

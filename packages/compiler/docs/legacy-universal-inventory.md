@@ -737,3 +737,13 @@ static-value checks to `--facts` (§6).
   in-place fold and its inline condition (`SpreadValue::Expression::{fold, condition,
   container, called_function}`, the fold and condition under `PlanOptions::universal`).
   Refused: a `children` attribute (both paths), a `<Show>` hole.
+- **Slice 6 (as built):** `universal::shape` describes a native root's output to the traversal:
+  each declaration's props, each call (refs and holes as the DOM's shapes, `setProp` values,
+  spread sources by form, running objects with a getter's condition memoized inline, components
+  and fragments in place), then the effect's getter (a lone called function's callee, one slot
+  concise, several a block). The deferred positions need nothing else. `Lowering` reaches the
+  module's state through the `RootLowering` it lays out for (`Lowering::cx`), and holds the
+  traversal's `Inline` hook for a root that holds other roots. The positions legacy walks inline
+  (a static attribute's value, a ref, a hole, a spread child) are refused when they hold a nested
+  root, until slice 7. A spread element's refs take their place among its spread entries in
+  source order.

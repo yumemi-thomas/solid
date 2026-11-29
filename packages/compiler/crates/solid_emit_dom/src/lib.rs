@@ -582,6 +582,7 @@ impl<'o> DomEmitter<'o> {
             imports,
             source,
             layout: Layout::default(),
+            nested: Vec::new(),
         };
         let mode = if self.universal {
             solid_plan::Mode::Universal
@@ -622,13 +623,15 @@ impl<'o> DomEmitter<'o> {
 }
 
 /// Lays out each root when the traversal reaches it, and describes its output.
-struct RootLowering<'e, 'o, 'n, 't, 'p> {
-    emitter: &'e DomEmitter<'o>,
-    plans: &'p Plans,
-    names: &'n mut Names<'t>,
-    imports: &'n mut Imports,
-    source: &'e str,
-    layout: Layout<'p>,
+pub(crate) struct RootLowering<'e, 'o, 'n, 't, 'p> {
+    pub(crate) emitter: &'e DomEmitter<'o>,
+    pub(crate) plans: &'p Plans,
+    pub(crate) names: &'n mut Names<'t>,
+    pub(crate) imports: &'n mut Imports,
+    pub(crate) source: &'e str,
+    pub(crate) layout: Layout<'p>,
+    /// The spans of the roots nested in the root being laid out.
+    pub(crate) nested: Vec<Span>,
 }
 
 impl Lower for RootLowering<'_, '_, '_, '_, '_> {
@@ -643,21 +646,21 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
         key: RootKey,
         _placement: solid_plan::Placement,
         shape: bool,
-        _inline: &mut dyn solid_plan::Inline<Self>,
+        inline: &mut dyn solid_plan::Inline<Self>,
     ) -> Result<solid_plan::Shape, Refusal> {
-        let root = self.plans.root(key);
-        if self.emitter.universal && !root.nested.is_empty() {
-            return Err(Unsupported::new(root.span, "universal nested root").into());
+        let plans = self.plans;
+        let root = plans.root(key);
+        // Universal output lowers some of a root's nested roots while it lays the root out.
+        let inline =
+            (self.emitter.universal && !root.nested.is_empty()).then(|| lower::reborrow(inline));
+        if inline.is_some() {
+            self.nested = root
+                .nested
+                .iter()
+                .map(|&key| plans.root(key).span)
+                .collect();
         }
-        let laid_out = Lowering::new(
-            self.emitter,
-            self.names,
-            self.imports,
-            &mut self.layout.delegated_events,
-            &mut self.layout.templates,
-            self.source,
-        )
-        .node(&root.node)?;
+        let laid_out = Lowering::new(self, inline).node(&root.node)?;
         let shape = if shape {
             shape::node(&laid_out)
         } else {

@@ -15,8 +15,9 @@
 //! universal `processSpreads`: running objects with getters, `setProp` before the first spread
 //! and for `prop:` attributes), text nodes (merged with folded expressions, named when the
 //! element has several children), nested elements, component and fragment children, and holes
-//! (`insert` with its anchor, conditions memoized on the lowered branches). Refused: roots
-//! holding other roots, `children` attributes and `<Show>` holes.
+//! (`insert` with its anchor, conditions memoized on the lowered branches), and the roots nested
+//! in its deferred positions ([`shape`] describes where they end up). Refused: a nested root in a
+//! position legacy lowers inline, `children` attributes and `<Show>` holes.
 
 use oxc_allocator::Vec as ArenaVec;
 use oxc_ast::ast::{
@@ -27,8 +28,8 @@ use oxc_ast::builder::AstBuilder;
 use oxc_span::Span;
 use oxc_str::Ident;
 use solid_plan::{
-    AttrSlot, Condition, Element, ExprRef, Fold, InlineValue, Insert, PlanExpr, PlanNode, RefKind,
-    Spread, SpreadEntry, SpreadForm, SpreadValue, Unsupported,
+    AttrSlot, Condition, Element, ExprRef, Fold, InlineValue, Insert, Out, PlanExpr, PlanNode,
+    RefKind, Shape, Spread, SpreadEntry, SpreadForm, SpreadValue, Step, Stmt, Unsupported,
 };
 
 use crate::attrs::numbered_id;
@@ -37,6 +38,7 @@ use crate::build::{
 };
 use crate::build_component::{getter, init_property};
 use crate::lower::Lowering;
+use crate::shape;
 use crate::{
     AttrValue, DomOptions, HoleValue, InsertCall, Marker, NodeInsert, NodeLayout, RefCall, Refusal,
 };
@@ -267,7 +269,7 @@ enum Attribute {
     Ref(RefCall),
 }
 
-impl<'p> Lowering<'_, '_, '_, '_, 'p> {
+impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
     /// Lays out a universal root.
     pub(crate) fn native_root(
         &mut self,
@@ -283,7 +285,8 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 .expect("dynamic slots need an effect");
             let local = format!("_${wrapper}");
             let rank = self.emitter.helper_rank("effect");
-            self.imports
+            self.cx
+                .imports
                 .request(rank, options.module_name, wrapper, &local);
             Some(Effect {
                 local,
@@ -303,7 +306,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
     /// children in order. Its calls: the children's `insertNode`s, its refs (the last written
     /// first), its `setProp`s and `spread`, then the children's inserts and calls.
     fn native(&mut self, element: &'p Element) -> Result<Native<'p>, Refusal> {
-        let id = self.names.fresh("_el$");
+        let id = self.cx.names.fresh("_el$");
         self.request("createElement");
         let mut props = Vec::new();
         let mut refs: Vec<RefCall> = Vec::new();
@@ -311,13 +314,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         let mut slots = Vec::new();
         match &element.spread {
             Some(spread) => {
-                // Only refs stay attributes beside a spread.
-                for slot in &element.attrs {
-                    if let Attribute::Ref(call) = self.attribute(slot, &id)? {
-                        refs.insert(0, call);
-                    }
-                }
-                self.native_spread(element, spread, &id, &mut writes, &mut slots)?;
+                self.native_spread(element, spread, &id, &mut refs, &mut writes, &mut slots)?;
             }
             None => {
                 for slot in &element.attrs {
@@ -404,6 +401,9 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 });
                 let value = folded_value(*source, fold.as_ref());
                 let dynamic = *dynamic && !*marked;
+                if !(effect && dynamic) {
+                    self.walk_inline(*source, *span)?;
+                }
                 (name, *span, value, *span, dynamic, *called_function)
             }
             AttrSlot::Event {
@@ -416,6 +416,9 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 let PlanExpr::Source(source) = handler.value else {
                     unreachable!("a handler comes from source");
                 };
+                if !(effect && *dynamic) {
+                    self.walk_inline(source, *span)?;
+                }
                 let value = AttrValue::Source(source);
                 (name, *span, value, *span, *dynamic, handler.called_function)
             }
@@ -423,9 +426,10 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 let PlanExpr::Source(value) = reference.value else {
                     unreachable!("a ref comes from source");
                 };
+                self.walk_inline(value, reference.span)?;
                 self.request("ref");
                 let ref_id =
-                    (reference.kind != RefKind::Callable).then(|| self.names.fresh("_ref$"));
+                    (reference.kind != RefKind::Callable).then(|| self.cx.names.fresh("_ref$"));
                 return Ok(Attribute::Ref(RefCall {
                     span: reference.span,
                     element: element.to_owned(),
@@ -464,6 +468,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         element: &'p Element,
         spread: &'p Spread,
         id: &str,
+        refs: &mut Vec<RefCall>,
         writes: &mut Vec<Call<'p>>,
         slots: &mut Vec<Slot>,
     ) -> Result<(), Refusal> {
@@ -471,7 +476,29 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         let mut sources = Vec::new();
         let mut running = Vec::new();
         let mut first = false;
+        // Only refs stay attributes beside a spread; they take their place in source order.
+        let mut attrs = element
+            .attrs
+            .iter()
+            .filter_map(|slot| match slot {
+                AttrSlot::Ref(reference) => Some((reference.span.start, slot)),
+                AttrSlot::Inline { .. }
+                | AttrSlot::Write { .. }
+                | AttrSlot::Children(_)
+                | AttrSlot::Event { .. } => None,
+            })
+            .peekable();
         for entry in &spread.entries {
+            let start = match entry {
+                SpreadEntry::Source { span, .. }
+                | SpreadEntry::Prop { span, .. }
+                | SpreadEntry::Key { span, .. } => span.start,
+            };
+            while let Some((_, slot)) = attrs.next_if(|(at, _)| *at < start) {
+                if let Attribute::Ref(call) = self.attribute(slot, id)? {
+                    refs.insert(0, call);
+                }
+            }
             let (key, span, value, text_span) = match entry {
                 SpreadEntry::Source {
                     value,
@@ -511,6 +538,10 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                     value,
                     text_span,
                 } => ("$key", *span, value, *text_span),
+            };
+            let source = match value {
+                SpreadValue::Expression { value, .. } => Some(*value),
+                SpreadValue::Bare | SpreadValue::Text(_) => None,
             };
             let (value, dynamic) = match value {
                 SpreadValue::Bare => (AttrValue::True, None),
@@ -566,6 +597,9 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                     called_function,
                 });
             } else {
+                if let Some(source) = source {
+                    self.walk_inline(source, span)?;
+                }
                 writes.push(Call::SetProp {
                     element: id.to_owned(),
                     prop: Prop {
@@ -575,6 +609,11 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                         text_span,
                     },
                 });
+            }
+        }
+        for (_, slot) in attrs {
+            if let Attribute::Ref(call) = self.attribute(slot, id)? {
+                refs.insert(0, call);
             }
         }
         if !running.is_empty() {
@@ -637,7 +676,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         if several {
             for plan in &mut planned {
                 if let Planned::Text { id, .. } = plan {
-                    *id = Some(self.names.fresh("_el$"));
+                    *id = Some(self.cx.names.fresh("_el$"));
                 }
             }
         }
@@ -718,6 +757,10 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
             }
             PlanExpr::Folded(_) | PlanExpr::Synth(_) => unreachable!("holes come from source"),
         };
+        // Legacy lowers the roots in a hole before it wraps it.
+        if let HoleValue::Source(value) = value {
+            self.walk_inline(value, insert.span)?;
+        }
         self.request("insert");
         let shape = match &insert.hole {
             solid_plan::Hole::Raw => crate::Shape::Raw,
@@ -725,7 +768,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
             solid_plan::Hole::Callee => crate::Shape::Callee,
             solid_plan::Hole::Condition(condition) => {
                 self.request_memo();
-                let memoized = condition.memoizes().then(|| self.names.fresh("_c$"));
+                let memoized = condition.memoizes().then(|| self.cx.names.fresh("_c$"));
                 crate::Shape::Condition {
                     condition: condition.clone(),
                     memoized,
@@ -742,6 +785,25 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
             marker: None,
             label: None,
         })
+    }
+}
+
+impl Lowering<'_, '_, '_, '_, '_, '_> {
+    /// The transform walk over `value` (one of the root's expressions, spanned `span`) now: legacy
+    /// lowers the roots in a static attribute's value, a ref, a hole and a spread child while it
+    /// lowers their element.
+    fn walk_inline(&mut self, value: ExprRef, span: Span) -> Result<(), Refusal> {
+        let _ = value;
+        if self.inline.is_some()
+            && self
+                .cx
+                .nested
+                .iter()
+                .any(|nested| span.start <= nested.start && nested.end <= span.end)
+        {
+            return Err(Unsupported::new(span, "universal nested root lowered inline").into());
+        }
+        Ok(())
     }
 }
 
@@ -765,6 +827,103 @@ fn push_text(planned: &mut Vec<Planned<'_>>, value: String) {
         last.push_str(&value);
     } else {
         planned.push(Planned::Text { value, id: None });
+    }
+}
+
+/// What a universal root's output looks like to legacy's walks ([`crate::shape`]): where
+/// [`build`] puts each source expression.
+pub(crate) fn shape(layout: &NativeLayout<'_>) -> Shape {
+    if !layout.has_setup() {
+        return shape::value(created_out(&layout.creations[0]));
+    }
+    let mut setup = Vec::with_capacity(layout.creations.len() + layout.calls.len() + 1);
+    setup.extend(
+        layout
+            .creations
+            .iter()
+            .map(|creation| Stmt::Var(created_out(creation))),
+    );
+    for call in &layout.calls {
+        setup.push(match call {
+            Call::InsertNode { .. } => Stmt::Expression(Out::none()),
+            Call::Ref(reference) => shape::ref_statement(reference),
+            Call::SetProp { prop, .. } => Stmt::Expression(shape::attr_out(&prop.value)),
+            Call::Spread(spread) => Stmt::Expression(spread_out(spread)),
+            Call::Insert(insert) => Stmt::Expression(shape::scoped(insert)),
+            Call::InsertValue(insert) => {
+                Stmt::Expression(shape::in_place(shape::node(&insert.node)))
+            }
+        });
+    }
+    if let Some(effect) = &layout.effect {
+        setup.push(Stmt::Expression(effect_out(effect)));
+    }
+    Shape {
+        setup,
+        value: Out::none(),
+    }
+}
+
+/// `created`: an element's props in order.
+fn created_out(creation: &Creation) -> Out {
+    match &creation.init {
+        Created::Text(_) => Out::none(),
+        Created::Element { props, .. } => Out::Seq(
+            props
+                .iter()
+                .map(|prop| shape::attr_out(&prop.value))
+                .collect(),
+        ),
+    }
+}
+
+/// `spread_statement`: the sources in order, the running objects' getters functions.
+fn spread_out(spread: &SpreadCall) -> Out {
+    let source = |source: &SpreadSource| match source {
+        SpreadSource::Value { value, form, .. } => match form {
+            SpreadForm::Raw | SpreadForm::Marked => Out::source(*value),
+            SpreadForm::Thunk => Out::returning(Out::source(*value)),
+            SpreadForm::Callee => Out::part(*value, vec![Step::Callee]),
+        },
+        SpreadSource::Object { props, .. } => Out::Seq(
+            props
+                .iter()
+                .map(|prop| match prop {
+                    SpreadProp::Init(prop) => shape::attr_out(&prop.value),
+                    SpreadProp::Getter {
+                        value, condition, ..
+                    } => Out::returning(match condition {
+                        Some((condition, _)) => shape::inline_condition(*value, &[], condition),
+                        None => Out::source(*value),
+                    }),
+                })
+                .collect(),
+        ),
+    };
+    Out::Seq(spread.sources.iter().map(source).collect())
+}
+
+/// `effect_statement`: the getter (the setter holds no source).
+fn effect_out(effect: &Effect) -> Out {
+    match effect.slots.as_slice() {
+        [slot] => match &slot.value {
+            AttrValue::Source(value) if slot.called_function => {
+                Out::part(*value, vec![Step::Callee])
+            }
+            value @ (AttrValue::Source(_)
+            | AttrValue::Text(_)
+            | AttrValue::True
+            | AttrValue::Folded(..)
+            | AttrValue::Object { .. }
+            | AttrValue::Part { .. }
+            | AttrValue::NoInline(..)) => Out::concise(shape::attr_out(value)),
+        },
+        slots => Out::returning(Out::Seq(
+            slots
+                .iter()
+                .map(|slot| shape::attr_out(&slot.value))
+                .collect(),
+        )),
     }
 }
 

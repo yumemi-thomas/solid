@@ -21,7 +21,7 @@ use crate::{
 pub(crate) fn node(node: &NodeLayout<'_>) -> Shape {
     match node {
         NodeLayout::Template(layout) => template(layout),
-        NodeLayout::Native(_) => unreachable!("a universal root holding another is refused"),
+        NodeLayout::Native(layout) => crate::universal::shape(layout),
         NodeLayout::Component(layout) => component(layout),
         NodeLayout::Fragment(layout) => Shape {
             setup: Vec::new(),
@@ -57,7 +57,7 @@ pub(crate) fn setup_only(node: &NodeLayout<'_>) -> Shape {
 }
 
 /// The value with its setup in an arrow called at once.
-fn in_place(shape: Shape) -> Out {
+pub(crate) fn in_place(shape: Shape) -> Out {
     if shape.setup.is_empty() {
         return shape.value;
     }
@@ -66,7 +66,7 @@ fn in_place(shape: Shape) -> Out {
     Out::Function(Body::Statements(statements))
 }
 
-fn value(value: Out) -> Shape {
+pub(crate) fn value(value: Out) -> Shape {
     Shape {
         setup: Vec::new(),
         value,
@@ -89,14 +89,7 @@ fn template(layout: &RootLayout<'_>) -> Shape {
             }
             Operation::Write(write) => setup.push(Stmt::Expression(attr_out(&write.value))),
             Operation::Event(event) => setup.push(Stmt::Expression(event_out(event))),
-            Operation::Ref(reference) => match reference.ref_id {
-                // `_$ref(() => value, el)`.
-                None => setup.push(Stmt::Expression(Out::returning(Out::source(
-                    reference.value,
-                )))),
-                // `var _ref$ = value;` and its test.
-                Some(_) => setup.push(Stmt::Var(Out::source(reference.value))),
-            },
+            Operation::Ref(reference) => setup.push(ref_statement(reference)),
             Operation::Effect(effect) => setup.push(Stmt::Expression(effect_out(effect))),
             Operation::Spread(spread) => setup.push(Stmt::Expression(spread_out(spread))),
         }
@@ -107,8 +100,18 @@ fn template(layout: &RootLayout<'_>) -> Shape {
     }
 }
 
+/// `ref_statements`: where the ref's value goes.
+pub(crate) fn ref_statement(reference: &crate::RefCall) -> Stmt {
+    match reference.ref_id {
+        // `_$ref(() => value, el)`.
+        None => Stmt::Expression(Out::returning(Out::source(reference.value))),
+        // `var _ref$ = value;` and its test.
+        Some(_) => Stmt::Var(Out::source(reference.value)),
+    }
+}
+
 /// `insert_statement`: the hole's value, in `_$scope(...)` when hydrating.
-fn scoped(insert: &InsertCall<'_>) -> Out {
+pub(crate) fn scoped(insert: &InsertCall<'_>) -> Out {
     let value = hole(insert);
     match insert.scope {
         None => value,
@@ -238,7 +241,7 @@ fn test_value(value: ExprRef, steps: Vec<Step>, booleanize: bool) -> Out {
 }
 
 /// `condition_value` without a hoisted memo: each test memoized inline.
-fn inline_condition(value: ExprRef, steps: &[Step], condition: &Condition) -> Out {
+pub(crate) fn inline_condition(value: ExprRef, steps: &[Step], condition: &Condition) -> Out {
     let memo = |test: Out| Out::Seq(vec![Out::returning(test)]);
     match condition {
         Condition::Unchanged => Out::part(value, steps.to_vec()),
@@ -342,7 +345,7 @@ fn event_out(event: &EventCall) -> Out {
 }
 
 /// `attr_value`: where an attribute's value puts its source expression.
-fn attr_out(value: &AttrValue) -> Out {
+pub(crate) fn attr_out(value: &AttrValue) -> Out {
     match value {
         AttrValue::Source(source) => Out::source(*source),
         // A folded value replaces its expression; the plan refuses JSX in object values.

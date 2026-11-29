@@ -327,7 +327,7 @@ impl DomEmitter<'_> {
     }
 }
 
-impl<'p> Lowering<'_, '_, '_, '_, 'p> {
+impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
     /// The attributes of an element with its own reference: the template's, then its runtime
     /// writes in legacy's order (event handlers, last first; writes; refs; the element claim).
     /// Returns whether a dynamic `textContent` needs a placeholder text node.
@@ -433,8 +433,8 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                     if options.hydratable {
                         self.replay_events = true;
                     }
-                    if !self.delegated_events.contains(&event) {
-                        self.delegated_events.push(event.clone());
+                    if !self.cx.layout.delegated_events.contains(&event) {
+                        self.cx.layout.delegated_events.push(event.clone());
                     }
                     self.request("delegateEvents");
                     match handler.bound {
@@ -524,7 +524,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         if dynamic {
             let target = if plan.key == "textContent" {
                 // The template gets a single-space text node the effect writes into.
-                let text = self.names.fresh("_el$");
+                let text = self.cx.names.fresh("_el$");
                 self.declarations.push(Declaration {
                     name: text.clone(),
                     span,
@@ -597,7 +597,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         let solid_plan::PlanExpr::Source(value) = &shape.value else {
             unreachable!("refs come from source");
         };
-        let ref_id = (shape.kind != RefKind::Callable).then(|| self.names.fresh("_ref$"));
+        let ref_id = (shape.kind != RefKind::Callable).then(|| self.cx.names.fresh("_ref$"));
         self.request("ref");
         Operation::Ref(RefCall {
             span: shape.span,
@@ -679,7 +679,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
     /// at creation.
     pub(crate) fn effect(&mut self) {
         let owner = (!self.claims.is_empty()).then(|| {
-            let owner = self.names.fresh("_o$");
+            let owner = self.cx.names.fresh("_o$");
             self.declarations.push(Declaration {
                 name: owner.clone(),
                 span: SPAN,
@@ -695,7 +695,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         let effect = options
             .effect_wrapper
             .expect("dynamic slots need an effect");
-        self.imports.request(
+        self.cx.imports.request(
             crate::helper_rank("effect"),
             options.module_name,
             effect,
