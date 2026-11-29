@@ -16,7 +16,7 @@ use solid_legacy::{
     TransformRefreshOptions, TransformResult, TransformSourceNamesOptions,
 };
 
-use crate::rebuilt;
+use crate::{rebuilt, stats};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pipeline {
@@ -258,7 +258,9 @@ pub fn transform(code: String, options: Option<TransformOptions>) -> Result<Tran
     if pipeline == Pipeline::Legacy {
         return solid_legacy::transform(code, options);
     }
-    let Ok(rebuilt) = rebuilt::transform_or_reason(&code, options.as_ref()) else {
+    let rebuilt = rebuilt::transform_or_reason(&code, options.as_ref());
+    stats::record(options.as_ref(), rebuilt.as_ref().err().copied());
+    let Ok(rebuilt) = rebuilt else {
         return solid_legacy::transform(code, options);
     };
     if pipeline == Pipeline::New {
