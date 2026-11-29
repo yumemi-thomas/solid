@@ -72,7 +72,11 @@ describe("SOLID_COMPILER_PIPELINE routing of transform", () => {
   });
 });
 
-describe("SOLID_COMPILER_STATS", () => {
+// The WASI binding never sees the host process exit, so it ignores the
+// variable (see src/stats.rs).
+const describeNative = process.env.SOLID_COMPILER_TEST_WASI ? describe.skip : describe;
+
+describeNative("SOLID_COMPILER_STATS", () => {
   const spawn = (pipeline, stats) =>
     spawnSync(process.execPath, ["-e", script, JSON.stringify(modes)], {
       env: environment(pipeline, stats),
