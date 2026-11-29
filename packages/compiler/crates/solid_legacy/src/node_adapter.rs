@@ -4,7 +4,7 @@ use oxc_allocator::Allocator;
 use oxc_parser::{ParseOptions, Parser};
 
 use crate::compiler::{DEFAULT_MODULE_NAME, default_built_ins};
-pub use crate::config::{TransformOptions, TransformResult};
+pub use crate::config::{RendererOption, SourceNamesOption, TransformOptions, TransformResult};
 pub use crate::directives::{
     DirectiveImportOption, ServerFunctionMeta, TransformDirectivesOptions,
     TransformDirectivesResult,

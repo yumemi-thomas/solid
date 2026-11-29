@@ -1,5 +1,8 @@
 [workspace]
 members = ["crates/*"]
+# A plain `cargo build` (and `napi build`) builds the host only, so the harness's
+# `napi/noop` feature never reaches the shipped binary.
+default-members = ["."]
 resolver = "3"
 
 [package]

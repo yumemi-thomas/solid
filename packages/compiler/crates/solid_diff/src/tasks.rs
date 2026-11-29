@@ -1,0 +1,467 @@
+//! The tasks: every public compiler function, under every option that changes its output.
+//!
+//! JSX tasks start from a mode and change one option each, so a difference
+//! names the option that caused it.
+
+use solid_legacy::{
+    TransformDirectivesOptions, TransformLazyOptions, TransformOptions, TransformRefreshOptions,
+    TransformSourceNamesOptions,
+};
+
+use crate::{Input, InputKind, Outcome, dom_renderer, either_bool, either_name, source_names_all};
+
+pub enum TaskKind {
+    /// `transform()`; the function adjusts the options after `filename` is set.
+    Transform(fn(&mut TransformOptions)),
+    Lazy {
+        source_map: bool,
+    },
+    Refresh(fn(&mut TransformRefreshOptions)),
+    Directives(fn(&mut TransformDirectivesOptions)),
+    SourceNames {
+        source_map: bool,
+    },
+    TsrxProjection,
+    /// lazy → refresh (client only) → transform, as `@solidjs/vite-plugin` chains them.
+    ViteChain {
+        ssr: bool,
+    },
+}
+
+pub struct Task {
+    pub name: String,
+    pub kind: TaskKind,
+}
+
+impl Task {
+    pub fn applies_to(&self, input: &Input) -> bool {
+        match &self.kind {
+            TaskKind::Transform(_) | TaskKind::ViteChain { .. } => input.kind != InputKind::Script,
+            TaskKind::Lazy { .. } | TaskKind::Refresh(_) => input.kind == InputKind::Jsx,
+            TaskKind::Directives(_) => input.mentions("use server"),
+            TaskKind::SourceNames { .. } => input.kind != InputKind::Tsrx,
+            TaskKind::TsrxProjection => input.kind == InputKind::Tsrx,
+        }
+    }
+}
+
+fn task(name: &str, kind: TaskKind) -> Task {
+    Task {
+        name: name.to_owned(),
+        kind,
+    }
+}
+
+fn jsx(name: &str, adjust: fn(&mut TransformOptions)) -> Task {
+    task(&format!("jsx/{name}"), TaskKind::Transform(adjust))
+}
+
+const DOM_ELEMENTS: &[&str] = &[
+    "a",
+    "article",
+    "aside",
+    "b",
+    "button",
+    "canvas",
+    "code",
+    "dd",
+    "details",
+    "dialog",
+    "div",
+    "dl",
+    "dt",
+    "em",
+    "fieldset",
+    "figure",
+    "footer",
+    "form",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hr",
+    "i",
+    "iframe",
+    "img",
+    "input",
+    "kbd",
+    "label",
+    "legend",
+    "li",
+    "main",
+    "nav",
+    "ol",
+    "option",
+    "output",
+    "p",
+    "pre",
+    "section",
+    "select",
+    "slot",
+    "small",
+    "span",
+    "strong",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "template",
+    "textarea",
+    "th",
+    "thead",
+    "tr",
+    "ul",
+    "video",
+    "svg",
+    "g",
+    "path",
+    "rect",
+    "circle",
+    "line",
+    "polyline",
+    "polygon",
+    "defs",
+    "linearGradient",
+    "stop",
+    "use",
+    "text",
+    "mask",
+    "clipPath",
+];
+
+pub fn all_tasks() -> Vec<Task> {
+    vec![
+        // Modes.
+        jsx("dom", |_| {}),
+        jsx("dom-hydratable", |o| o.hydratable = Some(true)),
+        jsx("dom-hydratable-dev", |o| {
+            o.hydratable = Some(true);
+            o.dev = Some(true);
+        }),
+        jsx("ssr", |o| o.generate = Some("ssr".into())),
+        jsx("ssr-hydratable", |o| {
+            o.generate = Some("ssr".into());
+            o.hydratable = Some(true);
+        }),
+        jsx("universal", |o| {
+            o.generate = Some("universal".into());
+            o.module_name = Some("r-custom".into());
+        }),
+        jsx("dynamic", |o| {
+            o.generate = Some("dynamic".into());
+            o.module_name = Some("r-custom".into());
+            o.renderers = dom_renderer(DOM_ELEMENTS);
+        }),
+        // One DOM option at a time.
+        jsx("dom/source-names", |o| {
+            o.source_names = source_names_all();
+            o.root = Some("/".into());
+        }),
+        jsx("dom/source-map", |o| o.source_map = Some(true)),
+        jsx("dom/no-wrap-conditionals", |o| {
+            o.wrap_conditionals = Some(false)
+        }),
+        jsx("dom/no-delegate-events", |o| {
+            o.delegate_events = Some(false)
+        }),
+        jsx("dom/delegated-events", |o| {
+            o.delegated_events = Some(vec!["pointerdown".into()])
+        }),
+        jsx("dom/omit-quotes-off", |o| o.omit_quotes = Some(false)),
+        jsx("dom/omit-attribute-spacing-off", |o| {
+            o.omit_attribute_spacing = Some(false)
+        }),
+        jsx("dom/no-inline-styles", |o| o.inline_styles = Some(false)),
+        jsx("dom/effect-wrapper-off", |o| {
+            o.effect_wrapper = either_bool(false)
+        }),
+        jsx("dom/effect-wrapper-named", |o| {
+            o.effect_wrapper = either_name("myEffect")
+        }),
+        jsx("dom/memo-wrapper-off", |o| {
+            o.memo_wrapper = either_bool(false)
+        }),
+        jsx("dom/memo-wrapper-named", |o| {
+            o.memo_wrapper = either_name("myMemo")
+        }),
+        jsx("dom/static-marker", |o| {
+            o.static_marker = Some("@once".into())
+        }),
+        jsx("dom/no-context-custom-elements", |o| {
+            o.context_to_custom_elements = Some(false)
+        }),
+        jsx("dom/validate-off", |o| o.validate = Some(false)),
+        jsx("dom/omit-nested-closing-tags", |o| {
+            o.omit_nested_closing_tags = Some(true)
+        }),
+        jsx("dom/keep-last-closing-tag", |o| {
+            o.omit_last_closing_tag = Some(false)
+        }),
+        jsx("dom/require-import-source", |o| {
+            o.require_import_source = Some("solid-js".into())
+        }),
+        jsx("dom/built-ins", |o| {
+            o.built_ins = Some(vec!["For".into(), "Show".into()])
+        }),
+        jsx("dom/module-name", |o| o.module_name = Some("r-dom".into())),
+        jsx("dom/lower-show-off", |o| o.lower_show = Some(false)),
+        jsx("dom/hoist-props-off", |o| o.hoist_props = Some(false)),
+        jsx("dom/syntax-jsx", |o| o.syntax = Some("jsx".into())),
+        // SSR options with their own code paths.
+        jsx("ssr/source-names", |o| {
+            o.generate = Some("ssr".into());
+            o.source_names = source_names_all();
+            o.root = Some("/".into());
+        }),
+        jsx("ssr/source-map", |o| {
+            o.generate = Some("ssr".into());
+            o.source_map = Some(true);
+        }),
+        jsx("ssr/no-wrap-conditionals", |o| {
+            o.generate = Some("ssr".into());
+            o.wrap_conditionals = Some(false);
+        }),
+        jsx("ssr/hoist-props-off", |o| {
+            o.generate = Some("ssr".into());
+            o.hoist_props = Some(false);
+        }),
+        jsx("universal/source-map", |o| {
+            o.generate = Some("universal".into());
+            o.source_map = Some(true);
+        }),
+        jsx("unsupported-generate", |o| {
+            o.generate = Some("bogus".into())
+        }),
+        // The other passes.
+        task("lazy", TaskKind::Lazy { source_map: false }),
+        task("lazy/source-map", TaskKind::Lazy { source_map: true }),
+        task(
+            "refresh/vite",
+            TaskKind::Refresh(|o| o.bundler = Some("vite".into())),
+        ),
+        task(
+            "refresh/esm",
+            TaskKind::Refresh(|o| o.bundler = Some("esm".into())),
+        ),
+        task(
+            "refresh/webpack5",
+            TaskKind::Refresh(|o| o.bundler = Some("webpack5".into())),
+        ),
+        task("refresh/standard", TaskKind::Refresh(|_| {})),
+        task(
+            "refresh/not-granular",
+            TaskKind::Refresh(|o| o.granular = Some(false)),
+        ),
+        task(
+            "refresh/no-fix-render",
+            TaskKind::Refresh(|o| o.fix_render = Some(false)),
+        ),
+        task(
+            "refresh/source-map",
+            TaskKind::Refresh(|o| o.source_map = Some(true)),
+        ),
+        task(
+            "server-fn/server",
+            TaskKind::Directives(|o| o.mode = Some("server".into())),
+        ),
+        task(
+            "server-fn/client",
+            TaskKind::Directives(|o| o.mode = Some("client".into())),
+        ),
+        task(
+            "server-fn/server-dev",
+            TaskKind::Directives(|o| {
+                o.mode = Some("server".into());
+                o.env = Some("development".into());
+            }),
+        ),
+        task(
+            "server-fn/source-map",
+            TaskKind::Directives(|o| {
+                o.mode = Some("server".into());
+                o.source_map = Some(true);
+            }),
+        ),
+        task("source-names", TaskKind::SourceNames { source_map: false }),
+        task(
+            "source-names/source-map",
+            TaskKind::SourceNames { source_map: true },
+        ),
+        task("tsrx-projection", TaskKind::TsrxProjection),
+        task("vite/client-dev", TaskKind::ViteChain { ssr: false }),
+        task("vite/ssr", TaskKind::ViteChain { ssr: true }),
+    ]
+}
+
+fn outcome_of(result: napi::Result<solid_legacy::TransformResult>) -> Outcome {
+    match result {
+        Ok(out) => Outcome {
+            code: out.code,
+            map: out.map,
+            css: out.css,
+            css_hash: out.css_hash,
+            ..Outcome::default()
+        },
+        Err(error) => Outcome {
+            error: Some(error.reason.clone()),
+            ..Outcome::default()
+        },
+    }
+}
+
+fn filename(input: &Input) -> Option<String> {
+    Some(input.filename.clone())
+}
+
+pub(crate) fn run_legacy(task: &Task, input: &Input) -> Outcome {
+    let code = input.source.clone();
+    match &task.kind {
+        TaskKind::Transform(adjust) => {
+            let mut options = TransformOptions {
+                filename: filename(input),
+                ..Default::default()
+            };
+            adjust(&mut options);
+            outcome_of(solid_legacy::transform(code, Some(options)))
+        }
+        TaskKind::Lazy { source_map } => outcome_of(solid_legacy::transform_lazy(
+            code,
+            Some(TransformLazyOptions {
+                filename: filename(input),
+                source_map: Some(*source_map),
+            }),
+        )),
+        TaskKind::Refresh(adjust) => {
+            let mut options = TransformRefreshOptions {
+                filename: filename(input),
+                jsx: Some(false),
+                ..Default::default()
+            };
+            adjust(&mut options);
+            outcome_of(solid_legacy::transform_refresh(code, Some(options)))
+        }
+        TaskKind::Directives(adjust) => {
+            let mut options = TransformDirectivesOptions {
+                filename: filename(input),
+                root: Some("/".into()),
+                ..Default::default()
+            };
+            adjust(&mut options);
+            match solid_legacy::transform_directives(code, Some(options)) {
+                Ok(out) => {
+                    let functions: Vec<String> = out
+                        .functions
+                        .iter()
+                        .map(|f| format!("{}|{}|{}", f.id, f.name, f.exports.join(",")))
+                        .collect();
+                    Outcome {
+                        code: out.code,
+                        map: out.map,
+                        meta: Some(format!("valid={} {}", out.valid, functions.join(";"))),
+                        ..Outcome::default()
+                    }
+                }
+                Err(error) => Outcome {
+                    error: Some(error.reason.clone()),
+                    ..Outcome::default()
+                },
+            }
+        }
+        TaskKind::SourceNames { source_map } => outcome_of(solid_legacy::transform_source_names(
+            code,
+            Some(TransformSourceNamesOptions {
+                filename: filename(input),
+                root: Some("/".into()),
+                source_map: Some(*source_map),
+                ..Default::default()
+            }),
+        )),
+        TaskKind::TsrxProjection => {
+            let options = solid_legacy::TsrxTypecheckProjectionOptions {
+                filename: filename(input),
+            };
+            match solid_legacy::project_tsrx_for_typecheck(&code, &options) {
+                Ok(out) => Outcome {
+                    meta: Some(format!("{:?} {:?}", out.mappings, out.embedded_regions)),
+                    code: out.code,
+                    map: Some(out.source_map),
+                    css: Some(out.css),
+                    css_hash: out.css_hash,
+                    ..Outcome::default()
+                },
+                Err(error) => Outcome {
+                    error: Some(error.to_string()),
+                    ..Outcome::default()
+                },
+            }
+        }
+        TaskKind::ViteChain { ssr } => vite_chain(input, *ssr),
+    }
+}
+
+fn vite_chain(input: &Input, ssr: bool) -> Outcome {
+    let mut maps = Vec::new();
+    let lazy = solid_legacy::transform_lazy(
+        input.source.clone(),
+        Some(TransformLazyOptions {
+            filename: filename(input),
+            source_map: Some(true),
+        }),
+    );
+    let lazy = match lazy {
+        Ok(out) => out,
+        Err(error) => {
+            return Outcome {
+                error: Some(format!("lazy: {}", error.reason)),
+                ..Outcome::default()
+            };
+        }
+    };
+    maps.push(lazy.map.unwrap_or_default());
+    let mut code = lazy.code;
+    if !ssr {
+        let refresh = solid_legacy::transform_refresh(
+            code,
+            Some(TransformRefreshOptions {
+                filename: filename(input),
+                bundler: Some("vite".into()),
+                fix_render: Some(true),
+                jsx: Some(false),
+                import_source: Some("solid-js/refresh".into()),
+                source_map: Some(true),
+                ..Default::default()
+            }),
+        );
+        let refresh = match refresh {
+            Ok(out) => out,
+            Err(error) => {
+                return Outcome {
+                    error: Some(format!("refresh: {}", error.reason)),
+                    ..Outcome::default()
+                };
+            }
+        };
+        maps.push(refresh.map.unwrap_or_default());
+        code = refresh.code;
+    }
+    let jsx = solid_legacy::transform(
+        code,
+        Some(TransformOptions {
+            filename: filename(input),
+            generate: Some(if ssr { "ssr" } else { "dom" }.into()),
+            hydratable: Some(true),
+            dev: Some(!ssr),
+            source_map: Some(true),
+            ..Default::default()
+        }),
+    );
+    let mut outcome = outcome_of(jsx);
+    if let Some(map) = outcome.map.take() {
+        maps.push(map);
+    }
+    outcome.map = Some(maps.join("\n"));
+    outcome
+}

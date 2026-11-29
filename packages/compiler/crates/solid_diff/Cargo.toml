@@ -1,0 +1,16 @@
+[package]
+name = "solid_diff"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "Runs two compilers over every input and option set and compares their output byte for byte."
+
+[dependencies]
+solid_legacy = { path = "../solid_legacy" }
+# `noop` stubs the Node-API symbols so the harness runs as a plain binary.
+napi = { version = "3.12", default-features = false, features = ["napi4", "noop"] }
+
+[[bin]]
+name = "solid-diff"
+path = "src/main.rs"

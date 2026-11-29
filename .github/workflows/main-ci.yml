@@ -55,6 +55,14 @@ jobs:
       node packages/compiler/scripts/corpus.mjs fetch
       node packages/compiler/scripts/corpus.mjs run
 
+  # The rebuild's differential harness: legacy and rebuilt exports must agree
+  # byte for byte on every input and option set (packages/compiler/DESIGN.md).
+  - name: Compiler differential harness
+    working-directory: packages/compiler
+    run: |
+      cargo test -p solid_diff --release
+      cargo run -p solid_diff --release
+
   - name: Testing & Coverage
     # Coveralls only reads solid-js's lcov, so signals and web skip a second run.
     run: |
