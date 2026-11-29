@@ -620,14 +620,22 @@ expression body becomes a block.
 Refused: a statement root's temps when a function body legacy's walk enters before they are
 placed takes them (a legacy bug: it declares them where the root cannot read them). That body is
 a later declarator's (`RootSite::VarInit::function_follows`), one this root writes in place
-(`Write::function_body`), or one in the output of another root of the statement: anything a
+(`Write::function_body`) or a root lowered in an attribute it writes in place (`Write::jsx`: a
+function in that root's output, or an arrow returning it), the `this` capture's arrow a later
+declarator's root wraps its value in at module level (checked by the traversal), or one in the
+output of another root of the statement: anything a
 component, a fragment or a root lowered in place beside it writes (`jsx_beside`), and a function
 a bare element beside it writes in place (`elements_beside`, checked by the root that writes it).
 Also refused: a nested template of one part with temps (a ref) where escaping may leave it,
 which legacy writes as its name and drops the temps; one dynamic component child wrapped without
 a memo helper, whose getter takes the body of any call with a function first argument; a
 textarea's default value beside JSX children; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
-with a binding named `Array`.
+with a binding named `Array`; a `children` object literal (`ChildrenAttribute::object`, whose
+confident values legacy folds in place). A hydratable `textContent` known to be `null` or
+`undefined` (`Write::nullish`) is the space Babel evaluates `value || " "` to. A lowered `<Show>`
+that is a root of its own is its wrapper fragment to the escaper (escaped), only one that is not
+stands for its consequent. A group member's arrow is unwrapped in the shape too
+(`Step::Unwrapped`), so the traversal meets its root as an expression, as legacy's walk does.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
 import order and the delegated-event order follow the order legacy lowers roots in. Legacy gets
@@ -665,6 +673,24 @@ traversal can be re-entered from `Lower::lower` through `Inline`, which runs the
 over one of the root's expressions with the traversal's live state. `State` does not own the
 emitter for that reason: every walk takes it as a parameter, so the emitter can hand itself back.
 The DOM and SSR ignore the hook.
+
+**Found by fuzzing** (`solid_fuzz`, refused or matched): a module declaration outside the
+program's or a TypeScript module block's body (not JavaScript, parsed anyway); a root whose
+value is another root as written (a fragment's or a `<Show>` body's one child, which legacy
+lowers in a later pass: every root in SSR, a synthesized root in the DOM); a DOM marker claimed
+for a node that does not declare it (legacy hands the name to whatever it walks next, in another
+root if need be: a claim taken by another node, left untaken, or any insert marker the finished
+root does not declare); an `<option>` with two `value` or `selected` attributes; in SSR, a
+module-level declaration where one declarator's root is wrapped in the `this` capture and
+another's has setup, and a wrapped root holding a lowered `<Show>`. Matched: the `this`
+capture's arrow around a root is a function legacy's deferred walk enters (the traversal walks
+the root's value inside it); generated arrows (the dummy node) are never source callees in the
+SSR splicer; a `children` expression that stays an attribute (beside JSX children, or on a void
+element) counts for `detectExpressions`; the
+taken names leave out what lowering `<Show>` removes (a lowered callback's parameter and its
+`u()` reads); a lowered `<Show>`'s `when` identifiers get static values. The refresh pass matches
+legacy's two quirks: a generated statement (spanned at 0) counts as a render call when one
+starts the module, and every label a jump names is taken.
 
 ## Universal output
 

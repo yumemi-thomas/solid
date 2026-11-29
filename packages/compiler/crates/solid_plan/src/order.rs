@@ -48,6 +48,9 @@ pub enum Step {
     Callee,
     /// An element of an array literal.
     Element(u32),
+    /// Babel's `unwrapExpressionArrow`: the body of an arrow without parameters that is an
+    /// expression or one `return` of a value; anything else itself.
+    Unwrapped,
 }
 
 /// Where a root's source expressions sit in its output, in document order. Generated code that
@@ -325,6 +328,7 @@ pub fn traverse<L: Lower>(
         pending: None,
         captures: Vec::new(),
         class_method: false,
+        wrapped_statements: FxHashSet::default(),
         error: None,
     };
     Walker {
@@ -477,6 +481,21 @@ impl<'r, 'a> Containers<'r, 'a> {
                 (Step::Element(index), Expression::ArrayExpression(array)) => {
                     array.elements.get(*index as usize)?.as_expression()?
                 }
+                (Step::Unwrapped, Expression::ArrowFunctionExpression(arrow))
+                    if arrow.params.items.is_empty() =>
+                {
+                    match (arrow.get_expression(), arrow.get_function_body()) {
+                        (Some(body), _) => body,
+                        (None, Some(body)) => match body.statements.as_slice() {
+                            [Statement::ReturnStatement(ret)] if ret.argument.is_some() => {
+                                ret.argument.as_ref()?
+                            }
+                            _ => found,
+                        },
+                        (None, None) => found,
+                    }
+                }
+                (Step::Unwrapped, found) => found,
                 _ => return None,
             };
         }
@@ -573,6 +592,8 @@ struct State<'p, L: Lower> {
     captures: Vec<(Pending, Option<CapturePlacement>)>,
     /// The next function is a class method's.
     class_method: bool,
+    /// SSR: the declarations a root's `this` capture arrow wraps a declarator of.
+    wrapped_statements: FxHashSet<NodeId>,
     error: Option<L::Error>,
 }
 
@@ -660,7 +681,7 @@ impl<'p, L: Lower> State<'p, L> {
         jsx: Jsx<'_, '_>,
         placement: Placement,
     ) -> Option<Rc<Lowered>> {
-        self.lower_key(lower, jsx.key(), Some(jsx), jsx.span(), placement)
+        self.lower_key(lower, jsx.key(), Some(jsx), None, jsx.span(), placement)
     }
 
     /// Lowers `key` (whose JSX is `jsx`, for a source root), as [`State::lower_root`].
@@ -669,6 +690,7 @@ impl<'p, L: Lower> State<'p, L> {
         lower: &mut L,
         key: RootKey,
         jsx: Option<Jsx<'_, '_>>,
+        containers: Option<&Containers<'_, '_>>,
         span: Span,
         placement: Placement,
     ) -> Option<Rc<Lowered>> {
@@ -719,6 +741,45 @@ impl<'p, L: Lower> State<'p, L> {
         let wrapped = self.pending.is_some()
             && self.frames.is_empty()
             && matches!(placement, Placement::InPlace | Placement::Hoisted);
+        // SSR: legacy's walk of the capture's arrow around a module-level root meets a lowered
+        // `<Show>`'s body and its fallback in an order the traversal does not replay (a
+        // module-level `this` is `undefined` in a module anyway).
+        if wrapped
+            && self.mode == Mode::Ssr
+            && self.plans.root(key).nested.iter().any(|nested| {
+                matches!(
+                    nested,
+                    RootKey::ShowBody { .. } | RootKey::ShowCallbackBody { .. }
+                )
+            })
+        {
+            self.unsupported(span, "SSR this capture around a Show");
+            return None;
+        }
+        // SSR: the capture's arrow around a declarator's root at module level is a function body
+        // legacy's walk enters before the statement's setup is placed, which then takes the
+        // setup of the statement's other declarators, before or after it.
+        if self.mode == Mode::Ssr
+            && let crate::RootSite::VarInit { statement, .. } = self.plans.root(key).site
+        {
+            let stolen = if wrapped {
+                self.wrapped_statements.insert(statement);
+                self.plans.roots.iter().any(|(other, root)| {
+                    matches!(root.site, crate::RootSite::VarInit { statement: s, .. }
+                        if s == statement)
+                        && self
+                            .lowered
+                            .get(other)
+                            .is_some_and(|lowered| !lowered.setup.is_empty())
+                })
+            } else {
+                !shape.setup.is_empty() && self.wrapped_statements.contains(&statement)
+            };
+            if stolen {
+                self.unsupported(span, "SSR setup a function body takes");
+                return None;
+            }
+        }
         match placement {
             Placement::ArrowBody => self.place(CapturePlacement::ArrowField(key)),
             Placement::InPlace | Placement::Hoisted if self.frames.is_empty() => {
@@ -739,11 +800,11 @@ impl<'p, L: Lower> State<'p, L> {
             }
             Placement::Hoisted => Lowered {
                 setup: shape.setup,
-                value: shape.value,
+                value: capture_arrow(shape.value, wrapped),
             },
             Placement::InPlace => Lowered {
                 setup: Vec::new(),
-                value: shape.in_place(self.mode),
+                value: capture_arrow(shape.in_place(self.mode), wrapped),
             },
             Placement::ArrowBody => {
                 let mut body = shape.setup;
@@ -754,6 +815,33 @@ impl<'p, L: Lower> State<'p, L> {
                 }
             }
         });
+        // Legacy lowers a root that is another root's value as written (a fragment's or a
+        // `<Show>` body's one child) in a later pass, out of this order (SSR's splicer would
+        // leave it raw too).
+        let mut value = &lowered.value;
+        while let Out::Seq(items) = value
+            && let [only] = items.as_slice()
+        {
+            value = only;
+        }
+        if let Out::Source(expression, steps) = value
+            && (self.mode == Mode::Ssr || !matches!(key, RootKey::Jsx(_)))
+        {
+            let resolved = match (containers, jsx) {
+                (Some(containers), _) => containers
+                    .resolve(*expression, steps)
+                    .is_some_and(|e| Jsx::of(e).is_some()),
+                (None, Some(jsx)) => jsx
+                    .containers(&self.plans.show_callbacks)
+                    .resolve(*expression, steps)
+                    .is_some_and(|e| Jsx::of(e).is_some()),
+                (None, None) => false,
+            };
+            if resolved {
+                self.unsupported(span, "a root whose value is a root as written");
+                return None;
+            }
+        }
         self.lowered.insert(key, lowered.clone());
         Some(lowered)
     }
@@ -828,8 +916,14 @@ impl<'p, L: Lower> State<'p, L> {
             }
             Out::Root(key) => {
                 let span = self.plans.root(*key).span;
-                let Some(lowered) = self.lower_key(lower, *key, None, span, Placement::InPlace)
-                else {
+                let Some(lowered) = self.lower_key(
+                    lower,
+                    *key,
+                    None,
+                    Some(containers),
+                    span,
+                    Placement::InPlace,
+                ) else {
                     return;
                 };
                 if deferred && self.holds_pending(span) {
@@ -1168,6 +1262,17 @@ impl<'p, L: Lower> State<'p, L> {
         let containers = Jsx::Element(element).containers(&self.plans.show_callbacks);
         let items = lowered.setup.iter().map(Item::Generated).collect();
         self.process(lower, items, &containers);
+    }
+}
+
+/// A root's value inside the capture's arrow called in place (`(() => { const _self$ = this;
+/// return value; })()`), when it wraps one: legacy's deferred walk enters that arrow as a
+/// function its transform walk processes.
+fn capture_arrow(value: Out, wrapped: bool) -> Out {
+    if wrapped {
+        Out::Function(Body::Statements(vec![Stmt::Return(value)]))
+    } else {
+        value
     }
 }
 

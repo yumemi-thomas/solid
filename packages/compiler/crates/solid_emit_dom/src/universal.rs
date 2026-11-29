@@ -528,7 +528,9 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                     dynamic.then_some((*value, condition.as_ref(), *container, *called_function)),
                 ),
             };
-            let attribute_path = key.starts_with("prop:");
+            // A `ref` (one written without an expression is a prop here) and `prop:` keep the
+            // attribute path.
+            let attribute_path = key == "ref" || key.starts_with("prop:");
             if (first || dynamic.is_some()) && !attribute_path {
                 running.push(match dynamic {
                     Some((value, condition, container, _)) => {

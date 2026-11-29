@@ -29,6 +29,8 @@ pub fn precheck(
 ) -> Result<Prechecked, Unsupported> {
     let mut check = Precheck {
         source: module.source(),
+        lists: 0,
+        module_block: false,
         found: None,
         seen: Prechecked::default(),
     };
@@ -41,6 +43,10 @@ pub fn precheck(
 
 struct Precheck<'m> {
     source: &'m str,
+    /// How many statement lists the walk is inside.
+    lists: u32,
+    /// The next list walked is a TypeScript module block's.
+    module_block: bool,
     found: Option<Unsupported>,
     seen: Prechecked,
 }
@@ -166,6 +172,32 @@ impl<'a> Visit<'a> for Find {
 }
 
 impl<'a> Visit<'a> for Precheck<'_> {
+    fn visit_ts_module_block(&mut self, block: &TSModuleBlock<'a>) {
+        self.module_block = true;
+        oxc_ast_visit::walk::walk_ts_module_block(self, block);
+        self.module_block = false;
+    }
+
+    fn visit_statements(&mut self, statements: &oxc_allocator::Vec<'a, Statement<'a>>) {
+        // The program's body is the first list walked; an import or export in any other but a
+        // TypeScript module block's is refused.
+        self.lists += 1;
+        let module_block = std::mem::take(&mut self.module_block);
+        if self.lists > 1
+            && !module_block
+            && let Some(statement) = statements
+                .iter()
+                .find(|statement| statement.is_module_declaration())
+        {
+            self.fail(
+                oxc_span::GetSpan::span(statement),
+                "module declaration outside the module top",
+            );
+        }
+        oxc_ast_visit::walk::walk_statements(self, statements);
+        self.lists -= 1;
+    }
+
     fn visit_statement(&mut self, statement: &Statement<'a>) {
         if self.found.is_none() {
             oxc_ast_visit::walk::walk_statement(self, statement);

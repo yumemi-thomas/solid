@@ -46,8 +46,8 @@ pub(crate) struct Escaper<'b, 'a> {
     /// The native elements left as they are (roots of their own, lowered later: Babel's
     /// `wontEscape`), by node.
     pub(crate) wont_escape: Vec<NodeId>,
-    /// The lowered `<Show>` elements: one left in a consequent stands for its children's
-    /// fragment.
+    /// The lowered `<Show>` elements that are not roots of their own: one left in a consequent
+    /// stands for its children's fragment.
     pub(crate) shows: &'b rustc_hash::FxHashSet<NodeId>,
 }
 

@@ -368,10 +368,15 @@ pub enum AttrSlot {
         fresh: bool,
         /// The value is `null`.
         null: bool,
+        /// The value evaluates at compile time to `null` or `undefined`.
+        nullish: bool,
         /// The value is a template literal whose every part has text (no lone surrogate).
         template: bool,
         /// The value holds a function whose body has statements (outside nested JSX).
         function_body: bool,
+        /// The value is or holds JSX, inside functions too: roots lowered where this
+        /// attribute's value is written.
+        jsx: bool,
         /// The value is a zero-argument call of a function expression (`(() => v)()`): what
         /// reads it can run the function itself.
         called_function: bool,
@@ -410,6 +415,9 @@ pub struct ChildrenAttribute {
     pub folded: Option<InlineValue>,
     /// The expression planned as a child (`span` the attribute's), when it does not fold.
     pub child: Option<Insert>,
+    /// The value is an object literal as written (whose confident values Babel's server
+    /// transform folds in place).
+    pub object: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

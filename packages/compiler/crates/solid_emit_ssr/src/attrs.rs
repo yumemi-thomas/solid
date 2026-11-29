@@ -143,8 +143,9 @@ pub(crate) enum ChildKey {
 pub(crate) enum ChildPropertyValue<'p> {
     Text(&'p str),
     Folded(&'p Confident),
-    /// Written at runtime: the value planned as a child.
-    Hole(&'p solid_plan::Insert),
+    /// Written at runtime: the value planned as a child, and whether it evaluates to `null` or
+    /// `undefined` at compile time.
+    Hole(&'p solid_plan::Insert, bool),
 }
 
 impl<'p> Content<'p> {
@@ -345,18 +346,25 @@ pub(crate) fn append<'p>(
             lowering.declare(name, Init::Ref(*value));
         }
         Value::Runtime(AttrSlot::Write { .. }) if reserved => {}
-        Value::Runtime(AttrSlot::Write { child: planned, .. }) if child => {
+        Value::Runtime(AttrSlot::Write {
+            child: planned,
+            nullish,
+            ..
+        }) if child => {
             let insert = planned
                 .as_deref()
                 .expect("a child property is planned as a child");
-            content.record(tag, key, ChildPropertyValue::Hole(insert));
+            content.record(tag, key, ChildPropertyValue::Hole(insert, *nullish));
         }
         Value::Runtime(AttrSlot::Children(children)) => {
+            if children.object {
+                return Err(Unsupported::new(children.span, "SSR children object").into());
+            }
             let insert = children
                 .child
                 .as_ref()
                 .expect("planned as a child when not folded");
-            content.record(tag, key, ChildPropertyValue::Hole(insert));
+            content.record(tag, key, ChildPropertyValue::Hole(insert, false));
         }
         Value::Runtime(AttrSlot::Write {
             value,
@@ -366,13 +374,16 @@ pub(crate) fn append<'p>(
             object,
             template,
             function_body,
+            jsx,
             ..
         }) => {
             let PlanExpr::Source(value) = value else {
                 unreachable!("an attribute value is written");
             };
             let dynamic = *dynamic_with_tags && !marked;
-            lowering.inline_function |= *function_body && !dynamic;
+            // A function written in place, or a root lowered in place (whose output the walk
+            // enters).
+            lowering.inline_function |= (*function_body || *jsx) && !dynamic;
             // A link attribute's value is evaluated once into a temp the link hole reads.
             let link = match links {
                 Some(links) if link => {

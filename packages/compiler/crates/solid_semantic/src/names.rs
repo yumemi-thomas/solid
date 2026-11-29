@@ -20,9 +20,17 @@ impl TakenNames {
     }
 }
 
-/// The taken names and the reassigned names, in one walk.
-pub(crate) fn scan(program: &Program<'_>) -> (TakenNames, FxHashSet<String>) {
+/// The taken names and the reassigned names, in one walk. Legacy scans after `<Show>` is
+/// lowered: a lowered callback's parameter and its `u()` reads are gone by then.
+pub(crate) fn scan(
+    program: &Program<'_>,
+    show: Option<&crate::ShowFacts>,
+) -> (TakenNames, FxHashSet<String>) {
     let mut scan = Scan::default();
+    if let Some(show) = show {
+        scan.lowered_callbacks = show.callback_containers().collect();
+        scan.lowered_reads = show.substitutions().map(|(call, _)| call).collect();
+    }
     scan.visit_program(program);
     (TakenNames(scan.taken), scan.reassigned)
 }
@@ -31,6 +39,10 @@ pub(crate) fn scan(program: &Program<'_>) -> (TakenNames, FxHashSet<String>) {
 struct Scan {
     taken: FxHashSet<String>,
     reassigned: FxHashSet<String>,
+    /// The lowered `<Show>` callbacks, whose parameters the lowering removes.
+    lowered_callbacks: FxHashSet<oxc_syntax::node::NodeId>,
+    /// Their `u()` calls, which become copies of `when`.
+    lowered_reads: FxHashSet<oxc_syntax::node::NodeId>,
 }
 
 impl Scan {
@@ -42,6 +54,19 @@ impl Scan {
 }
 
 impl<'a> Visit<'a> for Scan {
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        if self.lowered_callbacks.contains(&it.node_id()) {
+            return self.visit_arrow_function_body(&it.body);
+        }
+        walk::walk_arrow_function_expression(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if !self.lowered_reads.contains(&it.node_id()) {
+            walk::walk_call_expression(self, it);
+        }
+    }
+
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         self.take(&it.name);
     }

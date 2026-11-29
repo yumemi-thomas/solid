@@ -62,6 +62,7 @@ pub fn build(
         class_arrow_fragments: Default::default(),
         program: &module.program,
         foreign_raw_text: std::cell::OnceCell::new(),
+        module_blocks: Vec::new(),
         error: None,
     };
     builder.visit_program(&module.program);
@@ -94,6 +95,8 @@ pub(crate) struct Builder<'f, 'm> {
     /// The `<script>`/`<style>` elements in SVG or MathML content, found when the first of
     /// those tags is planned.
     foreign_raw_text: std::cell::OnceCell<rustc_hash::FxHashSet<NodeId>>,
+    /// The statement lists of the TypeScript module blocks being walked, innermost last.
+    module_blocks: Vec<*const ()>,
     error: Option<Unsupported>,
 }
 
@@ -509,6 +512,16 @@ impl Builder<'_, '_> {
                             let Some(expression) = container.expression.as_expression() else {
                                 continue;
                             };
+                            // Babel's `detectExpressions` counts it as any other attribute
+                            // where it stays one (not promoted to the child).
+                            if !matches!(
+                                container.expression,
+                                JSXExpression::StringLiteral(_) | JSXExpression::NumericLiteral(_)
+                            ) && (!element.children.is_empty()
+                                || solid_html::is_void_element(&tag))
+                            {
+                                flags.expression_attrs = true;
+                            }
                             children_attribute = Some(attribute);
                             match self.fold(expression)? {
                                 Some((folded, _)) => (Some(InlineValue::Folded(folded)), None),
@@ -524,14 +537,24 @@ impl Builder<'_, '_> {
                             let text = decode_jsx_attribute_entities(text);
                             (Some(InlineValue::Text(text)), None)
                         }
+                        // The universal transform writes a bare one as a prop like any other.
+                        None if self.options.universal => (None, None),
                         _ => continue,
                     };
-                    attrs.push(AttrSlot::Children(Box::new(ChildrenAttribute {
-                        span,
-                        folded,
-                        child,
-                    })));
-                    continue;
+                    if folded.is_some() || child.is_some() {
+                        let object = matches!(
+                            &attribute.value,
+                            Some(JSXAttributeValue::ExpressionContainer(container))
+                                if matches!(container.expression, JSXExpression::ObjectExpression(_))
+                        );
+                        attrs.push(AttrSlot::Children(Box::new(ChildrenAttribute {
+                            span,
+                            folded,
+                            child,
+                            object,
+                        })));
+                        continue;
+                    }
                 }
                 if name == "textContent" {
                     children_attribute = None;
@@ -610,7 +633,13 @@ impl Builder<'_, '_> {
                         // Empty containers are dropped.
                         continue;
                     };
-                    match self.fold(expression)? {
+                    // The universal transform takes a `ref` before it folds anything.
+                    let fold = if self.options.universal && name == "ref" {
+                        None
+                    } else {
+                        self.fold(expression)?
+                    };
+                    match fold {
                         Some((folded, literal)) => (
                             InlineValue::Folded(folded),
                             Some((ExprRef(expression.node_id()), literal)),
@@ -796,11 +825,19 @@ impl Builder<'_, '_> {
             if matches!(written, SelectionValue::Empty) {
                 continue;
             }
-            if name == "value" {
-                value = Some(written);
+            let slot = if name == "value" {
+                &mut value
             } else {
-                selected = Some(written);
+                &mut selected
+            };
+            // Legacy reads one of several as written and another as its value.
+            if slot.is_some() {
+                return Err(Unsupported::new(
+                    attribute.span,
+                    "option with several values",
+                ));
             }
+            *slot = Some(written);
         }
         let value = match value {
             Some(value) => OptionValue::Attribute(value),
@@ -929,7 +966,30 @@ impl Builder<'_, '_> {
                         None => Ok(None),
                     }
                 }
-                _ => Ok(None),
+                // The universal transform sets a `ref` written without an expression as a prop.
+                _ if !self.options.universal => Ok(None),
+                _ => {
+                    let (value, text_span) = match &attribute.value {
+                        Some(JSXAttributeValue::StringLiteral(literal)) => {
+                            let text = literal
+                                .value
+                                .as_str()
+                                .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                            (
+                                SpreadValue::Text(decode_jsx_attribute_entities(text)),
+                                literal.span,
+                            )
+                        }
+                        _ => (SpreadValue::Bare, span),
+                    };
+                    spread.entries.push(SpreadEntry::Prop {
+                        name,
+                        span,
+                        value,
+                        text_span,
+                    });
+                    Ok(None)
+                }
             };
         }
         let text_span = match &attribute.value {
@@ -1422,7 +1482,9 @@ impl Builder<'_, '_> {
         };
         let dynamic = self.dynamic(expression)?;
         let lookup = Lookup::new(self.values);
-        let confident = evaluate_confident(expression, &lookup).is_some();
+        let evaluated = evaluate_confident(expression, &lookup);
+        let confident = evaluated.is_some();
+        let nullish = matches!(evaluated, Some(ConfidentValue::Nullish));
         lookup.check(span)?;
         Ok(AttrSlot::Write {
             name,
@@ -1435,12 +1497,14 @@ impl Builder<'_, '_> {
             confident,
             fresh: is_fresh_value(expression),
             null: matches!(expression, Expression::NullLiteral(_)),
+            nullish,
             template: matches!(expression, Expression::TemplateLiteral(template)
                 if template.quasis.iter().all(|quasi| quasi.value.cooked
                     .is_none_or(|cooked| cooked.as_str().is_some()))),
             // A statement body needs a brace.
             function_body: self.source[span.start as usize..span.end as usize].contains('{')
                 && holds_function_body(|find| find.visit_expression(expression)),
+            jsx: dynamic.has_jsx,
             called_function: is_called_function(expression),
             object,
             class_array,
@@ -2086,10 +2150,31 @@ impl<'a> Visit<'a> for FindJsx {
 }
 
 impl<'a> Visit<'a> for Builder<'_, '_> {
+    fn visit_ts_module_block(&mut self, block: &TSModuleBlock<'a>) {
+        self.module_blocks
+            .push(std::ptr::from_ref(&block.body).cast());
+        oxc_ast_visit::walk::walk_ts_module_block(self, block);
+        self.module_blocks.pop();
+    }
+
     fn visit_statements(&mut self, statements: &oxc_allocator::Vec<'a, Statement<'a>>) {
+        // The program's body and a TypeScript module block's, where imports and exports belong.
+        let top = std::ptr::eq(statements, &self.program.body)
+            || self
+                .module_blocks
+                .last()
+                .is_some_and(|&block| std::ptr::eq(block, std::ptr::from_ref(statements).cast()));
         for statement in statements {
             if self.error.is_some() {
                 return;
+            }
+            // Not JavaScript, but parsed: legacy reads an import's bindings as locals, and walks
+            // an export's declaration as a statement of the list.
+            if !top && statement.is_module_declaration() {
+                return self.fail(Unsupported::new(
+                    statement.span(),
+                    "module declaration outside the module top",
+                ));
             }
             self.note_statement_sites(statement);
             self.visit_statement(statement);

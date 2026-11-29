@@ -9,11 +9,7 @@ const ITERATIONS: u64 = 2_000;
 
 /// Iterations of this run that differ today, each written up in `findings/`. A new difference
 /// fails the gate; so does a listed one that no longer differs (remove it from the list).
-const KNOWN: &[(u64, &str)] = &[
-    (46, "ssr-hydratable-child-property-static.tsx"),
-    (694, "ssr-stolen-setup-attribute-arrow.tsx"),
-    (706, "ssr-stolen-setup-attribute-arrow.tsx"),
-];
+const KNOWN: &[(u64, &str)] = &[];
 
 #[test]
 fn a_short_run_finds_nothing_new() {

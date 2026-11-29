@@ -195,9 +195,14 @@ fn spread(layout: &SpreadLayout<'_>) -> Out {
     Out::Seq(items)
 }
 
-/// `build::unwrapped`: a thunk's body, anything else as it is.
+/// `build::unwrapped`: a thunk's body (a source arrow's as the builder takes it), anything else
+/// as it is.
 fn unwrapped(out: Out) -> Out {
     match out {
+        Out::Source(value, mut steps) => {
+            steps.push(Step::Unwrapped);
+            Out::Source(value, steps)
+        }
         Out::Function(Body::Expression(body)) => *body,
         Out::Function(Body::Statements(mut statements))
             if matches!(statements.as_slice(), [Stmt::Return(_)]) =>
@@ -207,8 +212,7 @@ fn unwrapped(out: Out) -> Out {
             };
             value
         }
-        out
-        @ (Out::Source(..) | Out::Clone(..) | Out::Function(_) | Out::Root(_) | Out::Seq(_)) => out,
+        out @ (Out::Clone(..) | Out::Function(_) | Out::Root(_) | Out::Seq(_)) => out,
     }
 }
 

@@ -102,6 +102,9 @@ pub struct Builder<'b, 'a> {
     /// The lowered `<Show>` elements, by node: each is left in its ternary's consequent as it is,
     /// its children for the root `ShowBody` built where the output puts it.
     pub shows: &'b FxHashSet<NodeId>,
+    /// Those that are not roots of their own: met by the escaper, each stands for its children's
+    /// fragment.
+    pub consequents: &'b FxHashSet<NodeId>,
     /// The `_self$` each captured `this` is written as, by node.
     pub this_names: &'b FxHashMap<NodeId, String>,
     /// Under `hoistProps`, what the output adds, for the pass after splicing.
@@ -155,7 +158,7 @@ pub fn build_node<'a>(
             ast,
             wrapped: false,
             wont_escape: Vec::new(),
-            shows: builder.shows,
+            shows: builder.consequents,
         },
         memo: builder.memo,
         ssr: false,

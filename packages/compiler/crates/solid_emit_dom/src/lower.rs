@@ -1,7 +1,7 @@
 //! Lays out one template root: its markup, the positional walks to the nodes it touches, and the
 //! operations that set it up, allocating names in the order legacy does.
 
-use oxc_span::Span;
+use oxc_span::{SPAN, Span};
 use solid_kernel::Diagnostic;
 use solid_kernel::{Imports, Names};
 use solid_plan::{Element, Hole, Insert, InsertKind, PlanNode, Unsupported};
@@ -72,6 +72,8 @@ pub(crate) struct Lowering<'e, 'o, 'n, 't, 'p> {
     last_walk: Option<(String, usize)>,
     /// A walk name a hole claimed as its marker, for the next template child to declare.
     pending_walk: Option<String>,
+    /// The child the parked walk was claimed for: only it may declare the walk.
+    pending_for: Option<*const PlanNode>,
     /// How many leading children the current parent drops (`<pre>`'s line break).
     dropped: usize,
     /// Hydratable output: the root holds a delegated event or a spread, so its setup ends by
@@ -101,6 +103,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             delegated_events,
             last_walk: None,
             pending_walk: None,
+            pending_for: None,
             dropped: 0,
             replay_events: false,
         }
@@ -180,6 +183,11 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 self.children(element, &element_id, &CloseContext::root(), &mut template)?;
             }
         }
+        // A marker claimed for a node that never took it: legacy leaves it undeclared and gives
+        // its name to the next element it walks to, in another root.
+        if self.pending_walk.is_some() {
+            return Err(Unsupported::new(element.span, "DOM marker never declared").into());
+        }
         self.effect();
         if self.emitter.should_close(tag, &CloseContext::root()) {
             push_close(&mut template.html, tag);
@@ -193,6 +201,34 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         }
         let declarations = std::mem::take(&mut self.declarations);
         let declarations = prune_unused_walks(declarations, &self.operations);
+        // Every marker an insert uses is a node of this root.
+        let declared = |name: &str| {
+            name == element_id
+                || declarations
+                    .iter()
+                    .any(|declaration| declaration.name == name)
+        };
+        if self.operations.iter().any(|operation| match operation {
+            Operation::Insert(InsertCall {
+                marker: Some(Marker::Node(name)),
+                ..
+            })
+            | Operation::InsertNode(NodeInsert {
+                marker: Some(Marker::Node(name)),
+                ..
+            }) => !declared(name),
+            Operation::Insert(_)
+            | Operation::InsertNode(_)
+            | Operation::ClaimElement { .. }
+            | Operation::OwnerContext { .. }
+            | Operation::Write(_)
+            | Operation::Event(_)
+            | Operation::Ref(_)
+            | Operation::Effect(_)
+            | Operation::Spread(_) => false,
+        }) {
+            return Err(Unsupported::new(element.span, "DOM marker never declared").into());
+        }
         let flag = if wrapper.is_some() {
             Some(2)
         } else if needs_import_node(element) {
@@ -286,7 +322,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 PlanNode::Text { value: text, .. } => {
                     template.push_both(&escape_text(text));
                     if !in_text_run {
-                        self.text_walk(children, index, element, element_id, &mut node_index);
+                        self.text_walk(children, index, element, element_id, &mut node_index)?;
                         in_text_run = true;
                     }
                 }
@@ -298,7 +334,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                         .unwrap_or_default();
                     template.push_both(&escape_text_value(&text));
                     if !in_text_run {
-                        self.text_walk(children, index, element, element_id, &mut node_index);
+                        self.text_walk(children, index, element, element_id, &mut node_index)?;
                         in_text_run = true;
                     }
                 }
@@ -358,7 +394,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                     };
                     if let Some(nested) = emitter.static_template(child, &child_context)? {
                         template.append(nested);
-                        let claimed = self.pending_walk.take();
+                        let claimed = self.take_claim(&children[index])?;
                         if claimed.is_some() || detect_expressions(emitter, children, index) {
                             let name = claimed.unwrap_or_else(|| self.names.fresh("_el$"));
                             let lookup =
@@ -372,6 +408,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                             node_index += 1;
                         }
                     } else {
+                        let claimed = self.take_claim(&children[index])?;
                         let child_id = self.dynamic_element(
                             child,
                             &child_context,
@@ -379,6 +416,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                             node_index,
                             match_tags.then(|| previous_match.take()),
                             template,
+                            claimed,
                         )?;
                         if match_tags {
                             previous_match = Some(child_id.clone());
@@ -422,6 +460,11 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             }
             index += 1;
         }
+        if let Some(target) = self.pending_for
+            && children.as_ptr_range().contains(&target)
+        {
+            return Err(Unsupported::new(element.span, "DOM marker never declared").into());
+        }
         Ok(())
     }
 
@@ -434,8 +477,8 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         element: &Element,
         element_id: &str,
         node_index: &mut usize,
-    ) {
-        let claimed = self.pending_walk.take();
+    ) -> Result<(), Refusal> {
+        let claimed = self.take_claim(&children[index])?;
         if claimed.is_some() || detect_expressions(self.emitter, children, index) {
             let name = claimed.unwrap_or_else(|| self.names.fresh("_el$"));
             let lookup = self.walk(element.span, element_id, *node_index);
@@ -447,6 +490,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             self.last_walk = Some((name, *node_index));
             *node_index += 1;
         }
+        Ok(())
     }
 
     /// A positional walk: from the parent's last walk when there is one before `index`, else
@@ -603,7 +647,22 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         }
         let name = self.names.fresh("_el$");
         self.pending_walk = Some(name.clone());
+        self.pending_for = Some(child);
         Some(name)
+    }
+
+    /// The walk parked for `node`, if any. Legacy lets whatever node is walked next take a
+    /// parked walk (in another root, if no node of this one does) and leaves the claimed one
+    /// undeclared: refused.
+    fn take_claim(&mut self, node: &PlanNode) -> Result<Option<String>, Refusal> {
+        if self.pending_walk.is_none() {
+            return Ok(None);
+        }
+        if self.pending_for != Some(std::ptr::from_ref(node)) {
+            return Err(Unsupported::new(SPAN, "DOM marker never declared").into());
+        }
+        self.pending_for = None;
+        Ok(self.pending_walk.take())
     }
 
     /// `insert(parent, value, marker)` for one hole.
@@ -672,6 +731,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
 
     /// A nested element that needs its own reference: its walk, its operations and its
     /// children's.
+    #[allow(clippy::too_many_arguments)]
     fn dynamic_element(
         &mut self,
         element: &'p Element,
@@ -681,12 +741,11 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         // Under a hydrating `<html>`: the previous child found by its tag, if any.
         match_after: Option<Option<String>>,
         parent: &mut TemplateHtml,
+        // The walk a hole parked for it.
+        claimed: Option<String>,
     ) -> Result<String, Refusal> {
         let tag = element.tag.as_str();
-        let element_id = self
-            .pending_walk
-            .take()
-            .unwrap_or_else(|| self.names.fresh("_el$"));
+        let element_id = claimed.unwrap_or_else(|| self.names.fresh("_el$"));
         let position = self.declarations.len();
         let mut template = TemplateHtml::open(tag);
         let placeholder =

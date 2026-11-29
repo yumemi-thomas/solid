@@ -6,8 +6,8 @@
 use oxc_semantic::{Scoping, SemanticBuilder};
 use solid_syntax::Module;
 
-pub mod dce;
 pub mod bindings;
+pub mod dce;
 pub mod jsx;
 pub mod lazy;
 pub mod names;
@@ -24,9 +24,9 @@ pub use names::TakenNames;
 pub use refresh::{Component, RefreshFacts, RefreshMode, RefreshOptions, Registration, Signature};
 pub use server::{ServerFacts, ServerOptions};
 pub mod source_names;
-pub use source_names::{OptionsSlot, SourceName, SourceNames};
 pub use shadowing::{BuiltinShadowing, Shadowing};
 pub use show::{Fallback, ShowChildren, ShowFacts, ShowForm, ShowLowering};
+pub use source_names::{OptionsSlot, SourceName, SourceNames};
 pub use static_value::StaticValue;
 
 /// Which facts a caller needs. Analysis computes only these (and what they depend on).
@@ -218,7 +218,7 @@ pub fn analyze(module: &Module<'_>, needs: Needs, options: &Options<'_>) -> Fact
     // Static values need the reassigned names of the same scan that finds the taken names.
     let (taken_names, static_values) =
         if needs.contains(Needs::TAKEN_NAMES) || needs.contains(Needs::STATIC_VALUES) {
-            let (taken, reassigned) = names::scan(&module.program);
+            let (taken, reassigned) = names::scan(&module.program, show.as_ref());
             let static_values = needs.contains(Needs::STATIC_VALUES).then(|| {
                 bindings::analyze(
                     &module.program,
