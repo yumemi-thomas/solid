@@ -24,7 +24,7 @@ pub(super) struct ExactMapping {
 
 /// Exact affine ranges copied from authored TSRX into projected TSX.
 #[derive(Debug)]
-pub(super) struct ProjectionMap {
+pub struct ProjectionMap {
     enabled: bool,
     segments: Vec<ProjectionSegment>,
 }

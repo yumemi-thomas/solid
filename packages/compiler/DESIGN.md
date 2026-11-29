@@ -41,7 +41,9 @@ above it in this table, never on a sibling in its own row. `tests/structure.rs` 
 | ---------------------------------------------------------- | -------------------------------------------- | ------------------------------ |
 | `solid_kernel`                                             | documents, spans, diagnostics, names, output | oxc_span, oxc_allocator        |
 | `solid_html`                                               | HTML: elements, stateful properties, escaping, markup validation | kernel, html5ever |
+| `solid_style`                                              | scoped CSS: parse, scope, hash a `<style>` block | nothing                    |
 | `solid_syntax`                                             | parsing TSX/JSX and TSRX into one tree       | kernel, oxc*parser, tsrx*\*    |
+| `solid_tsrx_typecheck`                                     | TSRX's typecheck projection: projected TSX to the virtual TSX type checkers read, and its maps | kernel, syntax, oxc_codegen, oxc_semantic, oxc_sourcemap |
 | `solid_semantic`                                           | facts about the untouched tree               | kernel, syntax, oxc_semantic   |
 | `solid_plan`                                               | the mode-neutral `RenderPlan`                | kernel, syntax, semantic       |
 | `solid_emit_dom`, `solid_emit_ssr`                         | the client modes (DOM and universal), SSR    | kernel, syntax, semantic, plan |
@@ -56,6 +58,19 @@ stateful properties and the attribute dedupe after it (generic over each mode's 
 `NamedAttribute`), and the `validate` port of `isInvalidMarkup` with its compile error. Moving
 them out of `solid_emit_dom` is what lets `solid_emit_ssr` use them without depending on a
 sibling.
+
+`solid_style` is TSRX's scoped-CSS engine, moved out of legacy unchanged: a frontend describes the
+elements a `<style>` block governs (`Element`, with caller-owned ids) and gets back the scoped
+stylesheet, its `tsrx-` hash, the sorted class map and the elements to annotate. It reads no tree,
+so legacy (as `solid_legacy::style`) and the rebuild's TSRX lowering call the same code.
+
+`solid_tsrx_typecheck` is the back half of `projectTsrxForTypecheck`, a separate product from
+`transform`: it takes a frontend's projected TSX with the `ProjectionMap` of the authored ranges it
+copied, renames the generated Solid helpers to `__tsrx_*` imports, prints once, and composes the
+source map and the exact mappings back to the TSRX; `utf16::to_utf16` converts the offsets for
+the napi host (`src/typecheck.rs`). The front half, legacy's `run_tooling_frontend` and
+`tsrx/project.rs`, stays in legacy until `style_projection` has moved with the frontend into
+`solid_tsrx`; then it moves into this crate on top of the shared IR.
 
 Universal output is the `universal` module of `solid_emit_dom`, not a crate of its own: its
 components, fragments, holes and conditions, `<Show>` ternaries, refs, `Sources`, shapes and the
@@ -852,6 +867,9 @@ stay, each as a pipeline with one pass:
 | `transformDirectives` | `server_fns`, `dce`                                  |
 | `transform`           | `jsx`, plus any requested in the new `passes` option |
 
+`projectTsrxForTypecheck` is not a pipeline: the host (`src/typecheck.rs`) runs legacy's TSRX
+frontend and projection, then `solid_tsrx_typecheck`, and converts the offsets to UTF-16.
+
 Until `transform` is fully ported, `SOLID_COMPILER_PIPELINE` picks its route: unset or `legacy`
 compiles on legacy; `new` compiles every `dom`, `ssr` (hydratable or not), `universal` or
 `dynamic` (not hydratable, not dev) module the rebuild implements on the rebuild and the rest
@@ -902,8 +920,9 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
 4. **JSX DOM**: `solid_plan` and `DomEmitter`. `transform` with `generate: "dom"` switches.
 5. **SSR, universal, dynamic.**
 6. **TSRX** lowered directly (`docs/legacy-tsrx-inventory.md` §8; S1, the span-independent
-   traversal, is built). Decided: legacy's CSS engine moves once into a shared leaf crate,
-   `solid_style`, used by legacy and the rebuild; TSRX without source maps stays refused until
+   traversal, is built). Legacy's CSS engine has moved once into the shared leaf crate
+   `solid_style`, and the typecheck projection's back end into `solid_tsrx_typecheck`; legacy
+   imports both. Decided: TSRX without source maps stays refused until
    the cutover, where its comment placement changes as an intended ledger change. Then
    `crates/solid_legacy` is deleted. Until then the rebuilt
    `transform` refuses TSRX sources before parsing, and they compile on legacy. Legacy does not
