@@ -1,6 +1,11 @@
 //! The napi exports. An export the rebuild has ported runs the rebuilt pipeline; the others run
 //! the legacy compiler. `SOLID_COMPILER_PIPELINE` overrides the choice for every ported export:
 //! `legacy`, `new`, or `both` (run the two, and fail when their output differs).
+//!
+//! `transform` is ported only in part, so it stays on legacy unless the variable says `new` or
+//! `both`. Then `generate: "dom"` and `"ssr"` (hydratable or not) take the rebuild for every
+//! module it implements, and legacy compiles the modules (and modes, such as universal and
+//! dynamic) it refuses; under `both` a module the rebuild compiles must match legacy.
 
 use std::sync::OnceLock;
 
@@ -20,15 +25,22 @@ enum Pipeline {
     Both,
 }
 
-fn pipeline() -> Pipeline {
-    static PIPELINE: OnceLock<Pipeline> = OnceLock::new();
+/// The pipeline `SOLID_COMPILER_PIPELINE` names, if it names one.
+fn chosen_pipeline() -> Option<Pipeline> {
+    static PIPELINE: OnceLock<Option<Pipeline>> = OnceLock::new();
     *PIPELINE.get_or_init(
         || match std::env::var("SOLID_COMPILER_PIPELINE").as_deref() {
-            Ok("legacy") => Pipeline::Legacy,
-            Ok("both") => Pipeline::Both,
-            _ => Pipeline::New,
+            Ok("legacy") => Some(Pipeline::Legacy),
+            Ok("new") => Some(Pipeline::New),
+            Ok("both") => Some(Pipeline::Both),
+            _ => None,
         },
     )
+}
+
+/// The pipeline of a fully ported export: the rebuild unless the variable says otherwise.
+fn pipeline() -> Pipeline {
+    chosen_pipeline().unwrap_or(Pipeline::New)
 }
 
 /// Runs a ported export on the selected pipeline.
@@ -38,9 +50,7 @@ fn route(
     new: impl FnOnce() -> Result<TransformResult>,
     legacy: impl FnOnce() -> Result<TransformResult>,
 ) -> Result<TransformResult> {
-    route_with(export, filename, new, legacy, |a, b| {
-        a.code == b.code && a.map == b.map && a.css == b.css && a.css_hash == b.css_hash
-    })
+    route_with(export, filename, new, legacy, same_result)
 }
 
 /// [`route`] for any result type, compared with `same`.
@@ -56,22 +66,44 @@ fn route_with<R>(
         Pipeline::Legacy => legacy(),
         Pipeline::Both => {
             let rebuilt = new();
-            let expected = legacy();
-            let same = match (&rebuilt, &expected) {
-                (Ok(a), Ok(b)) => same(a, b),
-                (Err(a), Err(b)) => a.reason == b.reason,
-                _ => false,
-            };
-            if same {
-                expected
-            } else {
-                Err(Error::from_reason(format!(
-                    "{export}: the rebuilt pipeline's output differs from legacy for {}",
-                    filename.unwrap_or("<no filename>")
-                )))
-            }
+            checked(export, filename, rebuilt, legacy(), same)
         }
     }
+}
+
+/// Under `both`: legacy's result when the rebuild's matches it (the same output, or an error
+/// with the same message), otherwise an error naming the export and the file.
+fn checked<R>(
+    export: &str,
+    filename: Option<&str>,
+    rebuilt: Result<R>,
+    expected: Result<R>,
+    same: impl FnOnce(&R, &R) -> bool,
+) -> Result<R> {
+    let same = match (&rebuilt, &expected) {
+        (Ok(a), Ok(b)) => same(a, b),
+        (Err(a), Err(b)) => a.reason == b.reason,
+        _ => false,
+    };
+    if same {
+        expected
+    } else {
+        Err(Error::from_reason(format!(
+            "{export}: the rebuilt pipeline's output differs from legacy for {}",
+            filename.unwrap_or("<no filename>")
+        )))
+    }
+}
+
+/// Whether two `TransformResult`s are the same: every field the napi result carries.
+fn same_result(a: &TransformResult, b: &TransformResult) -> bool {
+    let TransformResult {
+        code,
+        map,
+        css,
+        css_hash,
+    } = a;
+    *code == b.code && *map == b.map && *css == b.css && *css_hash == b.css_hash
 }
 
 /// Experimental host-independent TSRX projection for typechecking tools.
@@ -218,7 +250,27 @@ fn clone_source_names(options: &TransformSourceNamesOptions) -> TransformSourceN
     }
 }
 
+// The JSX transform. Legacy unless `SOLID_COMPILER_PIPELINE` is `new` or `both`; then the
+// rebuild compiles every module it implements, and legacy the ones it refuses.
 #[napi]
 pub fn transform(code: String, options: Option<TransformOptions>) -> Result<TransformResult> {
-    solid_legacy::transform(code, options)
+    let pipeline = chosen_pipeline().unwrap_or(Pipeline::Legacy);
+    if pipeline == Pipeline::Legacy {
+        return solid_legacy::transform(code, options);
+    }
+    let Ok(rebuilt) = rebuilt::transform_or_reason(&code, options.as_ref()) else {
+        return solid_legacy::transform(code, options);
+    };
+    if pipeline == Pipeline::New {
+        return rebuilt;
+    }
+    let filename = options.as_ref().and_then(|o| o.filename.clone());
+    let expected = solid_legacy::transform(code, options);
+    checked(
+        "transform",
+        filename.as_deref(),
+        rebuilt,
+        expected,
+        same_result,
+    )
 }
