@@ -10,14 +10,18 @@ resolver = "3"
 oxc_allocator = "0.160"
 oxc_ast = "0.160"
 oxc_ast_visit = "0.160"
+oxc_codegen = "0.160"
 oxc_parser = "0.160"
 oxc_semantic = "0.160"
 oxc_span = "0.160"
+oxc_str = "0.160"
 oxc_syntax = "0.160"
 rustc-hash = "2"
 solid_kernel = { path = "crates/solid_kernel" }
 solid_syntax = { path = "crates/solid_syntax" }
 solid_semantic = { path = "crates/solid_semantic" }
+solid_passes = { path = "crates/solid_passes" }
+solid_compile = { path = "crates/solid_compile" }
 
 [package]
 name = "solidjs-compiler"
@@ -35,11 +39,13 @@ doctest = false
 [features]
 default = ["node", "tsrx"]
 # `napi-derive` here is what tells the napi CLI to generate index.d.ts and the WASI loaders.
-node = ["solid_legacy/node", "dep:napi-derive"]
+node = ["solid_legacy/node", "dep:napi", "dep:napi-derive"]
 tsrx = ["solid_legacy/tsrx"]
 
 [dependencies]
 solid_legacy = { path = "crates/solid_legacy", default-features = false }
+solid_compile.workspace = true
+napi = { version = "3.12", default-features = false, features = ["napi4"], optional = true }
 napi-derive = { version = "3.6", optional = true }
 
 [dev-dependencies]

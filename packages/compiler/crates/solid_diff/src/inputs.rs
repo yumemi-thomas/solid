@@ -37,6 +37,13 @@ pub fn discover() -> Vec<Input> {
     let repo = compiler.join("../..");
     let mut inputs = Vec::new();
     babel_fixtures(&compiler.join("../babel-plugin/test"), &mut inputs);
+    probes(&compiler.join("crates/solid_diff/probes"), &mut inputs);
+    for pass in ["lazy", "refresh", "directives"] {
+        pass_fixtures(
+            &compiler.join("__tests__").join(pass).join("fixtures"),
+            &mut inputs,
+        );
+    }
     let mut roots = vec![repo.join("packages/web/test"), repo.join("examples")];
     if let Ok(entries) = fs::read_dir(compiler.join("corpus/.cache")) {
         let mut checkouts: Vec<_> = entries
@@ -90,6 +97,53 @@ fn babel_fixtures(dir: &Path, out: &mut Vec<Input>) {
                     kind,
                 });
             }
+        }
+    }
+}
+
+/// Hand-written inputs that reach the branches real code rarely does.
+fn probes(dir: &Path, out: &mut Vec<Input>) {
+    let mut files = Vec::new();
+    walk(dir, &mut files);
+    files.sort();
+    for path in files {
+        let Some(source) = read(&path) else { continue };
+        let filename = path.file_name().unwrap().to_string_lossy().into_owned();
+        let kind = if filename.ends_with('x') {
+            InputKind::Jsx
+        } else {
+            InputKind::Script
+        };
+        out.push(Input {
+            filename,
+            path,
+            source,
+            kind,
+        });
+    }
+}
+
+/// `__tests__/<pass>/fixtures/<case>/code.<ext>`, named `<case>.<ext>`.
+fn pass_fixtures(dir: &Path, out: &mut Vec<Input>) {
+    let Ok(cases) = fs::read_dir(dir) else { return };
+    let mut cases: Vec<_> = cases.filter_map(Result::ok).map(|e| e.path()).collect();
+    cases.sort();
+    for case in cases.into_iter().filter(|p| p.is_dir()) {
+        let name = case.file_name().unwrap().to_string_lossy().into_owned();
+        for extension in ["jsx", "tsx", "js", "ts"] {
+            let path = case.join(format!("code.{extension}"));
+            let Some(source) = read(&path) else { continue };
+            let kind = if extension.ends_with('x') {
+                InputKind::Jsx
+            } else {
+                InputKind::Script
+            };
+            out.push(Input {
+                filename: format!("{name}.{extension}"),
+                path,
+                source,
+                kind,
+            });
         }
     }
 }

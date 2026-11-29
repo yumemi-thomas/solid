@@ -18,7 +18,7 @@ pub mod snapshot;
 pub mod tasks;
 
 pub use inputs::{Input, InputKind};
-pub use tasks::{Task, all_tasks};
+pub use tasks::{Exports, LEGACY, REBUILT, Task, all_tasks};
 
 /// Everything a compiler call returns, flattened so two results compare with `==`.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -47,7 +47,20 @@ impl Compiler for Legacy {
     }
 
     fn run(&self, task: &Task, input: &Input) -> Outcome {
-        tasks::run_legacy(task, input)
+        tasks::run(&LEGACY, task, input)
+    }
+}
+
+/// The rebuild as the host routes it: ported exports on the rebuilt pipeline.
+pub struct Rebuilt;
+
+impl Compiler for Rebuilt {
+    fn name(&self) -> &'static str {
+        "rebuilt"
+    }
+
+    fn run(&self, task: &Task, input: &Input) -> Outcome {
+        tasks::run(&REBUILT, task, input)
     }
 }
 
