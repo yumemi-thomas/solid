@@ -158,6 +158,60 @@ pub struct Element {
     /// The first `xmlns` attribute's string value, which decides the namespace a root is
     /// parsed in.
     pub xmlns: Option<String>,
+    /// The first of its attributes that is a form Solid 2.0 removed (left out of `attrs`).
+    pub removed: Option<RemovedAttribute>,
+}
+
+/// A Solid 1.x attribute form 2.0 removed, on a native element (`classList`, `on:`,
+/// `oncapture:`, `attr:`, `bool:`, `use:`): a compile error that names its replacement, where
+/// the web transforms lower the element.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemovedAttribute {
+    /// The name as written: `classList`, or `namespace:name`.
+    pub key: String,
+    pub span: Span,
+}
+
+impl RemovedAttribute {
+    /// Whether `key` (as written) is a removed form.
+    pub fn is_removed(key: &str) -> bool {
+        key == "classList"
+            || key.split_once(':').is_some_and(|(namespace, _)| {
+                matches!(namespace, "on" | "oncapture" | "attr" | "bool" | "use")
+            })
+    }
+
+    /// The migration message for the attribute on `<tag>` (Babel's `removedAttributeMessage`).
+    pub fn message(&self, tag: &str) -> String {
+        let key = self.key.as_str();
+        let Some((namespace, name)) = key.split_once(':') else {
+            return format!(
+                "`classList` on <{tag}> was removed in Solid 2.0. \
+                 Use `class` with an object or array instead: `class={{{{ active: isActive() }}}}` \
+                 or `class={{[\"base\", {{ active: isActive() }}]}}`."
+            );
+        };
+        let removed = format!(
+            "`{key}` on <{tag}> uses the `{namespace}:` namespace, which was removed in Solid 2.0."
+        );
+        match namespace {
+            "on" | "oncapture" => format!(
+                "{removed} Use a camelCase handler such as `onClick={{handler}}` for Solid events, \
+                 or a `ref` callback that calls `addEventListener` for listener options or custom event names."
+            ),
+            "attr" => format!(
+                "{removed} Attributes are the default in 2.0: write `{name}={{value}}` \
+                 (or `prop:{name}` to set a DOM property)."
+            ),
+            "bool" => format!(
+                "{removed} Boolean values add or remove the attribute in 2.0: write `{name}={{condition}}`."
+            ),
+            _ => format!(
+                "{removed} Use a `ref` directive factory instead: `ref={{{name}(options)}}`, \
+                 or `ref={{{name}}}` without options; arrays compose (`ref={{[a, b]}}`)."
+            ),
+        }
+    }
 }
 
 /// What an element's source says about it beyond its tag.

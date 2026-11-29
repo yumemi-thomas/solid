@@ -211,10 +211,6 @@ fn anything_dynamic_is_unsupported() {
         "JSX attribute value"
     );
     assert_eq!(
-        reason("const a = <p classList={{}} />;"),
-        "removed 1.x attribute"
-    );
-    assert_eq!(
         reason("class K { x = (a = <p />) => <b />; }"),
         "JSX in a class property arrow"
     );
@@ -489,4 +485,24 @@ fn a_root_whose_output_drops_its_source_is_unsupported() {
             assert_eq!(error.reason, "JSX dropped from the output");
         },
     );
+}
+
+/// A removed 1.x attribute is not refused: the element records the first one, left out of its
+/// attributes, for the emitter to report where it lowers the element.
+#[test]
+fn removed_attributes_are_recorded() {
+    let plans = plans("const a = <p id=\"a\" on:click={f} classList={{}} />;").unwrap();
+    let [key] = plans.top_level[..] else {
+        panic!("one root");
+    };
+    let PlanNode::Element(element) = &plans.root(key).node else {
+        panic!("an element");
+    };
+    let removed = element.removed.as_ref().expect("recorded");
+    assert_eq!(removed.key, "on:click");
+    assert_eq!((removed.span.start, removed.span.end), (20, 32));
+    assert_eq!(element.attrs.len(), 1);
+    assert!(removed.message("p").starts_with(
+        "`on:click` on <p> uses the `on:` namespace, which was removed in Solid 2.0."
+    ));
 }

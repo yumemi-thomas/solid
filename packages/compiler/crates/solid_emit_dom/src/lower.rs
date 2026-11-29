@@ -153,6 +153,9 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
 
     /// Lays out a template root and registers its template, after its children's.
     pub(crate) fn root(mut self, element: &'p Element) -> Result<RootLayout<'p>, Refusal> {
+        if let Some(error) = removed_attribute(element, self.source) {
+            return Err(Refusal::Error(error));
+        }
         let tag = element.tag.as_str();
         let element_id = self.names.fresh("_el$");
         let wrapper = xml_wrapper(element);
@@ -733,6 +736,28 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         );
         Ok(element_id)
     }
+}
+
+/// The error for the first removed 1.x attribute in a template root's native subtree, in
+/// document order: the root lowers its whole template, so it reports it before anything else.
+/// Components, fragments and holes are lowered (and checked) on their own.
+fn removed_attribute(element: &Element, source: &str) -> Option<Diagnostic> {
+    if let Some(removed) = &element.removed {
+        let (line, column) = solid_kernel::location::line_column(source, removed.span.start);
+        return Some(Diagnostic::error(
+            "solid/removed-attribute",
+            removed.span,
+            format!("{} ({line}:{})", removed.message(&element.tag), column + 1),
+        ));
+    }
+    element.children.iter().find_map(|child| match child {
+        PlanNode::Element(child) => removed_attribute(child, source),
+        PlanNode::Text(_)
+        | PlanNode::Insert(_)
+        | PlanNode::Component(_)
+        | PlanNode::Fragment(_)
+        | PlanNode::Foreign(_) => None,
+    })
 }
 
 /// Holes, components and spread children: the children that compile to `insert` calls.

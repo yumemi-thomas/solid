@@ -308,6 +308,13 @@ an element with no JSX children (a later `textContent` resets it; void elements 
 planned as its one child (`ChildrenSource::ChildrenAttribute`) and never written. A textarea's
 literal default value, which legacy moves into its content the same way, is still refused.
 
+**Removed 1.x attributes** (as built: `classList`, `on:`, `oncapture:`, `attr:`, `bool:`,
+`use:` on native elements) are not refusals: an element records the first of its own
+(`Element::removed`, left out of its attributes) and the DOM emitter reports the compile error
+(`solid/removed-attribute`, Babel's message and the attribute's `line:column`) when it lowers the
+template root holding it, over the root's native subtree in document order, so errors come in
+emit order as legacy's do.
+
 **Spreads on native elements** (as built) make every attribute but `ref` a prop of one value
 (`Spread`: sources in a `SpreadForm`, props with their values as written); the DOM emitter
 writes it as `spread(el, props, skipChildren)`, renames stateful `prop:` keys and wraps a

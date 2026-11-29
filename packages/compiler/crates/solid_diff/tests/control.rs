@@ -576,7 +576,7 @@ fn precheck_refuses_only_what_the_builder_refuses() {
     eprintln!("precheck refused {refused}");
     // The floor falls as the builder learns what the precheck used to refuse; it only keeps
     // the check from passing on nothing.
-    assert!(refused > 15, "only {refused} refused");
+    assert!(refused > 5, "only {refused} refused");
 }
 
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their

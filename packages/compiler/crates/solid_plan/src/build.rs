@@ -25,8 +25,9 @@ use crate::text::{decode_jsx_attribute_entities, trim_jsx_text};
 use crate::{
     AttrSlot, BoundHandler, ChildrenSource, ClassArray, Condition, Confident, Element,
     ElementFlags, ExprRef, Fold, Handler, Hole, InlineValue, Insert, InsertKind, ObjectKey,
-    ObjectProperty, ObjectValue, PlanExpr, PlanNode, PlanOptions, Plans, RefKind, RefShape, Root,
-    RootKey, RootSite, Spread, SpreadEntry, SpreadForm, SpreadValue, Unsupported, WriteKind,
+    ObjectProperty, ObjectValue, PlanExpr, PlanNode, PlanOptions, Plans, RefKind, RefShape,
+    RemovedAttribute, Root, RootKey, RootSite, Spread, SpreadEntry, SpreadForm, SpreadValue,
+    Unsupported, WriteKind,
 };
 
 /// The plans of every JSX root of `module`, or the first construct outside what is implemented.
@@ -371,6 +372,7 @@ impl Builder<'_, '_> {
         let mut flags = ElementFlags::default();
         let mut attrs = Vec::with_capacity(opening.attributes.len());
         let mut xmlns = None;
+        let mut removed = None;
         let mut children_attribute: Option<&JSXAttribute<'_>> = None;
         // With a spread, every attribute but `ref` is a prop of the one value `spread` applies.
         let mut spread = opening
@@ -425,8 +427,14 @@ impl Builder<'_, '_> {
                     format!("{}:{}", name.namespace.name, name.name.name)
                 }
             };
-            if is_removed_attribute(&name) {
-                return Err(Unsupported::new(attribute.span, "removed 1.x attribute"));
+            if RemovedAttribute::is_removed(&name) {
+                if removed.is_none() {
+                    removed = Some(RemovedAttribute {
+                        key: name,
+                        span: attribute.span,
+                    });
+                }
+                continue;
             }
             // Without a spread, the last `children` attribute (unless a later `textContent`
             // resets it) is the child of an element without JSX children; it is never written.
@@ -637,6 +645,7 @@ impl Builder<'_, '_> {
             children_source,
             flags,
             xmlns,
+            removed,
         })
     }
 
@@ -1245,14 +1254,6 @@ fn native_tag(name: &JSXElementName<'_>) -> Option<String> {
         }
         JSXElementName::MemberExpression(_) | JSXElementName::ThisExpression(_) => None,
     }
-}
-
-/// Solid 1.x attribute forms 2.0 removed; the transform rejects them on native elements.
-fn is_removed_attribute(name: &str) -> bool {
-    name == "classList"
-        || name.split_once(':').is_some_and(|(namespace, _)| {
-            matches!(namespace, "on" | "oncapture" | "attr" | "bool" | "use")
-        })
 }
 
 /// Whether a textarea's default value is known at compile time, which Babel moves into its
