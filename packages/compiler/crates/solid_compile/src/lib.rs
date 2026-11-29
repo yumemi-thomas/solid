@@ -329,8 +329,8 @@ pub enum Transformed {
 }
 
 /// The JSX transform to DOM output (`transform` with `generate: "dom"`), for the modules the
-/// rebuild implements. Parse and configuration failures are [`Transformed::Unsupported`] too:
-/// the legacy compiler owns those messages.
+/// rebuild implements. A parse error is the compile error the parser reports; a configuration
+/// failure (an unknown extension) is [`Transformed::Unsupported`], whose message legacy owns.
 pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transformed, Diagnostic> {
     let unsupported = |reason| {
         Ok(Transformed::Unsupported(Unsupported::new(
@@ -347,9 +347,7 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
     };
     let allocator = Allocator::default();
     let document = Document::new(source, path);
-    let Ok(mut module) = solid_syntax::parse_as(&allocator, &document, source_type) else {
-        return unsupported("parse error");
-    };
+    let mut module = solid_syntax::parse_as(&allocator, &document, source_type)?;
     if let Some(required) = options.require_import_source
         && !module.has_jsx_import_source(required)
     {
