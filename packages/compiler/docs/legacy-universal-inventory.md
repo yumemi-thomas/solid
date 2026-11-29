@@ -802,3 +802,13 @@ static-value checks to `--facts` (§6).
   fallback and the default; `dynamic` falls back (`generate mode`). Under `both` with
   `SOLID_CORPUS_BOTH=1`, the corpus ledger holds (0 moved; `jsx/universal` 3541 of 3542 calls
   rebuilt, the other a `<Show>` callback limit the DOM shares) and so does the vitest suite.
+- **Fuzzing (universal and dynamic tasks added to the gate):** two findings, both matched
+  (`universal-fuzz-findings.tsx`). A condition's test holding an element is read as lowered
+  (`Builder::test_dynamic` under `Branches::Lowered`: an element outside functions is a call, so
+  the test memoizes; a fragment there is refused). A root lowered inline is plain code when the
+  transform walk of an enclosing generated function (a component's children getter) passes over
+  it later: legacy's walk processes the getters in it then, so its deferred roots lower before a
+  sibling's; the traversal now walks a root's output whenever it meets a root lowered earlier.
+  A longer pass found two more: an element branch under a static marker is static as lowered
+  (the marker stays on the call), and a static attribute before a spread that folds to a literal
+  is walked as folded (the JSX it held is dropped, which the traversal refuses, as in the DOM).

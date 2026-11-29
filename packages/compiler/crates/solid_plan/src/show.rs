@@ -345,7 +345,7 @@ impl Builder<'_, '_> {
             (Branches::Lowered, ShowChildren::Empty) => false,
         };
         let branch_dynamic = consequent || fallback_dynamic;
-        if !branch_dynamic || !self.dynamic(when)?.is_dynamic(false, false) {
+        if !branch_dynamic || !self.test_dynamic(when, branches)? {
             return Ok(Condition::Unchanged);
         }
         let alternate = match fallback {

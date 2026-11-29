@@ -279,7 +279,8 @@ fn compare_input(
             report.questions += 1;
             let nodes = index.0.get(&(start, end));
             let rewritten = nodes.is_some_and(|nodes| nodes.iter().all(|(_, k)| *k != kind))
-                || (check_tags && lowered.holds((start, end)));
+                || (check_tags && lowered.holds((start, end)))
+                || (!check_tags && lowered.test_holds_element((start, end)));
             let answer = nodes.and_then(|nodes| nodes.iter().find_map(|(id, _)| jsx.get(*id)));
             let mismatch = |new| Mismatch {
                 mode,
@@ -783,6 +784,10 @@ type SpanList = Vec<(u32, u32)>;
 #[derive(Default)]
 struct LoweredFragments {
     fragments: SpanList,
+    /// The elements in those holes: a call once lowered, which a test reads as reactive.
+    elements: SpanList,
+    /// The condition tests in those holes (a conditional's test, an `&&`'s left side).
+    tests: SpanList,
     /// Functions and elements: a fragment inside one is not read where the node holding it is.
     boundaries: SpanList,
     /// Inside a native element's child hole.
@@ -793,13 +798,26 @@ impl LoweredFragments {
     /// Whether the node at `span` (not a fragment itself) holds such a fragment whose lowered
     /// value it reads: one with no function or element between them.
     fn holds(&self, span: (u32, u32)) -> bool {
+        Self::reads(&self.fragments, &self.boundaries, span)
+    }
+
+    /// Whether the node at `span` (not an element itself) holds an element of a hole whose
+    /// lowered call it reads: one with no function or other element between them.
+    fn test_holds_element(&self, span: (u32, u32)) -> bool {
+        self.tests.contains(&span) && Self::reads(&self.elements, &self.boundaries, span)
+    }
+
+    fn reads(nodes: &SpanList, boundaries: &SpanList, span: (u32, u32)) -> bool {
         let inside =
             |outer: (u32, u32), inner: (u32, u32)| outer.0 <= inner.0 && inner.1 <= outer.1;
-        self.fragments.iter().any(|&fragment| {
+        nodes.iter().any(|&fragment| {
             fragment != span
                 && inside(span, fragment)
-                && !self.boundaries.iter().any(|&boundary| {
-                    boundary != span && inside(span, boundary) && inside(boundary, fragment)
+                && !boundaries.iter().any(|&boundary| {
+                    boundary != span
+                        && boundary != fragment
+                        && inside(span, boundary)
+                        && inside(boundary, fragment)
                 })
         })
     }
@@ -816,6 +834,9 @@ impl<'a> Visit<'a> for LoweredFragments {
     fn visit_jsx_element(&mut self, element: &oxc_ast::ast::JSXElement<'a>) {
         use oxc_ast::ast::{JSXChild, JSXElementName};
         self.boundaries.push((element.span.start, element.span.end));
+        if self.in_hole > 0 {
+            self.elements.push((element.span.start, element.span.end));
+        }
         let native = match &element.opening_element.name {
             JSXElementName::Identifier(_) | JSXElementName::NamespacedName(_) => true,
             JSXElementName::IdentifierReference(_)
@@ -833,6 +854,23 @@ impl<'a> Visit<'a> for LoweredFragments {
                 child => self.visit_jsx_child(child),
             }
         }
+    }
+    fn visit_conditional_expression(
+        &mut self,
+        conditional: &oxc_ast::ast::ConditionalExpression<'a>,
+    ) {
+        if self.in_hole > 0 {
+            let span = oxc_span::GetSpan::span(&conditional.test);
+            self.tests.push((span.start, span.end));
+        }
+        oxc_ast_visit::walk::walk_conditional_expression(self, conditional);
+    }
+    fn visit_logical_expression(&mut self, logical: &oxc_ast::ast::LogicalExpression<'a>) {
+        if self.in_hole > 0 && logical.operator == oxc_syntax::operator::LogicalOperator::And {
+            let span = oxc_span::GetSpan::span(&logical.left);
+            self.tests.push((span.start, span.end));
+        }
+        oxc_ast_visit::walk::walk_logical_expression(self, logical);
     }
     fn visit_function(
         &mut self,

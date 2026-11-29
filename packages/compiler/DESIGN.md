@@ -690,7 +690,11 @@ the root's value inside it); generated arrows (the dummy node) are never source 
 SSR splicer; a `children` expression that stays an attribute (beside JSX children, or on a void
 element) counts for `detectExpressions`; the
 taken names leave out what lowering `<Show>` removes (a lowered callback's parameter and its
-`u()` reads); a lowered `<Show>`'s `when` identifiers get static values. The refresh pass matches
+`u()` reads); a lowered `<Show>`'s `when` identifiers get static values. In universal output: a condition's test
+holding an element is decided as lowered (the element is a call, so reactive; a fragment there is
+refused), and a root lowered inline, met again by the transform walk of a generated function
+around it, has its output walked by that walk too (legacy's walk goes through the lowered code
+and processes the getters in it), before what follows. The refresh pass matches
 legacy's two quirks: a generated statement (spanned at 0) counts as a render call when one
 starts the module, and every label a jump names is taken.
 

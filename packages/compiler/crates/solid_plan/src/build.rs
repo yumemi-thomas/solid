@@ -1205,7 +1205,7 @@ impl Builder<'_, '_> {
             Expression::ConditionalExpression(conditional) => {
                 let branch_dynamic = self.branch_dynamic(&conditional.consequent, branches)?
                     || self.branch_dynamic(&conditional.alternate, branches)?;
-                if !branch_dynamic || !self.dynamic(&conditional.test)?.is_dynamic(false, false) {
+                if !branch_dynamic || !self.test_dynamic(&conditional.test, branches)? {
                     return Ok(Condition::Unchanged);
                 }
                 Ok(Condition::Ternary {
@@ -1247,7 +1247,7 @@ impl Builder<'_, '_> {
             });
         }
         if !self.branch_dynamic(&logical.right, branches)?
-            || !self.dynamic(&logical.left)?.is_dynamic(false, false)
+            || !self.test_dynamic(&logical.left, branches)?
         {
             return Ok(Condition::Unchanged);
         }
@@ -1268,6 +1268,28 @@ impl Builder<'_, '_> {
         })
     }
 
+    /// Whether a condition's test reads something reactive, tags not counted: as written, or
+    /// as lowered (an element or component a call, so reactive).
+    pub(crate) fn test_dynamic(
+        &self,
+        test: &Expression<'_>,
+        branches: Branches,
+    ) -> Result<bool, Unsupported> {
+        let dynamic = self.dynamic(test)?;
+        if branches == Branches::Lowered && dynamic.has_jsx {
+            if contains_fragment(test) {
+                return Err(Unsupported::new(
+                    test.span(),
+                    "fragment in a condition test",
+                ));
+            }
+            if contains_element(test) {
+                return Ok(true);
+            }
+        }
+        Ok(dynamic.is_dynamic(false, false))
+    }
+
     /// Whether a condition's branch reads something reactive, tags counted.
     pub(crate) fn branch_dynamic(
         &self,
@@ -1279,8 +1301,8 @@ impl Builder<'_, '_> {
             return Ok(dynamic.is_dynamic(true, true));
         }
         match branch {
-            // An element or a component lowers to a call.
-            Expression::JSXElement(_) => Ok(true),
+            // An element or a component lowers to a call, a static marker before it kept.
+            Expression::JSXElement(_) => Ok(!dynamic.marked),
             Expression::JSXFragment(fragment) => {
                 self.lowered_fragment_dynamic(fragment, dynamic.marked)
             }
@@ -1885,6 +1907,21 @@ pub(crate) fn contains_jsx(visit: impl FnOnce(&mut FindJsx)) -> bool {
 }
 
 pub(crate) struct FindJsx(bool);
+
+/// Whether an expression holds an element outside functions (a call once lowered).
+fn contains_element(expression: &Expression<'_>) -> bool {
+    struct Find(bool);
+    impl<'a> Visit<'a> for Find {
+        fn visit_jsx_element(&mut self, _: &JSXElement<'a>) {
+            self.0 = true;
+        }
+        fn visit_function(&mut self, _: &Function<'a>, _: oxc_syntax::scope::ScopeFlags) {}
+        fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+    }
+    let mut find = Find(false);
+    find.visit_expression(expression);
+    find.0
+}
 
 /// Whether an expression holds a fragment whose value it reads: outside functions (which read
 /// nothing when classified) and elements (calls once lowered).

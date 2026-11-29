@@ -603,7 +603,10 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                     called_function,
                 });
             } else {
-                if let Some(source) = source {
+                // Legacy walks the value as it folded it: a literal holds no root.
+                if let Some(source) = source
+                    && !matches!(value, AttrValue::Folded(..))
+                {
                     self.walk_inline(source)?;
                 }
                 writes.push(Call::SetProp {

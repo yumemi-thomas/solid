@@ -906,13 +906,17 @@ impl<'p, L: Lower> State<'p, L> {
 
     /// A root met by a walk outside a statement position: lowered in place if it is not yet,
     /// and its replacement walked by the deferred walk.
+    ///
+    /// A root lowered before (inline, while its parent was laid out) is code by now: the
+    /// transform walk goes through its output too.
     fn at_root(&mut self, lower: &mut L, jsx: Jsx<'_, '_>, deferred: bool) {
+        let before = self.lowered.contains_key(&jsx.key());
         let Some(lowered) = self.lower_root(lower, jsx, Placement::InPlace) else {
             return;
         };
-        if deferred && self.holds_pending(jsx.span()) {
+        if (deferred || before) && self.holds_pending(jsx.span()) {
             let containers = jsx.containers(&self.plans.show_callbacks);
-            self.walk_out(lower, &lowered.value, &containers, true);
+            self.walk_out(lower, &lowered.value, &containers, deferred);
         }
     }
 
@@ -974,6 +978,7 @@ impl<'p, L: Lower> State<'p, L> {
             }
             Out::Root(key) => {
                 let span = self.plans.root(*key).span;
+                let before = self.lowered.contains_key(key);
                 let Some(lowered) = self.lower_key(
                     lower,
                     *key,
@@ -984,8 +989,8 @@ impl<'p, L: Lower> State<'p, L> {
                 ) else {
                     return;
                 };
-                if deferred && self.holds_pending(span) {
-                    self.walk_out(lower, &lowered.value, containers, true);
+                if (deferred || before) && self.holds_pending(span) {
+                    self.walk_out(lower, &lowered.value, containers, deferred);
                 }
             }
         }
