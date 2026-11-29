@@ -510,6 +510,10 @@ impl Builder<'_, '_> {
                     let (folded, child) = match &attribute.value {
                         Some(JSXAttributeValue::ExpressionContainer(container)) => {
                             let Some(expression) = container.expression.as_expression() else {
+                                // The universal transform takes an empty one too: no child.
+                                if self.options.universal {
+                                    children_attribute = None;
+                                }
                                 continue;
                             };
                             // Babel's `detectExpressions` counts it as any other attribute
@@ -556,7 +560,8 @@ impl Builder<'_, '_> {
                         continue;
                     }
                 }
-                if name == "textContent" {
+                // The universal transform knows no `textContent`.
+                if name == "textContent" && !self.options.universal {
                     children_attribute = None;
                 }
             }
@@ -607,6 +612,30 @@ impl Builder<'_, '_> {
                 )
             {
                 flags.expression_attrs = true;
+            }
+            // The universal transform takes a `children` attribute before the first spread that
+            // reads nothing reactive as it does without a spread: never a prop, the element's
+            // child when it has no JSX children.
+            if self.options.universal
+                && name == "children"
+                && let Some(spread) = &spread
+                && attribute.span.start < spread.offset
+            {
+                match &attribute.value {
+                    Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                        match container.expression.as_expression() {
+                            Some(expression)
+                                if self.dynamic(expression)?.is_dynamic(false, true) => {}
+                            Some(_) => children_attribute = Some(attribute),
+                            None => children_attribute = None,
+                        }
+                    }
+                    Some(JSXAttributeValue::StringLiteral(_)) => {
+                        children_attribute = Some(attribute);
+                    }
+                    Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) | None => {
+                    }
+                }
             }
             if let Some(spread) = &mut spread {
                 if let Some(slot) = self.spread_attribute(attribute, name, spread)? {
@@ -702,8 +731,10 @@ impl Builder<'_, '_> {
                 .contains(&element.node_id());
         }
         let promoted = match children_attribute {
+            // The universal transform knows no void elements.
             Some(attribute)
-                if element.children.is_empty() && !solid_html::is_void_element(&tag) =>
+                if element.children.is_empty()
+                    && (self.options.universal || !solid_html::is_void_element(&tag)) =>
             {
                 Some(self.children_attribute(attribute)?)
             }
@@ -926,7 +957,13 @@ impl Builder<'_, '_> {
                     .value
                     .as_str()
                     .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
-                let value = StaticValue::String(text.to_owned());
+                // The universal transform decodes it as any attribute string.
+                let text = if self.options.universal {
+                    decode_jsx_attribute_entities(text)
+                } else {
+                    text.to_owned()
+                };
+                let value = StaticValue::String(text);
                 Ok(Insert {
                     value: PlanExpr::Folded(value.clone()),
                     kind: InsertKind::Static,
@@ -1316,11 +1353,17 @@ impl Builder<'_, '_> {
         expression: &Expression<'_>,
         dynamic: bool,
     ) -> Result<bool, Unsupported> {
+        // JSX in the child stays raw for the deferred walk: a static child is its source
+        // expression, JSX counted as a tag; a dynamic one is behind `memo`.
         if contains_jsx(|find| find.visit_expression(expression)) {
-            return Err(Unsupported::new(
-                expression.span(),
-                "JSX in a fragment of a condition branch",
-            ));
+            return match (dynamic, self.options.memo_wrapper) {
+                (false, _) => Ok(self.dynamic(expression)?.is_dynamic(true, true)),
+                (true, true) => Ok(true),
+                (true, false) => Err(Unsupported::new(
+                    expression.span(),
+                    "JSX in a fragment of a condition branch",
+                )),
+            };
         }
         if !dynamic || self.options.memo_wrapper {
             return Ok(dynamic);

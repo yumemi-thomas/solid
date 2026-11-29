@@ -665,9 +665,11 @@ generated `var` lowers in place in SSR and is refused in the DOM (no DOM shape h
 `Mode::Universal` walks as the DOM does except at a class property: legacy's universal transform
 walks any value there as an ordinary expression (an arrow's root body lowers in place, an arrow's
 parameters and block body with it), so nothing is lowered out of order and the splicer lowers a
-class property's root as any expression. It refuses a declaration with a bare JSX initializer
-beside one under TypeScript wrappers (`Plans::wrapped_beside_bare`), which legacy's universal
-transform lowers after the bare ones. Legacy's universal transform also lowers some nested roots
+class property's root as any expression. In a declaration with a bare JSX initializer, a root
+under TypeScript wrappers is left by the transform walk for the statement's deferred walk (or the
+list's, when it is split off before a bare root's setup), as legacy's universal transform leaves
+it; such a declaration (`Plans::wrapped_beside_bare`) keeps universal output off the traversal's
+fast path. Legacy's universal transform also lowers some nested roots
 in the middle of their parent (static attribute values, refs, holes, spread children): the
 traversal can be re-entered from `Lower::lower` through `Inline`, which runs the transform walk
 over one of the root's expressions with the traversal's live state. `State` does not own the
@@ -728,8 +730,13 @@ fold and inline condition (`SpreadValue::Expression::{fold, condition}`, with it
 span), and a child hole's condition decided
 on its branches as legacy has them when it decides: already lowered, an element or component a
 call, a fragment its value (`[]`, its one child's value, or an array of them; a dynamic child is a
-`memo` call, a thunk without a memo helper, `PlanOptions::memo_wrapper`). A fragment deeper in a
-branch, or JSX inside a fragment child of one, is refused.
+`memo` call, a thunk without a memo helper, `PlanOptions::memo_wrapper`; a child holding JSX,
+left raw for the deferred walk, is its source with tags when static, the `memo` call when dynamic).
+A fragment deeper in a branch, or a dynamic fragment child holding JSX without a memo helper, is
+refused. A `children` attribute is never a universal prop: without a spread the last one, and with
+one the last static one before the first spread, is the element's only child when it has no JSX
+children (no `textContent` reset, no void-element rule, strings decoded), and a spread's
+`hasChildren` reads the JSX children only.
 
 A universal root's output is described to the traversal like a template's (`universal::shape`,
 next to `universal::build`): its declarations' props, then its calls (refs as the DOM's, `setProp`

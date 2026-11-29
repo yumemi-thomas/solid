@@ -781,3 +781,19 @@ static-value checks to `--facts` (§6).
   function in the inline root's parent, the nested root reuses the parent's capture name. Fixed
   in the DOM splicer on the way (`dom-this-function-top-statement.tsx`): a function-top capture
   in a statement root's value was inserted twice.
+- **The small refusals (as built):**
+  - The `children` attribute (§3): without a spread the plan promotes the last one under the
+    universal rules (no `textContent` reset, no void-element rule, an empty container clears
+    it, a string decoded); with a spread it promotes the last one before the first spread that
+    reads nothing reactive (legacy's `lower_universal_attribute` records it, never a `setProp`).
+    The emitter never writes the slot, and the spread's `hasChildren` reads the JSX children
+    only. A later or dynamic one with a spread is a running prop, as before.
+  - Fragments in condition branches (§7): a fragment child holding JSX is raw for the deferred
+    walk, so its lowered value is its source (with tags) when static and the `memo` call when
+    dynamic. Still refused: a dynamic one without a memo helper, and a fragment deeper inside a
+    branch (`a ? (b ? <>x</> : null) : null`, `[<>x</>]`), whose lowered value the source facts
+    do not describe.
+  - The TS-wrapped declarator beside a bare one (§1 item 3, now verified): the traversal's
+    universal mode skips it in the transform walk; the statement's deferred walk lowers it
+    after the bare ones, or the list's when it was split off before a bare root's setup. The
+    plan fact keeps such a module off the fast path.

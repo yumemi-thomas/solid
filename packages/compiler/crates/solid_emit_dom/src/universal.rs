@@ -319,6 +319,11 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
             }
             None => {
                 for slot in &element.attrs {
+                    // A `children` attribute is never a prop: the last one is the element's
+                    // child when it has no JSX children (planned there).
+                    if matches!(slot, AttrSlot::Children(_)) {
+                        continue;
+                    }
                     match self.attribute(slot, &id)? {
                         Attribute::Init(prop) => props.push(prop),
                         Attribute::Dynamic(slot) => slots.push(slot),
@@ -439,9 +444,7 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                     ref_id,
                 }));
             }
-            AttrSlot::Children(children) => {
-                return Err(Unsupported::new(children.span, "universal children attribute").into());
-            }
+            AttrSlot::Children(_) => unreachable!("never a prop"),
         };
         if effect && dynamic {
             self.request("setProp");
@@ -585,8 +588,10 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                 });
                 continue;
             }
+            // Static before the first spread: never a prop (the plan makes it the element's
+            // child when it has no JSX children).
             if key == "children" {
-                return Err(Unsupported::new(span, "universal children attribute").into());
+                continue;
             }
             self.request("setProp");
             if let (true, Some((.., called_function))) = (effect, dynamic) {
@@ -628,7 +633,9 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
             span: element.span,
             element: id.to_owned(),
             sources,
-            has_children: element.flags.has_jsx_children,
+            // Whitespace included, a `children` attribute not.
+            has_children: element.flags.has_jsx_children
+                && element.children_source == solid_plan::ChildrenSource::Jsx,
         }));
         Ok(())
     }

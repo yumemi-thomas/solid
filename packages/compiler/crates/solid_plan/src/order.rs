@@ -322,18 +322,12 @@ pub fn traverse<L: Lower>(
     // and the deferred walks find nothing (the plan refuses JSX where the transform walk does
     // not reach it, except a class property arrow's body, which the DOM lowers after its class
     // and SSR at the field, skipping the arrow's parameters); a `this` capture needs the walk's
-    // functions.
-    if mode == Mode::Universal
-        && let Some(span) = plans.wrapped_beside_bare
-    {
-        return Err(
-            Unsupported::new(span, "JSX under TypeScript wrappers beside a bare root").into(),
-        );
-    }
+    // functions. Universal output lowers a declarator under TypeScript wrappers after the bare
+    // roots of its declaration.
     let out_of_order = match mode {
         Mode::Dom => plans.deferred_class_arrows,
         Mode::Ssr => plans.block_class_arrows,
-        Mode::Universal => false,
+        Mode::Universal => plans.wrapped_beside_bare.is_some(),
     };
     if plans.roots.len() == plans.top_level.len()
         && plans.this_capturers.is_empty()
@@ -1116,12 +1110,22 @@ impl<'p, L: Lower> State<'p, L> {
         list: &mut Vec<Item<'r, 'a>>,
     ) {
         if let Some(declaration) = jsx_declaration(statement) {
+            // The universal transform leaves a root under TypeScript wrappers beside a bare one
+            // to the statement's deferred walk (or the list's, split off before a setup).
+            let leave_wrapped = self.mode == Mode::Universal
+                && declaration.declarations.iter().any(|declarator| {
+                    declarator
+                        .init
+                        .as_ref()
+                        .is_some_and(|init| Jsx::of(init).is_some())
+                });
             let mut first = 0;
             for (index, declarator) in declaration.declarations.iter().enumerate() {
                 let Some(init) = &declarator.init else {
                     continue;
                 };
                 match Jsx::of(init) {
+                    None if leave_wrapped && Jsx::of(init.get_inner_expression()).is_some() => {}
                     Some(jsx) => {
                         let Some(lowered) = self.lower_root(lower, jsx, Placement::Hoisted) else {
                             return;

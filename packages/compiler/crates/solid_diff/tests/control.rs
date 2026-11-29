@@ -989,25 +989,16 @@ fn rebuilt_universal_transform_probes() {
         "universal-show.tsx",
         "universal-this.tsx",
         "universal-this-tags.tsx",
+        "universal-children-attribute.tsx",
+        "universal-declarators.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
-    for (probe, reason) in [
-        (
-            "universal-conditions-deep.tsx",
-            "fragment inside a condition branch",
-        ),
-        (
-            "universal-declarators.tsx",
-            "JSX under TypeScript wrappers beside a bare root",
-        ),
-        (
-            "universal-children-attribute.tsx",
-            "universal children attribute",
-        ),
-    ] {
-        assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
-    }
+    // A fragment deeper inside a condition branch lowers to a value no fact describes.
+    assert_eq!(
+        coverage("universal-conditions-deep.tsx"),
+        Coverage::Fallback("fragment inside a condition branch")
+    );
 }
 
 /// Error parity: over the probes, the rebuild raises every kind of error it implements itself,

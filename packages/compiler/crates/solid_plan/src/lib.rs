@@ -91,7 +91,7 @@ pub struct Plans {
     pub block_class_arrows: bool,
     /// A declaration whose initializers include a bare JSX root and JSX under TypeScript
     /// wrappers (the latter's span): the universal transform lowers the wrapped one after the
-    /// statement's bare ones, out of document order.
+    /// statement's bare ones, out of document order (the traversal replays it).
     pub wrapped_beside_bare: Option<Span>,
 }
 
