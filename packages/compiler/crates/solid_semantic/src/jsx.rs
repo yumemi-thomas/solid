@@ -7,7 +7,9 @@
 //! before the expression marks it static.
 //!
 //! Every expression inside a JSX root gets both answers, computed bottom-up in one pass over
-//! the tree, so a question costs a lookup instead of a walk.
+//! the tree, so a question costs a lookup instead of a walk. The same pass records where each
+//! subtree that holds JSX ends ([`Extents`]), which the traversal and the splicers use to find
+//! the roots inside a node without reading spans (a generated node has none to read).
 
 use oxc_ast::{AstKind, ast::*};
 use oxc_ast_visit::Visit;
@@ -48,11 +50,37 @@ impl Dynamic {
 #[derive(Default)]
 pub struct JsxFacts {
     nodes: FxHashMap<NodeId, Dynamic>,
+    extents: Extents,
+}
+
+/// The nodes whose subtrees hold JSX, each with the last node of its subtree that holds JSX;
+/// JSX's own nodes (elements, fragments, their attributes and containers) are left out, the plan
+/// knows which roots each root holds. Semantic analysis numbers nodes in pre-order, so a subtree
+/// is a range of ids from its node, and its JSX lies in the range up to that last node.
+#[derive(Debug, Default)]
+pub struct Extents(Vec<(NodeId, NodeId)>);
+
+impl Extents {
+    /// The last node holding JSX in `node`'s subtree, when it holds JSX and is not part of a
+    /// JSX node.
+    pub fn of(&self, node: NodeId) -> Option<NodeId> {
+        let index = self.0.binary_search_by_key(&node, |&(node, _)| node).ok()?;
+        Some(self.0[index].1)
+    }
+
+    /// Whether `node`'s subtree holds `inner`, `node` itself included.
+    pub fn holds(&self, node: NodeId, inner: NodeId) -> bool {
+        node == inner || (node < inner && self.of(node).is_some_and(|last| inner <= last))
+    }
 }
 
 impl JsxFacts {
     pub fn get(&self, node: NodeId) -> Option<Dynamic> {
         self.nodes.get(&node).copied()
+    }
+
+    pub fn extents(&self) -> &Extents {
+        &self.extents
     }
 
     pub fn len(&self) -> usize {
@@ -84,7 +112,23 @@ pub(crate) fn analyze(
         unadjusted: FxHashMap::default(),
     };
     collector.visit_program(&module.program);
+    // Recorded as each subtree was left: sorted by node for lookups.
+    collector.facts.extents.0.sort_unstable();
     collector.facts
+}
+
+/// A node of JSX's own structure: an element or fragment and the parts that can hold JSX.
+fn is_jsx_structure(kind: AstKind<'_>) -> bool {
+    matches!(
+        kind,
+        AstKind::JSXElement(_)
+            | AstKind::JSXFragment(_)
+            | AstKind::JSXOpeningElement(_)
+            | AstKind::JSXAttribute(_)
+            | AstKind::JSXSpreadAttribute(_)
+            | AstKind::JSXExpressionContainer(_)
+            | AstKind::JSXSpreadChild(_)
+    )
 }
 
 /// The locals of `import * as name` declarations.
@@ -110,6 +154,8 @@ struct Bits {
     without_tags: bool,
     /// JSX in the subtree (not part of the classification).
     jsx: bool,
+    /// The last node of the subtree that holds JSX (not part of the classification).
+    last: NodeId,
 }
 
 impl Bits {
@@ -117,11 +163,13 @@ impl Bits {
         with_tags: true,
         without_tags: true,
         jsx: false,
+        last: NodeId::ROOT,
     };
     const NONE: Self = Self {
         with_tags: false,
         without_tags: false,
         jsx: false,
+        last: NodeId::ROOT,
     };
 
     fn or(self, other: Self) -> Self {
@@ -129,6 +177,7 @@ impl Bits {
             with_tags: self.with_tags || other.with_tags,
             without_tags: self.without_tags || other.without_tags,
             jsx: self.jsx || other.jsx,
+            last: self.last.max(other.last),
         }
     }
 
@@ -180,16 +229,23 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
                 let bits = Bits {
                     with_tags: when.with_tags,
                     without_tags: when.without_tags,
-                    jsx: false,
+                    ..Bits::NONE
                 };
                 (bits, bits)
             }
             None => self.classify(kind, children),
         };
-        if self.jsx_depth > 0 {
+        // Only a subtree that holds JSX has an extent, and only its children that hold JSX
+        // extend it: the roots it holds lie in them.
+        let node = (contribution.jsx || self.jsx_depth > 0).then(|| kind.node_id());
+        let last = match node {
+            Some(node) if contribution.jsx => children.last.max(node),
+            _ => NodeId::ROOT,
+        };
+        if let Some(node) = node.filter(|_| self.jsx_depth > 0) {
             let adjusted = self.namespace_member(kind, root);
             if adjusted.with_tags != root.with_tags || adjusted.without_tags != root.without_tags {
-                self.unadjusted.insert(kind.node_id(), root);
+                self.unadjusted.insert(node, root);
             }
             let root = adjusted;
             // A copy of `when` lies where no comment precedes it.
@@ -204,7 +260,7 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
                 _ => false,
             };
             self.facts.nodes.insert(
-                kind.node_id(),
+                node,
                 Dynamic {
                     with_tags: root.with_tags,
                     without_tags: root.without_tags,
@@ -214,8 +270,17 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
                 },
             );
         }
+        if let Some(node) = node
+            && contribution.jsx
+            && !is_jsx_structure(kind)
+        {
+            self.facts.extents.0.push((node, last));
+        }
         if let Some(parent) = self.stack.last_mut() {
-            *parent = parent.or(contribution);
+            *parent = parent.or(Bits {
+                last,
+                ..contribution
+            });
         }
         if matches!(kind, AstKind::JSXElement(_) | AstKind::JSXFragment(_)) {
             self.jsx_depth -= 1;
@@ -255,12 +320,12 @@ impl Collector<'_, '_> {
                 Bits {
                     with_tags: true,
                     without_tags: children.without_tags,
-                    jsx: false,
+                    ..Bits::NONE
                 },
                 Bits {
                     with_tags: true,
                     without_tags: false,
-                    jsx: false,
+                    ..Bits::NONE
                 },
             ),
             AstKind::JSXFragment(fragment) => {
@@ -269,12 +334,12 @@ impl Collector<'_, '_> {
                     Bits {
                         with_tags: has_children || children.with_tags,
                         without_tags: children.without_tags,
-                        jsx: false,
+                        ..Bits::NONE
                     },
                     Bits {
                         with_tags: has_children,
                         without_tags: false,
-                        jsx: false,
+                        ..Bits::NONE
                     },
                 )
             }
@@ -298,7 +363,7 @@ impl Collector<'_, '_> {
                         self.facts.nodes.get(&id).map(|p| Bits {
                             with_tags: p.with_tags,
                             without_tags: p.without_tags,
-                            jsx: false,
+                            ..Bits::NONE
                         })
                     })
                     .unwrap_or(root)

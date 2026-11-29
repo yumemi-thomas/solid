@@ -150,6 +150,10 @@ pub struct Root {
     pub key: RootKey,
     /// The root element's or fragment's span.
     pub span: Span,
+    /// The JSX node the root is: its element or fragment, a lowered `<Show>`'s element for its
+    /// consequent (its children), or a callback's body. The traversal and the splicers find
+    /// the root by it, never by its span.
+    pub jsx: NodeId,
     pub node: PlanNode,
     pub site: RootSite,
     /// The root whose pre-pass replaces this root's `this` with the `_self$` capture: itself

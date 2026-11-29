@@ -693,6 +693,7 @@ impl<'o> DomEmitter<'o> {
         &self,
         program: &oxc_ast::ast::Program<'_>,
         plans: &'p Plans,
+        extents: &solid_semantic::Extents,
         names: &mut Names<'_>,
         imports: &mut Imports,
         source: &str,
@@ -711,7 +712,7 @@ impl<'o> DomEmitter<'o> {
         } else {
             solid_plan::Mode::Dom
         };
-        let order = solid_plan::traverse(program, plans, &mut lowering, mode)?;
+        let order = solid_plan::traverse(program, plans, extents, &mut lowering, mode)?;
         let mut layout = lowering.layout;
         if !order.captures.is_empty() {
             let names: FxHashMap<RootKey, &str> = order

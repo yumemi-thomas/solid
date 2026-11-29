@@ -236,12 +236,13 @@ impl Builder<'_, '_> {
 
     fn root(&mut self, node: NodeId, span: Span, plan: Result<PlanNode, Unsupported>) {
         let site = self.sites.remove(&node).unwrap_or(RootSite::Expression);
-        self.register(RootKey::Jsx(node), span, plan, site);
+        self.register(RootKey::Jsx(node), node, span, plan, site);
     }
 
     fn register(
         &mut self,
         key: RootKey,
+        jsx: NodeId,
         span: Span,
         plan: Result<PlanNode, Unsupported>,
         site: RootSite,
@@ -271,6 +272,7 @@ impl Builder<'_, '_> {
                     Root {
                         key,
                         span,
+                        jsx,
                         node: plan,
                         site,
                         this_owner,
@@ -327,7 +329,7 @@ impl Builder<'_, '_> {
         // Most roots never spell `this`.
         if self.error.is_some()
             || root.this_owner != key
-            || !self.source[root.span.start as usize..root.span.end as usize].contains("this")
+            || !may_contain(self.source, root.span, "this")
         {
             return;
         }
@@ -383,7 +385,12 @@ impl Builder<'_, '_> {
                 Ok((plan, span)) => (Ok(plan), span),
                 Err(error) => (Err(error), element.span),
             };
-            self.register(key, span, plan, RootSite::Expression);
+            let body = match crate::show::callback_body(element) {
+                Some(crate::show::Jsx::Element(body)) => body.node_id(),
+                Some(crate::show::Jsx::Fragment(body)) => body.node_id(),
+                None => element.node_id(),
+            };
+            self.register(key, body, span, plan, RootSite::Expression);
             if let Some(callback) = self
                 .shows
                 .and_then(|shows| shows.callback(element.node_id()))
@@ -406,7 +413,13 @@ impl Builder<'_, '_> {
                 show: element.node_id(),
             };
             let plan = self.show_body(element).map(PlanNode::Fragment);
-            self.register(key, element.span, plan, RootSite::Expression);
+            self.register(
+                key,
+                element.node_id(),
+                element.span,
+                plan,
+                RootSite::Expression,
+            );
             self.nested_roots(key, |builder| {
                 builder.children_expressions(&element.children);
             });
@@ -1606,7 +1619,7 @@ impl Builder<'_, '_> {
                 if template.quasis.iter().all(|quasi| quasi.value.cooked
                     .is_none_or(|cooked| cooked.as_str().is_some()))),
             // A statement body needs a brace.
-            function_body: self.source[span.start as usize..span.end as usize].contains('{')
+            function_body: may_contain(self.source, span, "{")
                 && holds_function_body(|find| find.visit_expression(expression)),
             jsx: dynamic.has_jsx,
             called_function: is_called_function(expression),
@@ -1885,6 +1898,12 @@ pub(crate) fn native_tag(name: &JSXElementName<'_>) -> Option<String> {
         }
         JSXElementName::MemberExpression(_) | JSXElementName::ThisExpression(_) => None,
     }
+}
+
+/// Whether the source text of a node spanned `span` may hold `needle`: a generated node (an
+/// empty span) may hold anything.
+fn may_contain(source: &str, span: Span, needle: &str) -> bool {
+    span.is_empty() || source[span.start as usize..span.end as usize].contains(needle)
 }
 
 /// Collects the elements a plan leaves for another renderer ([`PlanNode::Foreign`]).

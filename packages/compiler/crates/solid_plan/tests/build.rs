@@ -5,7 +5,7 @@ use solid_plan::{
     InlineValue, Lower, Mode, Out, PlanNode, PlanOptions, Plans, PropEntry, PropForm, RootKey,
     RootSite, Shape, Stmt, Unsupported, build, traverse,
 };
-use solid_semantic::{Needs, Options, StaticValue, analyze};
+use solid_semantic::{Extents, Needs, Options, StaticValue, analyze};
 
 const BUILT_INS: [&str; 2] = ["For", "Show"];
 
@@ -15,13 +15,13 @@ fn plans(source: &str) -> Result<Plans, Unsupported> {
 
 /// With `For` and `Show` as built-ins, `lowerShow` on when `lower_show` names the module.
 fn plans_with(source: &str, lower_show: Option<&str>) -> Result<Plans, Unsupported> {
-    with_plans(source, lower_show, |_, plans| plans)
+    with_plans(source, lower_show, |_, _, plans| plans)
 }
 
 fn with_plans<T>(
     source: &str,
     lower_show: Option<&str>,
-    then: impl FnOnce(&oxc_ast::ast::Program<'_>, Result<Plans, Unsupported>) -> T,
+    then: impl FnOnce(&oxc_ast::ast::Program<'_>, &Extents, Result<Plans, Unsupported>) -> T,
 ) -> T {
     let allocator = Allocator::default();
     let module = solid_syntax::parse(&allocator, &Document::new(source, "t.tsx")).unwrap();
@@ -43,7 +43,11 @@ fn with_plans<T>(
         memo_wrapper: true,
         dom_elements: None,
     };
-    then(&module.program, build(&module, &facts, &options))
+    then(
+        &module.program,
+        facts.jsx().extents(),
+        build(&module, &facts, &options),
+    )
 }
 
 fn reason(source: &str) -> &'static str {
@@ -90,10 +94,10 @@ impl Lower for Holes<'_> {
 
 /// The tags of the roots in the order they are lowered.
 fn lowered_tags(source: &str) -> Vec<String> {
-    with_plans(source, None, |program, plans| {
+    with_plans(source, None, |program, extents, plans| {
         let plans = plans.unwrap();
         let EmitOrder { roots: order, .. } =
-            traverse(program, &plans, &mut Holes(&plans), Mode::Dom).unwrap();
+            traverse(program, &plans, extents, &mut Holes(&plans), Mode::Dom).unwrap();
         order
             .iter()
             .map(|key| match &plans.root(*key).node {
@@ -490,9 +494,10 @@ fn a_root_whose_output_drops_its_source_is_unsupported() {
     with_plans(
         "const a = <div title={<i />} />;",
         None,
-        |program, plans| {
+        |program, extents, plans| {
             let plans = plans.unwrap();
-            let error = traverse(program, &plans, &mut Holes(&plans), Mode::Dom).unwrap_err();
+            let error =
+                traverse(program, &plans, extents, &mut Holes(&plans), Mode::Dom).unwrap_err();
             assert_eq!(error.reason, "JSX dropped from the output");
         },
     );

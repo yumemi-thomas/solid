@@ -524,6 +524,28 @@ approval).
 - `solid_style` (with approval, §6).
 
 **S1: span-independent traversal (§4).** It changes no output; it is a measured hot-path change.
+Done: `solid_semantic::Extents` (recorded by the JSX classification pass, which already visits
+every node: for each node outside JSX's own structure whose subtree holds JSX, the last node id
+holding JSX in its subtree, pre-order ids making a subtree a range; a sorted vector) replaces the
+span index;
+`pending_roots` is keyed `(Root::jsx, kind)`; a root's pending count (itself and the roots it
+holds, from `Root::parent`) answers for JSX nodes; the DOM splice prefilter and SSR's callback
+bodies go by node; the `this` and function-body prefilters read an empty span as holding
+anything. Not done here: the span-keyed sets that mirror legacy's own (SSR `hoistProps` sites,
+`transparent`, `commented`), which are legacy's collisions to detect (§7 item 10), and the
+coverage pragma (harmless, as above). `solid_compile::transform_module` takes a parsed module, so
+the TSRX frontend can hand its tree to the same pipeline; `tests/spans.rs` compiles a module with
+every span cleared to the same code in DOM, SSR (without `hoistProps`), universal and dynamic
+output. Speed, best of 15 alternating against the dynamic-mode commit (`2d729e2c1`), on the
+corpus: within 1% in DOM, SSR and universal (the commit message has the numbers).
+
+**Decisions (made by the user, applied from S3 on).**
+
+- The CSS engine moves once into a new shared leaf crate, `solid_style`, which legacy and the
+  rebuild both use: no copy and no compatibility layer (§6).
+- TSRX compiled without source maps stays refused (it falls back to legacy) until the cutover;
+  the comment placement change it implies lands then, as an intended ledger change (S5 option
+  (i) until the cutover, then the output change of (ii)).
 
 **S2: frontend, error path only.** The engine, the semantic IR and the message formatting. A
 module whose frontend fails returns legacy's exact message; any successful TSRX parse is still

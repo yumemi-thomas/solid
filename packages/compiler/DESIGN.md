@@ -469,7 +469,8 @@ A lowered `<Show>`'s ternary is built from the moved `when` and `fallback`; its 
 root skip a lowered `<Show>`'s children), which the splicer builds as the root `ShowBody` where
 the output puts it: so its temps go to the scope around it, and the escaper treats it as the
 fragment it stands for. A callback child's body is the consequent with each `u()` replaced by a
-copy of `when` (keeping the call's node), the root `ShowCallbackBody`, found by its span.
+copy of `when` (keeping the call's node), the root `ShowCallbackBody`, found by its body's node
+(`Root::jsx`).
 
 `this` captures take the DOM's placements (`EmitOrder::captures`) with SSR's two twists: a
 function's bare temps go above its capture, except in a class property arrow, whose body is
@@ -653,6 +654,18 @@ one shared `Names` and `Imports`; only then does the `jsx` pass splice, a nested
 the expression holding it is moved into its parent's output. Errors are reported in that order
 too. The shape is written next to the builder that writes the code (`emit_dom/shape.rs` and
 `build.rs`), and the two must agree; `solid-diff` and its nested-root probes check that they do.
+
+Neither walk, nor the splicers, finds a node by its span (as built, TSRX slice S1): a generated
+node may carry an empty one. The JSX classification pass records where each subtree that holds
+JSX ends (`solid_semantic::Extents`: semantic analysis numbers nodes in pre-order, so a subtree
+is the range of ids from its node to its last one; JSX's own structure is left out), and the
+plan says which roots each root holds (`Root::parent`). The traversal skips a statement or an
+expression whose range holds no root still to lower (pending roots are keyed by `Root::jsx`, the
+JSX node a root is), and a root that holds none (a count per root); the DOM splicer lowers the
+roots in an expression it moves when the expression's range holds one; SSR finds a `<Show>`
+callback's body by its node. The source-text prefilters (a root's `this`, a function body's
+brace) read an empty span as holding anything. `solid_compile::transform_module` compiles a
+module another frontend built, and a test compiles one with every span cleared to the same code.
 
 `traverse` takes the output mode (`solid_plan::Mode`), because the SSR transform walks
 differently in two places. A root's setup in an expression is not an arrow called in place but
@@ -888,7 +901,11 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
    exports switch to it one at a time.
 4. **JSX DOM**: `solid_plan` and `DomEmitter`. `transform` with `generate: "dom"` switches.
 5. **SSR, universal, dynamic.**
-6. **TSRX** lowered directly; then `crates/solid_legacy` is deleted. Until then the rebuilt
+6. **TSRX** lowered directly (`docs/legacy-tsrx-inventory.md` §8; S1, the span-independent
+   traversal, is built). Decided: legacy's CSS engine moves once into a shared leaf crate,
+   `solid_style`, used by legacy and the rebuild; TSRX without source maps stays refused until
+   the cutover, where its comment placement changes as an intended ledger change. Then
+   `crates/solid_legacy` is deleted. Until then the rebuilt
    `transform` refuses TSRX sources before parsing, and they compile on legacy. Legacy does not
    project TSRX to TSX text for compiling (that projection serves type checking only): it parses
    the tape, re-parses each embedded leaf, builds the Solid JSX tree from its typed IR straight

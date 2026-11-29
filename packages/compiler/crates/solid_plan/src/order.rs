@@ -32,6 +32,8 @@ use oxc_syntax::node::NodeId;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use solid_semantic::Extents;
+
 use crate::{ExprRef, Plans, RootKey, Unsupported};
 
 /// A step from an expression to one of its parts.
@@ -326,6 +328,7 @@ enum Frame {
 pub fn traverse<L: Lower>(
     program: &Program<'_>,
     plans: &Plans,
+    extents: &Extents,
     lower: &mut L,
     mode: Mode,
 ) -> Result<EmitOrder, L::Error> {
@@ -357,21 +360,16 @@ pub fn traverse<L: Lower>(
             captured_tags: Vec::new(),
         });
     }
-    let mut spans: Vec<(u32, u32)> = plans
-        .roots
-        .values()
-        .map(|root| (root.span.start, root.span.end))
-        .collect();
-    spans.sort_unstable();
     let mut state = State {
         plans,
+        extents,
         mode,
         pending_roots: plans
             .roots
             .keys()
             .map(|&key| pending_key(plans, key))
             .collect(),
-        spans,
+        pending_within: pending_within(plans),
         lowered: FxHashMap::default(),
         arrow_bodies: FxHashMap::default(),
         marked: FxHashSet::default(),
@@ -489,16 +487,20 @@ impl<'r, 'a> Jsx<'r, 'a> {
     }
 
     fn key(self) -> RootKey {
-        RootKey::Jsx(match self {
-            Jsx::Element(element) => element.node_id(),
-            Jsx::Fragment(fragment) => fragment.node_id(),
-        })
+        RootKey::Jsx(self.node())
     }
 
     fn span(self) -> Span {
         match self {
             Jsx::Element(element) => element.span,
             Jsx::Fragment(fragment) => fragment.span,
+        }
+    }
+
+    fn node(self) -> NodeId {
+        match self {
+            Jsx::Element(element) => element.node_id(),
+            Jsx::Fragment(fragment) => fragment.node_id(),
         }
     }
 
@@ -631,11 +633,13 @@ fn children_containers<'r, 'a>(
 
 struct State<'p, L: Lower> {
     plans: &'p Plans,
+    /// Where each subtree that holds JSX ends: which nodes hold which roots.
+    extents: &'p Extents,
     mode: Mode,
-    /// The spans of every root, sorted.
-    spans: Vec<(u32, u32)>,
-    /// The roots not lowered yet, by span (a lowered `<Show>`'s consequent has its element's).
-    pending_roots: std::collections::BTreeSet<(u32, u32, u8)>,
+    /// The roots not lowered yet, by their JSX node (`Root::jsx`) and kind.
+    pending_roots: std::collections::BTreeSet<(NodeId, u8)>,
+    /// How many roots each root holds that are not lowered yet, itself included.
+    pending_within: FxHashMap<RootKey, u32>,
     lowered: FxHashMap<RootKey, Rc<Lowered>>,
     /// Class property arrows whose JSX body was lowered with its setup into the arrow's body.
     arrow_bodies: FxHashMap<NodeId, RootKey>,
@@ -675,21 +679,26 @@ enum Item<'r, 'a> {
 }
 
 impl<'p, L: Lower> State<'p, L> {
-    /// Whether a root still to lower lies within `span`.
-    fn holds_pending(&self, span: Span) -> bool {
-        let first = self.spans.partition_point(|&(start, _)| start < span.start);
-        // Most code holds no root at all.
-        if self
-            .spans
-            .get(first)
-            .is_none_or(|&(start, _)| start >= span.end)
-        {
+    /// Whether `key` or a root it holds is still to lower.
+    fn holds_pending_root(&self, key: RootKey) -> bool {
+        self.pending_within
+            .get(&key)
+            .is_some_and(|&pending| pending > 0)
+    }
+
+    /// Whether a root still to lower lies within `node`'s subtree (not a JSX node's).
+    fn holds_pending(&self, node: NodeId) -> bool {
+        // Most code holds no JSX at all.
+        if self.pending_roots.is_empty() {
             return false;
         }
+        let Some(last) = self.extents.of(node) else {
+            return false;
+        };
         self.pending_roots
-            .range((span.start, 0, 0)..)
+            .range((node, 0)..=(last, u8::MAX))
             .next()
-            .is_some_and(|&(start, end, _)| start < span.end && end <= span.end)
+            .is_some()
     }
 
     fn fail(&mut self, error: L::Error) {
@@ -822,6 +831,13 @@ impl<'p, L: Lower> State<'p, L> {
         // A root is lowered before the roots its emitter walks while laying it out.
         self.order.push(key);
         self.pending_roots.remove(&pending_key(self.plans, key));
+        let mut holder = Some(key);
+        while let Some(key) = holder {
+            if let Some(pending) = self.pending_within.get_mut(&key) {
+                *pending -= 1;
+            }
+            holder = self.plans.root(key).parent;
+        }
         let shape = !self.plans.root(key).nested.is_empty();
         let lowered = if self.after_error {
             lower.lower(key, placement, shape, &mut Flat)
@@ -967,7 +983,7 @@ impl<'p, L: Lower> State<'p, L> {
         let Some(lowered) = self.lower_root(lower, jsx, Placement::InPlace) else {
             return;
         };
-        if (deferred || before) && self.holds_pending(jsx.span()) {
+        if (deferred || before) && self.holds_pending_root(jsx.key()) {
             let containers = jsx.containers(&self.plans.show_callbacks);
             self.walk_out(lower, &lowered.value, &containers, deferred);
         }
@@ -1042,7 +1058,7 @@ impl<'p, L: Lower> State<'p, L> {
                 ) else {
                     return;
                 };
-                if (deferred || before) && self.holds_pending(span) {
+                if (deferred || before) && self.holds_pending_root(*key) {
                     self.walk_out(lower, &lowered.value, containers, deferred);
                 }
             }
@@ -1139,7 +1155,7 @@ impl<'p, L: Lower> State<'p, L> {
                 Item::Generated(statement) => self.deferred_generated(lower, statement, containers),
                 Item::ReturnSource(expression) => self.deferred_returned(lower, expression),
                 Item::Setup(jsx) => {
-                    if !self.holds_pending(jsx.span()) {
+                    if !self.holds_pending_root(jsx.key()) {
                         continue;
                     }
                     let lowered = self.lowered[&jsx.key()].clone();
@@ -1261,7 +1277,7 @@ impl<'p, L: Lower> State<'p, L> {
 
     /// The deferred walk over a root lowered with its setup hoisted: its value.
     fn deferred_root_value(&mut self, lower: &mut L, jsx: Jsx<'_, '_>) {
-        if !self.holds_pending(jsx.span()) {
+        if !self.holds_pending_root(jsx.key()) {
             return;
         }
         let lowered = self.lowered[&jsx.key()].clone();
@@ -1428,14 +1444,27 @@ fn capture_arrow(value: Out, wrapped: bool) -> Out {
     }
 }
 
-fn pending_key(plans: &Plans, key: RootKey) -> (u32, u32, u8) {
-    let span = plans.root(key).span;
+/// How many roots each root holds, itself included.
+fn pending_within(plans: &Plans) -> FxHashMap<RootKey, u32> {
+    let mut within = FxHashMap::with_capacity_and_hasher(plans.roots.len(), Default::default());
+    for (&key, root) in &plans.roots {
+        *within.entry(key).or_default() += 1;
+        let mut holder = root.parent;
+        while let Some(parent) = holder {
+            *within.entry(parent).or_default() += 1;
+            holder = plans.root(parent).parent;
+        }
+    }
+    within
+}
+
+fn pending_key(plans: &Plans, key: RootKey) -> (NodeId, u8) {
     let kind = match key {
         RootKey::Jsx(_) => 0,
         RootKey::ShowBody { .. } => 1,
         RootKey::ShowCallbackBody { .. } => 2,
     };
-    (span.start, span.end, kind)
+    (plans.root(key).jsx, kind)
 }
 
 /// The declaration of a statement whose initializers include JSX (through TypeScript wrappers):
@@ -1512,7 +1541,7 @@ struct Walker<'s, 'p, L: Lower> {
 
 impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, L> {
     fn visit_statement(&mut self, statement: &Statement<'a>) {
-        if self.state.holds_pending(statement.span()) {
+        if self.state.holds_pending(statement.node_id()) {
             walk::walk_statement(self, statement);
         }
     }
@@ -1526,11 +1555,17 @@ impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, L> {
     }
 
     fn visit_expression(&mut self, expression: &Expression<'a>) {
-        if self.state.error.is_some() || !self.state.holds_pending(expression.span()) {
+        if self.state.error.is_some() {
             return;
         }
         if let Some(jsx) = Jsx::of(expression) {
-            return self.state.at_root(self.lower, jsx, self.deferred);
+            if self.state.holds_pending_root(jsx.key()) {
+                self.state.at_root(self.lower, jsx, self.deferred);
+            }
+            return;
+        }
+        if !self.state.holds_pending(expression.node_id()) {
+            return;
         }
         if self.deferred {
             let key = match expression {

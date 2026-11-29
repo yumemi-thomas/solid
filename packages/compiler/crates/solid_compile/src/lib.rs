@@ -16,6 +16,7 @@ pub use solid_passes::{ServerFunction, ServerFunctions};
 use solid_plan::PlanOptions;
 pub use solid_plan::Unsupported;
 use solid_semantic::{CollectAt, Needs, Options, ServerOptions};
+pub use solid_syntax::Module;
 
 pub struct Output {
     pub code: String,
@@ -366,11 +367,21 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
     };
     let allocator = Allocator::default();
     let document = Document::new(source, path);
-    let mut module = solid_syntax::parse_as(&allocator, &document, source_type)?;
+    let module = solid_syntax::parse_as(&allocator, &document, source_type)?;
+    transform_module(&allocator, module, options)
+}
+
+/// The JSX transform of a parsed module, whatever built its tree: nothing downstream reads a
+/// span to find a node, so a generated node may carry an empty one.
+pub fn transform_module<'a>(
+    allocator: &'a Allocator,
+    mut module: Module<'a>,
+    options: &TransformOptions<'_>,
+) -> Result<Transformed, Diagnostic> {
     if let Some(required) = options.require_import_source
         && !module.has_jsx_import_source(required)
     {
-        return Ok(Transformed::Output(Output::source(source)));
+        return Ok(Transformed::Output(Output::source(module.source())));
     }
     // The mode's options the plan reads, and when the transform learns a statement's bindings:
     // the DOM and universal after the statement, SSR before it.
@@ -450,7 +461,7 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
         Err(unsupported) => return Ok(Transformed::Unsupported(unsupported)),
     };
     let mut diagnostics = Diagnostics::default();
-    let mut cx = PassCx::new(&allocator, &facts, &mut diagnostics).with_plans(&plans);
+    let mut cx = PassCx::new(allocator, &facts, &mut diagnostics).with_plans(&plans);
     jsx.run(&mut module, &mut cx);
     if let Some(unsupported) = cx.unsupported.take() {
         return Ok(Transformed::Unsupported(unsupported));

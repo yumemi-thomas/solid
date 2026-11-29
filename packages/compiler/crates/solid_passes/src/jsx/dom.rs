@@ -38,7 +38,15 @@ pub(super) fn splice<'a>(
     let mut names = Names::new(&is_taken);
     let mut imports = Imports::default();
     let source = module.source();
-    let layout = match emitter.layout(&module.program, plans, &mut names, &mut imports, source) {
+    let extents = cx.facts.jsx().extents();
+    let layout = match emitter.layout(
+        &module.program,
+        plans,
+        extents,
+        &mut names,
+        &mut imports,
+        source,
+    ) {
         Ok(layout) => layout,
         Err(Refusal::Unsupported(unsupported)) => {
             cx.unsupported = Some(unsupported);
@@ -54,6 +62,7 @@ pub(super) fn splice<'a>(
     let mut splicer = Splicer {
         ast: &cx.ast,
         plans,
+        extents,
         layout: &layout,
         memo: memo.as_deref(),
         spliced: 0,
@@ -122,6 +131,8 @@ impl<'f> Captures<'f> {
 struct Splicer<'a, 'f> {
     ast: &'f AstBuilder<'a>,
     plans: &'f Plans,
+    /// Which nodes hold which roots.
+    extents: &'f solid_semantic::Extents,
     layout: &'f Layout<'f>,
     memo: Option<&'f str>,
     spliced: usize,
@@ -147,8 +158,9 @@ impl<'a> Splicer<'a, '_> {
         let root = self.plans.root(key);
         let site = root.site;
         let mut nested = Vec::new();
-        nested_spans(self.plans, root, &mut nested);
-        let mut sources = Sources::new(expression, ast, self, nested, layout);
+        nested_roots(self.plans, root, &mut nested);
+        let extents = self.extents;
+        let mut sources = Sources::new(expression, ast, self, nested, extents, layout);
         let built = build_node(ast, node, memo, &mut sources);
         self.spliced += 1;
         Some(Spliced {
@@ -242,14 +254,15 @@ impl<'a> Splicer<'a, '_> {
     }
 }
 
-/// The spans of the roots in `root`'s expressions: its nested roots, and theirs for a root built
-/// from the same expressions (a lowered `<Show>`'s consequent, another renderer's element).
-fn nested_spans(plans: &Plans, root: &solid_plan::Root, spans: &mut Vec<Span>) {
+/// The JSX nodes of the roots in `root`'s expressions: its nested roots, and theirs for a root
+/// built from the same expressions (a lowered `<Show>`'s consequent, another renderer's
+/// element).
+fn nested_roots(plans: &Plans, root: &solid_plan::Root, nodes: &mut Vec<NodeId>) {
     for &key in &root.nested {
         let nested = plans.root(key);
-        spans.push(nested.span);
+        nodes.push(nested.jsx);
         if plans.built_in_parent(key) {
-            nested_spans(plans, nested, spans);
+            nested_roots(plans, nested, nodes);
         }
     }
 }

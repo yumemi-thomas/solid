@@ -15,3 +15,7 @@ solid_passes.workspace = true
 solid_plan.workspace = true
 solid_semantic.workspace = true
 solid_syntax.workspace = true
+
+[dev-dependencies]
+oxc_ast_visit.workspace = true
+oxc_span.workspace = true

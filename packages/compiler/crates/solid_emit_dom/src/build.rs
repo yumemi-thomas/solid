@@ -47,8 +47,10 @@ pub struct Sources<'a, 'n> {
     /// the attribute's expression, with the node of each value they held.
     shells: FxHashMap<NodeId, (Expression<'a>, Vec<NodeId>)>,
     nested: &'n mut dyn Nested<'a>,
-    /// The spans of the roots nested in the root's expressions.
-    nested_spans: Vec<Span>,
+    /// The JSX nodes of the roots nested in the root's expressions (`Root::jsx`).
+    nested_roots: Vec<NodeId>,
+    /// Which nodes hold which roots.
+    extents: &'n solid_semantic::Extents,
     /// Every root's layout, for the roots built from this root's own expressions (a lowered
     /// `<Show>`'s consequent).
     roots: &'n FxHashMap<solid_plan::RootKey, NodeLayout<'n>>,
@@ -66,7 +68,8 @@ impl<'a, 'n> Sources<'a, 'n> {
         root: &mut Expression<'a>,
         ast: &AstBuilder<'a>,
         nested: &'n mut dyn Nested<'a>,
-        nested_spans: Vec<Span>,
+        nested_roots: Vec<NodeId>,
+        extents: &'n solid_semantic::Extents,
         layout: &'n Layout<'n>,
     ) -> Self {
         let roots = &layout.roots;
@@ -76,7 +79,8 @@ impl<'a, 'n> Sources<'a, 'n> {
             expressions: take_sources(root, ast),
             shells: FxHashMap::default(),
             nested,
-            nested_spans,
+            nested_roots,
+            extents,
             roots,
             this_names,
             substitution: None,
@@ -146,11 +150,13 @@ impl<'a, 'n> Sources<'a, 'n> {
 
     /// Lowers the roots inside `expression`, if it holds any.
     fn splice(&mut self, expression: &mut Expression<'a>) {
-        let span = oxc_span::GetSpan::span(&*expression);
+        let node = expression.node_id();
+        // An expression that is a root, or one whose range holds a root.
+        let last = self.extents.of(node).unwrap_or(node);
         if self
-            .nested_spans
+            .nested_roots
             .iter()
-            .any(|nested| span.start <= nested.start && nested.end <= span.end)
+            .any(|&nested| node <= nested && nested <= last)
         {
             self.nested.splice(expression);
         }
@@ -1158,7 +1164,8 @@ pub(crate) fn show_ternary<'a>(
                 expressions: take_sources(&mut body, ast),
                 shells: FxHashMap::default(),
                 nested: &mut *sources.nested,
-                nested_spans: sources.nested_spans.clone(),
+                nested_roots: sources.nested_roots.clone(),
+                extents: sources.extents,
                 roots,
                 this_names: sources.this_names,
                 substitution: None,
