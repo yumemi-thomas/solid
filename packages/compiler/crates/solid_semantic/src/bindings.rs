@@ -138,6 +138,7 @@ pub(crate) fn analyze(
     scoping: &Scoping,
     reassigned: &FxHashSet<String>,
     collect_at: CollectAt,
+    shows: Option<&crate::ShowFacts>,
 ) -> StaticValues {
     let constants = module_constants(program, reassigned);
     let mut collector = Collector {
@@ -155,6 +156,7 @@ pub(crate) fn analyze(
         statement_roots: FxHashMap::default(),
         roots: Vec::new(),
         nested: Vec::new(),
+        shows,
         namespace_list: false,
         visible: FxHashMap::default(),
     };
@@ -278,6 +280,8 @@ struct Collector<'s, 'a> {
     roots: Vec<Option<FrameId>>,
     /// Identifiers of nested roots, answered once every declaration is known.
     nested: Vec<NestedQuery<'a>>,
+    /// The `<Show>` elements `lowerShow` rewrites: their children are a nested root.
+    shows: Option<&'s crate::ShowFacts>,
     /// The next statement list is a namespace body.
     namespace_list: bool,
     visible: FxHashMap<NodeId, Visible>,
@@ -672,23 +676,15 @@ impl<'a> Collector<'_, 'a> {
         }
         let at = self.next_tick();
         let mut identifiers = Vec::new();
+        let shows = self.shows;
         match root {
-            JsxRoot::Element(element) => element_identifiers(element, &mut identifiers),
+            JsxRoot::Element(element) => element_identifiers(element, shows, &mut identifiers),
             JsxRoot::Fragment(fragment) => {
-                children_identifiers(&fragment.children, &mut identifiers)
+                children_identifiers(&fragment.children, shows, &mut identifiers)
             }
         }
         if nested {
-            let lists: Vec<FrameId> = self.roots.iter().flatten().copied().collect();
-            for identifier in identifiers {
-                self.nested.push(NestedQuery {
-                    node: identifier.node_id(),
-                    name: identifier.name,
-                    reference: identifier.reference_id.get(),
-                    at,
-                    lists: lists.clone(),
-                });
-            }
+            self.query_nested(identifiers, at);
         } else {
             for identifier in identifiers {
                 let visible = self.visible_at(identifier, at);
@@ -696,6 +692,33 @@ impl<'a> Collector<'_, 'a> {
             }
         }
         self.roots.push(self.statement_roots.get(&node).copied());
+    }
+
+    /// Records the identifiers of a nested root, answered once every declaration is known.
+    fn query_nested(&mut self, identifiers: Vec<&IdentifierReference<'a>>, at: Tick) {
+        let lists: Vec<FrameId> = self.roots.iter().flatten().copied().collect();
+        for identifier in identifiers {
+            self.nested.push(NestedQuery {
+                node: identifier.node_id(),
+                name: identifier.name,
+                reference: identifier.reference_id.get(),
+                at,
+                lists: lists.clone(),
+            });
+        }
+    }
+
+    /// A lowered `<Show>`'s children: the fragment its ternary renders, a nested root.
+    fn query_show_body(&mut self, element: &JSXElement<'a>) {
+        if self
+            .shows
+            .is_some_and(|shows| shows.get(element.node_id()).is_some())
+        {
+            let at = self.next_tick();
+            let mut identifiers = Vec::new();
+            children_identifiers(&element.children, self.shows, &mut identifiers);
+            self.query_nested(identifiers, at);
+        }
     }
 
     /// Leaves a JSX node entered with [`Self::query_root`].
@@ -746,8 +769,14 @@ enum JsxRoot<'n, 'a> {
 
 fn element_identifiers<'n, 'a>(
     element: &'n JSXElement<'a>,
+    shows: Option<&crate::ShowFacts>,
     out: &mut Vec<&'n IdentifierReference<'a>>,
 ) {
+    // A lowered `<Show>` becomes a ternary nothing evaluates; its children are a root of their
+    // own.
+    if shows.is_some_and(|shows| shows.get(element.node_id()).is_some()) {
+        return;
+    }
     for attribute in &element.opening_element.attributes {
         match attribute {
             JSXAttributeItem::Attribute(attribute) => {
@@ -762,17 +791,18 @@ fn element_identifiers<'n, 'a>(
             }
         }
     }
-    children_identifiers(&element.children, out);
+    children_identifiers(&element.children, shows, out);
 }
 
 fn children_identifiers<'n, 'a>(
     children: &'n [JSXChild<'a>],
+    shows: Option<&crate::ShowFacts>,
     out: &mut Vec<&'n IdentifierReference<'a>>,
 ) {
     for child in children {
         match child {
-            JSXChild::Element(element) => element_identifiers(element, out),
-            JSXChild::Fragment(fragment) => children_identifiers(&fragment.children, out),
+            JSXChild::Element(element) => element_identifiers(element, shows, out),
+            JSXChild::Fragment(fragment) => children_identifiers(&fragment.children, shows, out),
             JSXChild::ExpressionContainer(container) => {
                 if let Some(expression) = container.expression.as_expression() {
                     evaluable_identifiers(expression, out);
@@ -937,6 +967,7 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
         if root {
             self.query_root(JsxRoot::Element(element), element.node_id());
         }
+        self.query_show_body(element);
         self.jsx.push(self.containers);
         walk::walk_jsx_element(self, element);
         self.leave_jsx(root);

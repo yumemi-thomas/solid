@@ -5,47 +5,13 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_span::{GetSpan, Span};
 use solid_semantic::Shadowing;
-use solid_syntax::Module;
 
 use crate::build::{Builder, is_condition_shape, is_plain_zero_arg_call};
 use crate::text::{decode_jsx_attribute_entities, trim_jsx_text};
 use crate::{
     Callee, Component, ComponentChild, ComponentRef, ExprRef, Fragment, FragmentChild, Hole,
-    PlanNode, PlanOptions, PropEntry, PropForm, Unsupported,
+    PlanNode, PropEntry, PropForm, Unsupported,
 };
-
-/// The runtime modules a `<Show>` import is lowered from.
-const SOLID_SOURCES: [&str; 2] = ["solid-js", "@solidjs/web"];
-
-/// The tag names `lowerShow` may rewrite: the locals of every `Show` import from the runtime,
-/// and `Show` itself when it is a built-in. A superset of what legacy rewrites (it also checks
-/// that the tag resolves to that import), shared with the precheck so both refuse the same tags.
-pub(crate) fn show_tags<'m>(module: &'m Module<'_>, options: &PlanOptions<'_>) -> Vec<&'m str> {
-    let Some(module_name) = options.lower_show else {
-        return Vec::new();
-    };
-    let mut tags = Vec::new();
-    for statement in &module.program.body {
-        let Statement::ImportDeclaration(import) = statement else {
-            continue;
-        };
-        let source = import.source.value.as_str().unwrap_or_default();
-        if !SOLID_SOURCES.contains(&source) && source != module_name {
-            continue;
-        }
-        for specifier in import.specifiers.iter().flatten() {
-            if let ImportDeclarationSpecifier::ImportSpecifier(specifier) = specifier
-                && specifier.imported.name() == "Show"
-            {
-                tags.push(specifier.local.name.as_str());
-            }
-        }
-    }
-    if options.built_ins.iter().any(|built_in| built_in == "Show") {
-        tags.push("Show");
-    }
-    tags
-}
 
 /// Babel's `isComponent` on a tag: a capitalized, `_` or `$` initial, a member expression or
 /// `this`.
@@ -123,9 +89,6 @@ impl Builder<'_, '_> {
         match name {
             JSXElementName::IdentifierReference(identifier) => {
                 let name = identifier.name.as_str();
-                if self.show_tags.contains(&name) {
-                    return Err(Unsupported::new(identifier.span, "Show lowering"));
-                }
                 if !self
                     .options
                     .built_ins
@@ -343,9 +306,20 @@ impl Builder<'_, '_> {
                         condition,
                     });
                 }
-                JSXChild::Element(element) => {
-                    planned.push(ComponentChild::Node(self.node(element, false)?));
-                }
+                JSXChild::Element(element) => match self.lowered_show(element) {
+                    Some(lowering) if lowering.form == solid_semantic::ShowForm::Fragment => {
+                        planned.push(ComponentChild::Node(PlanNode::Fragment(
+                            self.show_wrapper(element, lowering)?,
+                        )));
+                    }
+                    Some(_) => {
+                        return Err(Unsupported::new(
+                            element.span,
+                            "Show in an unexpected position",
+                        ));
+                    }
+                    None => planned.push(ComponentChild::Node(self.node(element, false)?)),
+                },
                 JSXChild::Fragment(fragment) => {
                     let fragment = self.fragment(fragment)?;
                     if splits_a_written_call(&fragment) {
@@ -370,8 +344,18 @@ impl Builder<'_, '_> {
 
     /// `fragment.rs`: a fragment's children.
     pub(crate) fn fragment(&self, fragment: &JSXFragment<'_>) -> Result<Fragment, Unsupported> {
-        let mut children = Vec::with_capacity(fragment.children.len());
-        for child in &fragment.children {
+        self.fragment_of(&fragment.children, fragment.span)
+    }
+
+    /// A fragment of `children`, spanned `span` (a source fragment, or the one `lowerShow`
+    /// makes of a `<Show>`'s children).
+    pub(crate) fn fragment_of(
+        &self,
+        source: &[JSXChild<'_>],
+        span: Span,
+    ) -> Result<Fragment, Unsupported> {
+        let mut children = Vec::with_capacity(source.len());
+        for child in source {
             match child {
                 JSXChild::Text(text) => {
                     let value = decode_html_entities(&trim_jsx_text(&text.value));
@@ -404,9 +388,10 @@ impl Builder<'_, '_> {
                         hole,
                     });
                 }
-                JSXChild::Element(element) => {
-                    children.push(FragmentChild::Node(self.node(element, false)?));
-                }
+                JSXChild::Element(element) => match self.lowered_show(element) {
+                    Some(lowering) => children.push(self.show_fragment_child(element, lowering)?),
+                    None => children.push(FragmentChild::Node(self.node(element, false)?)),
+                },
                 JSXChild::Fragment(inner) => {
                     children.push(FragmentChild::Node(PlanNode::Fragment(
                         self.fragment(inner)?,
@@ -423,11 +408,8 @@ impl Builder<'_, '_> {
             }
         }
         Ok(Fragment {
-            span: fragment.span,
-            array_span: fragment
-                .children
-                .first()
-                .map_or(Span::new(0, 0), GetSpan::span),
+            span,
+            array_span: source.first().map_or(Span::new(0, 0), GetSpan::span),
             children,
         })
     }

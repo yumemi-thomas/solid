@@ -183,7 +183,7 @@ pub enum Operation<'p> {
         span: Span,
     },
     /// `_$insert(parent, value, marker)`.
-    Insert(InsertCall),
+    Insert(InsertCall<'p>),
     /// `_$insert(parent, createComponent(...), marker)`: a component child, inserted as the
     /// value its call returns.
     InsertNode(NodeInsert<'p>),
@@ -307,11 +307,11 @@ pub struct EffectCall {
 }
 
 #[derive(Debug)]
-pub struct InsertCall {
+pub struct InsertCall<'p> {
     /// The parent element's span, which the call carries.
     pub span: Span,
     pub parent: String,
-    pub value: ExprRef,
+    pub value: HoleValue<'p>,
     /// The hole's span, which its wrappers carry.
     pub value_span: Span,
     pub shape: Shape,
@@ -326,6 +326,15 @@ pub struct NodeInsert<'p> {
     pub parent: String,
     pub node: NodeLayout<'p>,
     pub marker: Option<Marker>,
+}
+
+/// What a hole inserts.
+#[derive(Debug, Clone, Copy)]
+pub enum HoleValue<'p> {
+    /// The source expression, moved.
+    Source(ExprRef),
+    /// A lowered `<Show>`'s ternary.
+    Show(&'p solid_plan::ShowTernary),
 }
 
 /// How a hole's value is wrapped.

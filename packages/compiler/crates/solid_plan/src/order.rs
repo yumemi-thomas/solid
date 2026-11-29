@@ -60,6 +60,9 @@ pub enum Out {
     Clone(ExprRef, Vec<Step>),
     /// A generated function.
     Function(Body),
+    /// A root no source node holds (a lowered `<Show>`'s consequent), written here as raw JSX;
+    /// its source expressions are among this root's.
+    Root(RootKey),
     /// Generated nodes holding these, in order.
     Seq(Vec<Out>),
 }
@@ -165,7 +168,11 @@ pub fn traverse<L: Lower>(
     spans.sort_unstable();
     let mut state = State {
         plans,
-        pending: spans.iter().copied().collect(),
+        pending: plans
+            .roots
+            .keys()
+            .map(|&key| pending_key(plans, key))
+            .collect(),
         spans,
         lower,
         lowered: FxHashMap::default(),
@@ -340,8 +347,8 @@ struct State<'p, 'l, L: Lower> {
     plans: &'p Plans,
     /// The spans of every root, sorted.
     spans: Vec<(u32, u32)>,
-    /// The spans of the roots not lowered yet.
-    pending: std::collections::BTreeSet<(u32, u32)>,
+    /// The roots not lowered yet, by span (a lowered `<Show>`'s consequent has its element's).
+    pending: std::collections::BTreeSet<(u32, u32, u8)>,
     lower: &'l mut L,
     lowered: FxHashMap<RootKey, Rc<Lowered>>,
     /// Class property arrows whose JSX body was lowered with its setup into the arrow's body.
@@ -379,9 +386,9 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             return false;
         }
         self.pending
-            .range((span.start, 0)..)
+            .range((span.start, 0, 0)..)
             .next()
-            .is_some_and(|&(start, end)| start < span.end && end <= span.end)
+            .is_some_and(|&(start, end, _)| start < span.end && end <= span.end)
     }
 
     fn fail(&mut self, error: L::Error) {
@@ -397,15 +404,18 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
     /// Lowers a root, its setup in place (inside an arrow called at once), hoisted, or as the
     /// body of a class property arrow.
     fn lower_root(&mut self, jsx: Jsx<'_, '_>, placement: Placement) -> Option<Rc<Lowered>> {
+        self.lower_key(jsx.key(), jsx.span(), placement)
+    }
+
+    fn lower_key(&mut self, key: RootKey, span: Span, placement: Placement) -> Option<Rc<Lowered>> {
         if self.error.is_some() {
             return None;
         }
-        let key = jsx.key();
         if let Some(lowered) = self.lowered.get(&key) {
             return Some(lowered.clone());
         }
         if !self.plans.roots.contains_key(&key) {
-            self.unsupported(jsx.span(), "unplanned root");
+            self.unsupported(span, "unplanned root");
             return None;
         }
         let shape = match self
@@ -419,8 +429,7 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             }
         };
         self.order.push(key);
-        let span = jsx.span();
-        self.pending.remove(&(span.start, span.end));
+        self.pending.remove(&pending_key(self.plans, key));
         let lowered = Rc::new(match placement {
             Placement::Hoisted => Lowered {
                 setup: shape.setup,
@@ -499,6 +508,15 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
             Out::Seq(items) => {
                 for item in items {
                     self.walk_out(item, containers, deferred);
+                }
+            }
+            Out::Root(key) => {
+                let span = self.plans.root(*key).span;
+                let Some(lowered) = self.lower_key(*key, span, Placement::InPlace) else {
+                    return;
+                };
+                if deferred && self.holds_pending(span) {
+                    self.walk_out(&lowered.value, containers, true);
                 }
             }
         }
@@ -778,6 +796,16 @@ impl<'p, 'l, L: Lower> State<'p, 'l, L> {
     }
 }
 
+fn pending_key(plans: &Plans, key: RootKey) -> (u32, u32, u8) {
+    let span = plans.root(key).span;
+    let kind = match key {
+        RootKey::Jsx(_) => 0,
+        RootKey::ShowBody { .. } => 1,
+        RootKey::ShowCallbackBody { .. } => 2,
+    };
+    (span.start, span.end, kind)
+}
+
 /// The declaration of a statement whose initializers include JSX (through TypeScript wrappers):
 /// the transform lowers its JSX declarators with their setup hoisted.
 fn jsx_declaration<'r, 'a>(statement: &'r Statement<'a>) -> Option<&'r VariableDeclaration<'a>> {
@@ -807,7 +835,7 @@ fn jsx_declaration<'r, 'a>(statement: &'r Statement<'a>) -> Option<&'r VariableD
 fn direct_source<'r, 'a>(out: &Out, containers: &Containers<'r, 'a>) -> Option<&'r Expression<'a>> {
     match out {
         Out::Source(expression, steps) => containers.resolve(*expression, steps),
-        Out::Clone(..) | Out::Function(_) | Out::Seq(_) => None,
+        Out::Clone(..) | Out::Function(_) | Out::Seq(_) | Out::Root(_) => None,
     }
 }
 

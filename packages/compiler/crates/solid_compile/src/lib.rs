@@ -378,6 +378,7 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
         static_marker: options.static_marker,
         collect_at: CollectAt::StatementEnd,
         built_ins: &built_ins,
+        lower_show: plan_options.lower_show,
         ..Options::default()
     };
     let facts = solid_semantic::analyze(&module, jsx.needs(), &analysis);

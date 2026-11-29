@@ -8,12 +8,12 @@
 
 use solid_plan::{
     Body, ComponentChild, ComponentRef, Condition, ExprRef, FragmentChild, Hole, Out, PropEntry,
-    PropForm, Shape, Step, Stmt,
+    PropForm, Shape, ShowTernary, Step, Stmt,
 };
 
 use crate::{
-    AttrValue, ComponentLayout, EffectCall, EventCall, EventForm, FragmentLayout, InsertCall,
-    NodeLayout, Operation, RootLayout,
+    AttrValue, ComponentLayout, EffectCall, EventCall, EventForm, FragmentLayout, HoleValue,
+    InsertCall, NodeLayout, Operation, RootLayout,
 };
 
 /// The output of a node lowered on its own: a template root, a component call or a fragment
@@ -109,8 +109,11 @@ fn template(layout: &RootLayout<'_>) -> Shape {
 }
 
 /// `hole_value`.
-fn hole(insert: &InsertCall) -> Out {
-    let value = insert.value;
+fn hole(insert: &InsertCall<'_>) -> Out {
+    let value = match insert.value {
+        HoleValue::Source(value) => value,
+        HoleValue::Show(ternary) => return show_hole(ternary, &insert.shape),
+    };
     match &insert.shape {
         crate::Shape::Raw => Out::source(value),
         crate::Shape::Thunk => Out::returning(Out::source(value)),
@@ -131,6 +134,79 @@ fn hole(insert: &InsertCall) -> Out {
                 Stmt::Return(Out::returning(rewritten)),
             ]))
         }
+    }
+}
+
+/// A lowered `<Show>`'s ternary as a hole: `test ? consequent : alternate` in source order.
+fn show_hole(ternary: &ShowTernary, shape: &crate::Shape) -> Out {
+    match shape {
+        crate::Shape::Raw => show_parts(ternary, None),
+        crate::Shape::Thunk | crate::Shape::Callee => Out::returning(show_parts(ternary, None)),
+        crate::Shape::Condition {
+            condition,
+            memoized,
+        } => match (condition, memoized) {
+            (
+                Condition::Ternary {
+                    booleanize,
+                    alternate,
+                    ..
+                },
+                Some(_),
+            ) => {
+                let test = test_value(ternary.when, Vec::new(), *booleanize);
+                let rewritten = Out::Seq(vec![
+                    show_consequent(ternary),
+                    show_alternate(ternary, alternate.as_deref()),
+                ]);
+                Out::Function(Body::Statements(vec![
+                    Stmt::Var(Out::Seq(vec![Out::returning(test)])),
+                    Stmt::Return(Out::returning(rewritten)),
+                ]))
+            }
+            (condition, _) => Out::returning(show_inline(ternary, condition)),
+        },
+    }
+}
+
+/// The ternary with its test memoized inline when the condition memoizes it.
+fn show_inline(ternary: &ShowTernary, condition: &Condition) -> Out {
+    match condition {
+        Condition::Ternary {
+            booleanize,
+            alternate,
+            ..
+        } => {
+            let test = test_value(ternary.when, Vec::new(), *booleanize);
+            Out::Seq(vec![
+                Out::Seq(vec![Out::returning(test)]),
+                show_consequent(ternary),
+                show_alternate(ternary, alternate.as_deref()),
+            ])
+        }
+        Condition::Unchanged | Condition::Chain(_) | Condition::And { .. } => {
+            show_parts(ternary, None)
+        }
+    }
+}
+
+fn show_parts(ternary: &ShowTernary, alternate: Option<&Condition>) -> Out {
+    Out::Seq(vec![
+        Out::source(ternary.when),
+        show_consequent(ternary),
+        show_alternate(ternary, alternate),
+    ])
+}
+
+fn show_consequent(ternary: &ShowTernary) -> Out {
+    ternary.body.map_or_else(Out::none, Out::Root)
+}
+
+fn show_alternate(ternary: &ShowTernary, condition: Option<&Condition>) -> Out {
+    match (ternary.fallback, condition) {
+        (Some(fallback), Some(condition)) => inline_condition(fallback, &[], condition),
+        (Some(fallback), None) => Out::source(fallback),
+        (None, _) => Out::none(),
     }
 }
 
@@ -405,6 +481,15 @@ fn fragment(layout: &FragmentLayout<'_>) -> Shape {
                 Some(Hole::Callee) => Out::Seq(vec![Out::part(*source, vec![Step::Callee])]),
                 Some(Hole::Thunk | Hole::Raw) => {
                     Out::Seq(vec![Out::returning(Out::source(*source))])
+                }
+            }),
+            FragmentChild::Show { ternary, hole, .. } => value(match hole {
+                None => show_parts(ternary, None),
+                Some(Hole::Condition(condition)) => {
+                    Out::Seq(vec![Out::returning(show_inline(ternary, condition))])
+                }
+                Some(Hole::Thunk | Hole::Raw | Hole::Callee) => {
+                    Out::Seq(vec![Out::returning(show_parts(ternary, None))])
                 }
             }),
             FragmentChild::Spread {

@@ -40,6 +40,7 @@ impl Pass for Jsx<'_> {
             | Needs::STATIC_VALUES
             | Needs::TAKEN_NAMES
             | Needs::BUILTIN_SHADOWING
+            | Needs::SHOW
             | Needs::PLANS
     }
 
@@ -120,12 +121,9 @@ impl<'a> Splicer<'a, '_> {
         let node = layout.roots.get(&key)?;
         let root = self.plans.root(key);
         let site = root.site;
-        let nested = root
-            .nested
-            .iter()
-            .map(|nested| self.plans.root(*nested).span)
-            .collect();
-        let mut sources = Sources::new(expression, ast, self, nested);
+        let mut nested = Vec::new();
+        nested_spans(self.plans, root, &mut nested);
+        let mut sources = Sources::new(expression, ast, self, nested, &layout.roots);
         let built = build_node(ast, node, memo, &mut sources);
         self.spliced += 1;
         Some(Spliced {
@@ -193,6 +191,18 @@ impl<'a> Splicer<'a, '_> {
     }
 }
 
+/// The spans of the roots in `root`'s expressions: its nested roots, and theirs for a root built
+/// from the same expressions (a lowered `<Show>`'s consequent).
+fn nested_spans(plans: &Plans, root: &solid_plan::Root, spans: &mut Vec<Span>) {
+    for &key in &root.nested {
+        let nested = plans.root(key);
+        spans.push(nested.span);
+        if matches!(key, RootKey::ShowBody { .. }) {
+            nested_spans(plans, nested, spans);
+        }
+    }
+}
+
 impl<'a> Nested<'a> for Splicer<'a, '_> {
     fn splice(&mut self, expression: &mut Expression<'a>) {
         self.visit_expression(expression);
@@ -200,6 +210,10 @@ impl<'a> Nested<'a> for Splicer<'a, '_> {
 
     fn splice_statements(&mut self, statements: &mut ArenaVec<'a, Statement<'a>>) {
         self.visit_statements(statements);
+    }
+
+    fn built_in_place(&mut self) {
+        self.spliced += 1;
     }
 
     fn build(&mut self, mut root: Expression<'a>) -> solid_emit_dom::Built<'a> {

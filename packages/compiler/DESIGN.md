@@ -195,6 +195,19 @@ decide those:
 The classification rules move here from `shared/classify.rs`; the hand-written scope stack in
 `shared/bindings.rs` and the per-transform `push_var_scope` calls are replaced by `Scoping`.
 
+**`<Show>` lowering** (as built) is a fact plus plan decisions, not a tree rewrite.
+`solid_semantic::show` decides which `<Show>` elements legacy rewrites into
+`when ? <>children</> : fallback` and in which form (a native element's or fragment's child
+`{ternary}`, a component's sole child or an expression `<>{ternary}</>`), from the tags'
+imports and the syntax around them. The plan writes the ternary as `PlanExpr::Show` (or
+`FragmentChild::Show`), its consequent as the nested root `RootKey::ShowBody` planned from the
+element's children, and classifies the ternary from its parts' contributions
+(`solid_plan::show::dynamics`, a nested fragment opaque); `solid-diff --facts` checks those
+answers against what legacy asks about the nodes it built (6,765 questions, 0 disagreements).
+The emitter builds the ternary from the moved `when` and `fallback` and the consequent root,
+built from the same moved expressions. A callback child (`{u => <b>{u().name}</b>}`, whose body
+legacy reads with `u()` replaced by `when`) is not modelled yet and refused.
+
 ## The render plan
 
 The plan describes what a JSX root _means_, independent of output mode. It is built for every JSX

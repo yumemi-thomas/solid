@@ -512,7 +512,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         &mut self,
         element: &Element,
         element_id: &str,
-        insert: &Insert,
+        insert: &'p Insert,
         marker: Option<Marker>,
     ) {
         self.request("insert");
@@ -539,13 +539,17 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 format!("{base}:{line}:{}", column + 1)
             }),
         });
-        let solid_plan::PlanExpr::Source(value) = &insert.value else {
-            unreachable!("holes come from source");
+        let value = match &insert.value {
+            solid_plan::PlanExpr::Source(value) => crate::HoleValue::Source(*value),
+            solid_plan::PlanExpr::Show(ternary) => crate::HoleValue::Show(ternary),
+            solid_plan::PlanExpr::Folded(_) | solid_plan::PlanExpr::Synth(_) => {
+                unreachable!("holes come from source")
+            }
         };
         self.operations.push(Operation::Insert(InsertCall {
             span: element.span,
             parent: element_id.to_owned(),
-            value: *value,
+            value,
             value_span: insert.span,
             shape,
             marker,

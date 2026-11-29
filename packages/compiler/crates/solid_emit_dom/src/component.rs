@@ -105,10 +105,19 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                     }
                     self.request_memo();
                 }
+                FragmentChild::Show {
+                    hole: Some(hole), ..
+                } => {
+                    if matches!(hole, Hole::Condition(_)) {
+                        self.request_memo();
+                    }
+                    self.request_memo();
+                }
                 FragmentChild::Spread { dynamic: true, .. } => self.request_memo(),
                 FragmentChild::Node(node) => children.push(self.node(node)?),
                 FragmentChild::Text { .. }
                 | FragmentChild::Expression { hole: None, .. }
+                | FragmentChild::Show { hole: None, .. }
                 | FragmentChild::Spread { .. } => {}
             }
         }

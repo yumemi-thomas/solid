@@ -27,9 +27,10 @@ fn with_plans<T>(
     let module = solid_syntax::parse(&allocator, &Document::new(source, "t.tsx")).unwrap();
     let facts = analyze(
         &module,
-        Needs::STATIC_VALUES | Needs::JSX | Needs::BUILTIN_SHADOWING,
+        Needs::STATIC_VALUES | Needs::JSX | Needs::BUILTIN_SHADOWING | Needs::SHOW,
         &Options {
             built_ins: &BUILT_INS,
+            lower_show,
             ..Options::default()
         },
     );
@@ -238,19 +239,54 @@ fn component_callees_alias_unshadowed_built_ins() {
 }
 
 #[test]
-fn show_is_refused_only_while_it_is_lowered() {
-    let source = r#"import { Show as S } from "solid-js"; <S when={x} />;"#;
+fn show_lowers_to_a_ternary_while_lower_show_is_on() {
+    let source =
+        r#"import { Show as S } from "solid-js"; const a = <S when={x()} fallback={y}><b /></S>;"#;
+    let plans = plans_with(source, Some("@solidjs/web")).unwrap();
+    // The element becomes `<>{when ? <>children</> : fallback}</>`; the children's fragment is a
+    // root nested in it.
+    let root = plans.root(plans.top_level[0]);
+    let PlanNode::Fragment(fragment) = &root.node else {
+        panic!("a fragment: {:?}", root.node);
+    };
+    let [FragmentChild::Show { ternary, hole, .. }] = fragment.children.as_slice() else {
+        panic!("one ternary: {:?}", fragment.children);
+    };
+    assert!(matches!(hole, Some(Hole::Condition(_))));
+    assert!(ternary.fallback.is_some());
+    assert_eq!(root.nested, vec![ternary.body.unwrap()]);
+    assert!(matches!(
+        plans.root(ternary.body.unwrap()).node,
+        PlanNode::Fragment(_)
+    ));
+    // Off, it is a component.
+    assert!(matches!(
+        plans_with(source, None)
+            .unwrap()
+            .root(plans.top_level[0])
+            .node,
+        PlanNode::Component(_)
+    ));
+    // A callback child is not modelled; `keyed` keeps the component.
     assert_eq!(
-        plans_with(source, Some("@solidjs/web")).unwrap_err().reason,
-        "Show lowering"
+        plans_with(
+            "<Show when={x}>{(u) => <b>{u()}</b>}</Show>;",
+            Some("@solidjs/web")
+        )
+        .unwrap_err()
+        .reason,
+        "Show callback"
     );
-    assert!(plans_with(source, None).is_ok());
-    assert_eq!(
-        plans_with("<Show when={x} />;", Some("@solidjs/web"))
-            .unwrap_err()
-            .reason,
-        "Show lowering"
-    );
+    assert!(matches!(
+        plans_with("<Show when={x} keyed>x</Show>;", Some("@solidjs/web"))
+            .unwrap()
+            .roots
+            .values()
+            .next()
+            .unwrap()
+            .node,
+        PlanNode::Component(_)
+    ));
 }
 
 #[test]

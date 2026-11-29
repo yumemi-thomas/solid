@@ -1,8 +1,7 @@
 //! A syntactic pass that finds, before any analysis, the constructs [`build`](crate::build)
 //! rejects whatever the facts say: spread and object attributes on native elements, JSX
-//! attribute values, the root's `this` (in an expression or a nested tag), the tags
-//! `lowerShow` may rewrite, coverage pragmas, and the positions legacy reaches out of source
-//! order, in every root, nested ones included. A module that holds one costs a parse and this
+//! attribute values, the root's `this` (in an expression or a nested tag), coverage pragmas,
+//! and the positions legacy reaches out of source order, in every root, nested ones included. A module that holds one costs a parse and this
 //! walk, not an analysis.
 //!
 //! It only ever rejects what the builder rejects too (the builder checks everything again), so
@@ -13,14 +12,13 @@ use oxc_ast_visit::Visit;
 use oxc_span::GetSpan;
 use solid_syntax::Module;
 
-use crate::component::{has_coverage_pragma, is_component_tag, show_tags};
+use crate::component::{has_coverage_pragma, is_component_tag};
 use crate::{PlanOptions, Unsupported};
 
 /// The first construct the builder will reject on syntax alone.
-pub fn precheck(module: &Module<'_>, options: &PlanOptions<'_>) -> Result<(), Unsupported> {
+pub fn precheck(module: &Module<'_>, _options: &PlanOptions<'_>) -> Result<(), Unsupported> {
     let mut check = Precheck {
         source: module.source(),
-        show_tags: show_tags(module, options),
         found: None,
     };
     check.visit_program(&module.program);
@@ -32,7 +30,6 @@ pub fn precheck(module: &Module<'_>, options: &PlanOptions<'_>) -> Result<(), Un
 
 struct Precheck<'m> {
     source: &'m str,
-    show_tags: Vec<&'m str>,
     found: Option<Unsupported>,
 }
 
@@ -85,11 +82,6 @@ impl Precheck<'_> {
     /// `Builder::callee`: the tags it refuses.
     fn tag(&mut self, name: &JSXElementName<'_>, root: bool) {
         match name {
-            JSXElementName::IdentifierReference(identifier) => {
-                if self.show_tags.contains(&identifier.name.as_str()) {
-                    self.fail(identifier.span, "Show lowering");
-                }
-            }
             JSXElementName::MemberExpression(member) => {
                 let mut member = member;
                 loop {
@@ -110,7 +102,9 @@ impl Precheck<'_> {
                     self.fail(this.span, "this in a root");
                 }
             }
-            JSXElementName::Identifier(_) | JSXElementName::NamespacedName(_) => {}
+            JSXElementName::Identifier(_)
+            | JSXElementName::IdentifierReference(_)
+            | JSXElementName::NamespacedName(_) => {}
         }
     }
 

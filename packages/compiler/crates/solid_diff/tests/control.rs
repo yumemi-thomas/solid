@@ -459,9 +459,15 @@ fn rebuilt_transform_falls_back_per_module() {
         coverage("dom-components-pragma.tsx"),
         Coverage::Fallback("coverage pragma")
     );
+    // A string `fallback` keeps the component.
+    assert_eq!(coverage("dom-components-show.tsx"), Coverage::Components);
+    // `<Show>` lowered to its ternary; a callback child is not modelled.
+    for probe in ["dom-show-forms.tsx", "dom-show-nested.tsx"] {
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
+    }
     assert_eq!(
-        coverage("dom-components-show.tsx"),
-        Coverage::Fallback("Show lowering")
+        coverage("dom-show-callback.tsx"),
+        Coverage::Fallback("Show callback")
     );
     for (probe, reason) in [
         ("dom-nested-dropped.tsx", "JSX dropped from the output"),
@@ -510,9 +516,10 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         let built_ins = solid_compile::DEFAULT_BUILT_INS;
         let facts = solid_semantic::analyze(
             &module,
-            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING,
+            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
             &Options {
                 built_ins: &built_ins,
+                lower_show: Some("@solidjs/web"),
                 ..Options::default()
             },
         );
@@ -523,7 +530,7 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         );
     }
     eprintln!("precheck refused {refused}");
-    assert!(refused > 600, "only {refused} refused");
+    assert!(refused > 400, "only {refused} refused");
 }
 
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their
@@ -559,9 +566,10 @@ fn rebuilt_transform_compiles_real_nested_roots() {
         let module = solid_syntax::parse(&allocator, &document).expect("it compiled");
         let facts = solid_semantic::analyze(
             &module,
-            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING,
+            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
             &Options {
                 built_ins: &solid_compile::DEFAULT_BUILT_INS,
+                lower_show: Some("@solidjs/web"),
                 ..Options::default()
             },
         );

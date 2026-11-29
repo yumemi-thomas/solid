@@ -18,8 +18,9 @@ use solid_plan::Condition;
 use crate::attrs::numbered_id;
 use crate::build_component::{build_component, build_fragment};
 use crate::{
-    AttrValue, Declaration, DeclarationInit, EffectCall, EventCall, EventForm, InsertCall, Label,
-    Layout, Marker, NodeInsert, NodeLayout, Operation, RefCall, RootLayout, Shape, WriteShape,
+    AttrValue, Declaration, DeclarationInit, EffectCall, EventCall, EventForm, HoleValue,
+    InsertCall, Label, Layout, Marker, NodeInsert, NodeLayout, Operation, RefCall, RootLayout,
+    Shape, WriteShape,
 };
 use solid_plan::{Confident, ExprRef, RefKind};
 
@@ -32,6 +33,9 @@ pub trait Nested<'a> {
     fn splice_statements(&mut self, statements: &mut ArenaVec<'a, Statement<'a>>);
     /// Builds the root `root` is (a JSX element or fragment), its setup apart.
     fn build(&mut self, root: Expression<'a>) -> Built<'a>;
+    /// A root no source node holds (a lowered `<Show>`'s consequent) was built from these
+    /// expressions.
+    fn built_in_place(&mut self) {}
 }
 
 /// A root's container expressions, moved out of its JSX, by node; each one's nested roots are
@@ -41,6 +45,9 @@ pub struct Sources<'a, 'n> {
     nested: &'n mut dyn Nested<'a>,
     /// The spans of the roots nested in the root's expressions.
     nested_spans: Vec<Span>,
+    /// Every root's layout, for the roots built from this root's own expressions (a lowered
+    /// `<Show>`'s consequent).
+    roots: &'n FxHashMap<solid_plan::RootKey, NodeLayout<'n>>,
 }
 
 impl<'a, 'n> Sources<'a, 'n> {
@@ -51,11 +58,13 @@ impl<'a, 'n> Sources<'a, 'n> {
         ast: &AstBuilder<'a>,
         nested: &'n mut dyn Nested<'a>,
         nested_spans: Vec<Span>,
+        roots: &'n FxHashMap<solid_plan::RootKey, NodeLayout<'n>>,
     ) -> Self {
         Self {
             expressions: take_sources(root, ast),
             nested,
             nested_spans,
+            roots,
         }
     }
 
@@ -409,13 +418,22 @@ fn insert_statement<'a>(
     sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
     let span = insert.span;
-    let value = match insert.shape {
-        Shape::Thunk => {
-            let (setup, value) = sources.take_returned(insert.value);
+    let value = match (insert.value, &insert.shape) {
+        (HoleValue::Source(value), Shape::Thunk) => {
+            let (setup, value) = sources.take_returned(value);
             thunk_with(ast, insert.value_span, setup, value)
         }
-        Shape::Raw | Shape::Callee | Shape::Condition { .. } => {
-            hole_value(ast, insert, sources.take(insert.value), memo)
+        (HoleValue::Source(value), Shape::Raw | Shape::Callee | Shape::Condition { .. }) => {
+            hole_value(ast, insert, sources.take(value), memo)
+        }
+        (HoleValue::Show(ternary), Shape::Thunk) => thunk(
+            ast,
+            insert.value_span,
+            show_ternary(ast, ternary, memo, sources),
+        ),
+        (HoleValue::Show(ternary), Shape::Raw | Shape::Callee | Shape::Condition { .. }) => {
+            let value = show_ternary(ast, ternary, memo, sources);
+            hole_value(ast, insert, value, memo)
         }
     };
     let mut arguments = ArenaVec::with_capacity_in(5, ast);
@@ -770,6 +788,36 @@ pub fn build_prelude<'a>(
         statements.push(var_statement(ast, span, &template.name, init));
     }
     statements
+}
+
+/// `when ? <>children</> : fallback` for a lowered `<Show>`, `void 0` for a missing part, every
+/// generated node spanned like the element; the consequent's fragment is its own root, built
+/// from this root's expressions.
+pub(crate) fn show_ternary<'a>(
+    ast: &AstBuilder<'a>,
+    ternary: &solid_plan::ShowTernary,
+    memo: Option<&str>,
+    sources: &mut Sources<'a, '_>,
+) -> Expression<'a> {
+    let span = ternary.span;
+    let void = || {
+        let zero = Expression::new_numeric_literal(span, 0.0, None, ast);
+        Expression::new_unary_expression(span, UnaryOperator::Void, zero, ast)
+    };
+    let test = sources.take(ternary.when);
+    let consequent = match ternary.body {
+        Some(key) => {
+            let roots = sources.roots;
+            sources.nested.built_in_place();
+            build_node(ast, &roots[&key], memo, sources).in_place(ast)
+        }
+        None => void(),
+    };
+    let alternate = match ternary.fallback {
+        Some(fallback) => sources.take(fallback),
+        None => void(),
+    };
+    Expression::new_conditional_expression(span, test, consequent, alternate, ast)
 }
 
 /// `{ name, loc }` for `sourceNames.bindings`.

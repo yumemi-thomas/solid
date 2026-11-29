@@ -12,6 +12,9 @@ solidjs-compiler = { path = "../.." }
 solid_kernel.workspace = true
 solid_syntax.workspace = true
 solid_semantic.workspace = true
+# The plan answers what legacy asks about the nodes its rewrites produce (`--facts`).
+solid_plan.workspace = true
+solid_compile.workspace = true
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_ast_visit.workspace = true
@@ -25,6 +28,3 @@ napi = { version = "3.12", default-features = false, features = ["napi4", "noop"
 name = "solid-diff"
 path = "src/main.rs"
 
-[dev-dependencies]
-solid_compile.workspace = true
-solid_plan.workspace = true

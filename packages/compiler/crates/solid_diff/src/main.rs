@@ -147,19 +147,22 @@ fn main() -> ExitCode {
         let started = std::time::Instant::now();
         let report = solid_diff::facts::compare_facts(&inputs, threads);
         println!(
-            "facts: {} inputs, {} questions: {} agreed, {} agreed without the marker, {} disagreed, {} unanswered, {} about rewritten nodes ({:.1}s)",
+            "facts: {} inputs, {} questions: {} agreed, {} agreed without the marker, {} disagreed, {} unanswered; about rewritten nodes: {} answered by the plan, {} disagreed, {} other ({:.1}s)",
             report.inputs,
             report.questions,
             report.agreed,
             report.agreed_without_marker,
             report.disagreed.len(),
             report.unanswered.len(),
+            report.planned,
+            report.planned_disagreed.len(),
             report.rewritten.len(),
             started.elapsed().as_secs_f64()
         );
         for (label, list) in [
             ("disagreed", &report.disagreed),
             ("unanswered", &report.unanswered),
+            ("plan disagreed", &report.planned_disagreed),
             ("rewritten", &report.rewritten),
         ] {
             for m in list.iter().take(show) {
@@ -190,7 +193,10 @@ fn main() -> ExitCode {
                 example.chars().take(70).collect::<String>()
             );
         }
-        return if report.disagreed.is_empty() && report.unanswered.is_empty() {
+        return if report.disagreed.is_empty()
+            && report.unanswered.is_empty()
+            && report.planned_disagreed.is_empty()
+        {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE

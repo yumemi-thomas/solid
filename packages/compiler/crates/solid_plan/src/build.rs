@@ -19,7 +19,6 @@ use solid_semantic::static_value::{Resolve, StaticValue, Unbound, static_jsx_exp
 use solid_semantic::{BuiltinShadowing, Dynamic, Facts, JsxFacts, StaticValues, Visible};
 use solid_syntax::Module;
 
-use crate::component::show_tags;
 use crate::confident::{ConfidentValue, evaluate_confident};
 use crate::text::{decode_jsx_attribute_entities, trim_jsx_text};
 use crate::{
@@ -39,9 +38,9 @@ pub fn build(
         values: facts.static_values(),
         jsx: facts.jsx(),
         shadowing: facts.builtin_shadowing(),
+        shows: options.lower_show.map(|_| facts.show()),
         options,
         source: module.source(),
-        show_tags: show_tags(module, options),
         sites: FxHashMap::default(),
         plans: Plans::default(),
         stack: Vec::new(),
@@ -56,12 +55,12 @@ pub fn build(
 
 pub(crate) struct Builder<'f, 'm> {
     values: &'f StaticValues,
-    jsx: &'f JsxFacts,
+    pub(crate) jsx: &'f JsxFacts,
     pub(crate) shadowing: &'f BuiltinShadowing,
+    /// The `<Show>` elements `lowerShow` rewrites, when it is on.
+    pub(crate) shows: Option<&'f solid_semantic::ShowFacts>,
     pub(crate) options: &'f PlanOptions<'f>,
     pub(crate) source: &'m str,
-    /// Tags `lowerShow` may rewrite (see [`show_tags`]).
-    pub(crate) show_tags: Vec<&'m str>,
     /// Roots in statement positions, found before their statement is walked.
     sites: FxHashMap<NodeId, RootSite>,
     plans: Plans,
@@ -152,6 +151,16 @@ impl Builder<'_, '_> {
 
     fn root(&mut self, node: NodeId, span: Span, plan: Result<PlanNode, Unsupported>) {
         let site = self.sites.remove(&node).unwrap_or(RootSite::Expression);
+        self.register(RootKey::Jsx(node), span, plan, site);
+    }
+
+    fn register(
+        &mut self,
+        key: RootKey,
+        span: Span,
+        plan: Result<PlanNode, Unsupported>,
+        site: RootSite,
+    ) {
         let plan = plan.and_then(|plan| {
             // Legacy lowers a class arrow's fragment body after the class, out of source order.
             if matches!(plan, PlanNode::Fragment(_))
@@ -163,7 +172,6 @@ impl Builder<'_, '_> {
         });
         match plan {
             Ok(plan) => {
-                let key = RootKey::Jsx(node);
                 let parent = self.stack.last().copied();
                 match parent {
                     Some(parent) => self
@@ -203,6 +211,9 @@ impl Builder<'_, '_> {
     }
 
     fn element_expressions<'a>(&mut self, element: &JSXElement<'a>) {
+        let show_body = self
+            .lowered_show(element)
+            .is_some_and(|lowering| lowering.children == solid_semantic::ShowChildren::Jsx);
         for attribute in &element.opening_element.attributes {
             match attribute {
                 JSXAttributeItem::Attribute(attribute) => match &attribute.value {
@@ -219,6 +230,18 @@ impl Builder<'_, '_> {
                 },
                 JSXAttributeItem::SpreadAttribute(spread) => self.nested_in(&spread.argument),
             }
+        }
+        if show_body {
+            // A lowered `<Show>`'s children are its consequent's fragment, a root of its own.
+            let key = RootKey::ShowBody {
+                show: element.node_id(),
+            };
+            let plan = self.show_body(element).map(PlanNode::Fragment);
+            self.register(key, element.span, plan, RootSite::Expression);
+            self.nested_roots(key, |builder| {
+                builder.children_expressions(&element.children);
+            });
+            return;
         }
         self.children_expressions(&element.children);
     }
@@ -353,14 +376,22 @@ impl Builder<'_, '_> {
                         self.check_pragma(container)?;
                         continue;
                     };
-                    let follows_expression = follows_expression(&element.children, index);
+                    let follows_expression = self.follows_expression(&element.children, index);
                     children.push(PlanNode::Insert(self.hole(
                         container,
                         expression,
                         follows_expression,
                     )?));
                 }
-                JSXChild::Element(child) => children.push(self.node(child, false)?),
+                JSXChild::Element(child) => match self.lowered_show(child) {
+                    Some(lowering) => {
+                        let follows = self.follows_expression(&element.children, index);
+                        children.push(PlanNode::Insert(
+                            self.show_insert(child, lowering, follows)?,
+                        ));
+                    }
+                    None => children.push(self.node(child, false)?),
+                },
                 // An error in legacy, which the emitter reports.
                 JSXChild::Fragment(fragment) => {
                     children.push(PlanNode::Fragment(self.fragment(fragment)?));
@@ -888,11 +919,19 @@ fn input_may_be_checkable(attributes: &[JSXAttributeItem<'_>]) -> bool {
     checkable
 }
 
-/// Whether the raw sibling before `index` is a non-empty expression container.
-fn follows_expression(children: &[JSXChild<'_>], index: usize) -> bool {
-    index > 0
-        && matches!(&children[index - 1], JSXChild::ExpressionContainer(container)
-            if !matches!(container.expression, JSXExpression::EmptyExpression(_)))
+impl Builder<'_, '_> {
+    /// Whether the raw sibling before `index` is a non-empty expression container (a lowered
+    /// `<Show>` is one by then).
+    fn follows_expression(&self, children: &[JSXChild<'_>], index: usize) -> bool {
+        index > 0
+            && match &children[index - 1] {
+                JSXChild::ExpressionContainer(container) => {
+                    !matches!(container.expression, JSXExpression::EmptyExpression(_))
+                }
+                JSXChild::Element(element) => self.lowered_show(element).is_some(),
+                _ => false,
+            }
+    }
 }
 
 /// Babel's `filterChildren` + `checkLength` count: children that render content.
@@ -955,7 +994,7 @@ pub(crate) fn is_plain_zero_arg_call(expression: &Expression<'_>) -> bool {
 
 /// Statically a boolean: comparisons, `in`, `instanceof` and `!` (Babel's
 /// `isBooleanExpression`).
-fn is_boolean_expression(expression: &Expression<'_>) -> bool {
+pub(crate) fn is_boolean_expression(expression: &Expression<'_>) -> bool {
     match expression {
         Expression::BinaryExpression(binary) => matches!(
             binary.operator,
@@ -1070,7 +1109,16 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
         if self.error.is_none() {
             // A nested root's own `this` tag is captured with its parent's.
-            let plan = self.node(element, self.stack.is_empty());
+            let plan = match self.lowered_show(element) {
+                Some(lowering) if lowering.form == solid_semantic::ShowForm::Expression => {
+                    self.show_wrapper(element, lowering).map(PlanNode::Fragment)
+                }
+                Some(_) => Err(Unsupported::new(
+                    element.span,
+                    "Show in an unexpected position",
+                )),
+                None => self.node(element, self.stack.is_empty()),
+            };
             self.root(element.node_id(), element.span, plan);
             self.nested_roots(RootKey::Jsx(element.node_id()), |builder| {
                 builder.element_expressions(element);

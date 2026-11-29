@@ -338,6 +338,25 @@ pub(crate) fn build_fragment<'a>(
                 };
                 Built::value(value, *span)
             }
+            FragmentChild::Show {
+                ternary,
+                span,
+                hole,
+            } => {
+                let value = crate::build::show_ternary(ast, ternary, memo, sources);
+                let value = match hole {
+                    None => value,
+                    Some(Hole::Condition(condition)) => {
+                        let value =
+                            condition_value(ast, *span, value, condition, None, memo, &mut None);
+                        memo_wrap(ast, *span, thunk(ast, *span, value), memo)
+                    }
+                    Some(Hole::Thunk | Hole::Raw | Hole::Callee) => {
+                        memo_wrap(ast, *span, thunk(ast, *span, value), memo)
+                    }
+                };
+                Built::value(value, *span)
+            }
             FragmentChild::Spread {
                 value,
                 span,

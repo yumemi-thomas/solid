@@ -19,6 +19,7 @@ mod component;
 pub mod confident;
 mod order;
 mod precheck;
+pub mod show;
 pub mod text;
 
 pub use build::build;
@@ -439,6 +440,26 @@ pub enum FragmentChild {
     },
     /// An element, component or fragment, lowered in place.
     Node(PlanNode),
+    /// A `<Show>` lowered to its ternary (`{ternary}`), behind `memo` in the hole shape given
+    /// when it reads something reactive.
+    Show {
+        ternary: ShowTernary,
+        span: Span,
+        hole: Option<Hole>,
+    },
+}
+
+/// `when ? <>children</> : fallback`, which `lowerShow` writes for a `<Show>` (`void 0` for a
+/// missing part), every generated node spanned like the element.
+#[derive(Debug)]
+pub struct ShowTernary {
+    /// The `<Show>` element.
+    pub show: NodeId,
+    pub span: Span,
+    pub when: ExprRef,
+    /// The children's fragment: the root [`RootKey::ShowBody`], lowered when the ternary is.
+    pub body: Option<RootKey>,
+    pub fallback: Option<ExprRef>,
 }
 
 #[derive(Debug)]
@@ -528,6 +549,8 @@ pub enum PlanExpr {
     Source(ExprRef),
     Folded(StaticValue),
     Synth(Synth),
+    /// A lowered `<Show>`'s ternary.
+    Show(Box<ShowTernary>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

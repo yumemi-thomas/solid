@@ -70,9 +70,12 @@ pub struct FactReport {
     pub disagreed: Vec<Mismatch>,
     /// Questions about a span the untouched tree has no node at.
     pub unanswered: Vec<Mismatch>,
-    /// Questions about a node a rewrite produced before classification (legacy's `lowerShow`
-    /// turns `<Show>` into a ternary at the element's span). The rebuild decides these in the
-    /// render plan, not from source facts.
+    /// Questions about a node a rewrite produced before classification that the render plan
+    /// answers (legacy's `lowerShow` turns `<Show>` into a ternary, fragments and `void 0` at
+    /// the element's span): the answers agreed, and the disagreements.
+    pub planned: usize,
+    pub planned_disagreed: Vec<Mismatch>,
+    /// Questions about other nodes a rewrite produced, which neither answers.
     pub rewritten: Vec<Mismatch>,
 }
 
@@ -126,6 +129,8 @@ pub fn compare_facts(inputs: &[Input], threads: usize) -> FactReport {
         total.agreed_without_marker += report.agreed_without_marker;
         total.disagreed.extend(report.disagreed);
         total.unanswered.extend(report.unanswered);
+        total.planned += report.planned;
+        total.planned_disagreed.extend(report.planned_disagreed);
         total.rewritten.extend(report.rewritten);
     }
     total
@@ -143,11 +148,14 @@ fn compare_input(
     };
 
     for (mode, options, marker) in modes {
+        let built_ins = solid_compile::DEFAULT_BUILT_INS;
         let facts = analyze(
             &module,
-            Needs::JSX,
+            Needs::JSX | Needs::SHOW,
             &Options {
                 static_marker: marker,
+                built_ins: &built_ins,
+                lower_show: Some("@solidjs/web"),
                 ..Options::default()
             },
         );
@@ -155,6 +163,7 @@ fn compare_input(
         // Node ids are final only after analysis: semantic renumbers what the parser assigned.
         let mut index = SpanIndex(FxHashMap::default());
         index.visit_program(&module.program);
+        let planned = planned_answers(&module.program, &facts);
         let options = TransformOptions {
             filename: Some(input.filename.clone()),
             ..clone(options)
@@ -188,7 +197,23 @@ fn compare_input(
                         .unwrap_or_default(),
                 ),
             };
+            let plan: Vec<bool> = planned
+                .get(&(start, end))
+                .into_iter()
+                .flatten()
+                .filter(|(planned_kind, _)| *planned_kind == kind)
+                .map(|(_, dynamic)| dynamic.is_dynamic(check_tags, true))
+                .collect();
             match answer {
+                _ if rewritten && !plan.is_empty() => {
+                    if plan.contains(&legacy) {
+                        report.planned += 1;
+                    } else {
+                        report
+                            .planned_disagreed
+                            .push(mismatch(plan.first().copied()));
+                    }
+                }
                 _ if rewritten => report
                     .rewritten
                     .push(mismatch(answer.map(|f| f.is_dynamic(check_tags, true)))),
@@ -203,6 +228,47 @@ fn compare_input(
             }
         }
     }
+}
+
+/// The plan's answers about the nodes `lowerShow` produces, by span: the ternary, the
+/// consequent and wrapping fragments, and `void 0`.
+fn planned_answers(
+    program: &oxc_ast::ast::Program<'_>,
+    facts: &solid_semantic::Facts,
+) -> FxHashMap<(u32, u32), Vec<(AstType, solid_semantic::Dynamic)>> {
+    struct Shows<'f> {
+        facts: &'f solid_semantic::Facts,
+        answers: FxHashMap<(u32, u32), Vec<(AstType, solid_semantic::Dynamic)>>,
+    }
+    impl<'a> Visit<'a> for Shows<'_> {
+        fn visit_jsx_element(&mut self, element: &oxc_ast::ast::JSXElement<'a>) {
+            if let Some(lowering) = self.facts.show().get(element.node_id())
+                && let Some(dynamics) =
+                    solid_plan::show::dynamics(self.facts.jsx(), element, lowering)
+            {
+                let answers = self
+                    .answers
+                    .entry((element.span.start, element.span.end))
+                    .or_default();
+                answers.push((AstType::ConditionalExpression, dynamics.ternary));
+                answers.extend(dynamics.body.map(|body| (AstType::JSXFragment, body)));
+                answers.extend(
+                    dynamics
+                        .wrapper
+                        .map(|wrapper| (AstType::JSXFragment, wrapper)),
+                );
+                // `void 0` reads nothing.
+                answers.push((AstType::UnaryExpression, solid_semantic::Dynamic::default()));
+            }
+            oxc_ast_visit::walk::walk_jsx_element(self, element);
+        }
+    }
+    let mut shows = Shows {
+        facts,
+        answers: FxHashMap::default(),
+    };
+    shows.visit_program(program);
+    shows.answers
 }
 
 fn clone(options: &TransformOptions) -> TransformOptions {
