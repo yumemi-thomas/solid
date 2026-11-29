@@ -326,10 +326,12 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                     .position(|temp| temp.as_ref().is_some_and(|temp| &temp.name == name))
                     .expect("a groupable temp is hoisted");
                 first_slot.get_or_insert(slot);
-                match self.temps[slot].take().map(|temp| temp.init) {
-                    Some(Init::Attribute(attribute)) => members.push(attribute),
-                    _ => unreachable!("only attribute thunks group"),
-                }
+                members.push(
+                    self.temps[slot]
+                        .take()
+                        .expect("a groupable temp is hoisted once")
+                        .init,
+                );
             }
             let name = self.names.fresh("_g$");
             self.request("ssrGroup");
@@ -391,8 +393,9 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         let (attributes, link_claim) = attrs::plan(element)?;
         // A link-claim anchor's link attributes, as its link hole reads them.
         let mut links = link_claim.then(Vec::new);
+        let mut content = attrs::Content::default();
         for attribute in &attributes {
-            attrs::append(self, tag, attribute, parts, links.as_mut())?;
+            attrs::append(self, tag, attribute, parts, links.as_mut(), &mut content)?;
         }
         if let Some(entries) = links {
             attrs::link_claim(self, element.span, entries, parts);
@@ -401,11 +404,22 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         if solid_html::is_void_element(tag) {
             return Ok(());
         }
-        // HTML's `<script>` and `<style>` are raw text: their children are not escaped.
-        let raw = matches!(tag, "script" | "style") && !element.flags.foreign_raw_text;
+        // HTML's `<script>` and `<style>` are raw text, and `innerHTML` is markup: their children
+        // are not escaped.
+        let raw =
+            (matches!(tag, "script" | "style") && !element.flags.foreign_raw_text) || content.raw;
         // Hydratable output boxes each hole of an element with several children in markers.
         let markers = self.emitter.options.hydratable && element.flags.several_children;
-        self.children(element, parts, raw, markers, select)?;
+        if element.children_source == solid_plan::ChildrenSource::Jsx {
+            self.children(element, parts, raw, markers, select)?;
+        }
+        // Without JSX children (a `children` attribute the DOM renders counts as none), the last
+        // child property is the content.
+        let jsx_children = element.flags.has_jsx_children
+            && element.children_source == solid_plan::ChildrenSource::Jsx;
+        if !jsx_children && let Some(property) = content.last {
+            self.child_property(property, parts, raw)?;
+        }
         parts.push_str("</");
         parts.push_str(tag);
         parts.push_str(">");
@@ -430,9 +444,6 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 parts.push_str("<!--/-->");
             }
         };
-        if element.children_source != solid_plan::ChildrenSource::Jsx {
-            return Err(Unsupported::new(element.span, "SSR children attribute").into());
-        }
         for child in &element.children {
             match child {
                 PlanNode::Text { value: text, .. } => parts.push_str(text),
@@ -508,6 +519,77 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         Ok(())
     }
 
+    /// The last child property as the content (Babel's pseudo child): a value known at compile
+    /// time written into the markup (`innerHTML`'s opaque to `validate`), any other value a hole,
+    /// a `textContent` one groupable. Hydratable output writes a `textContent` as
+    /// `value || " "`, which a text node needs a character of.
+    fn child_property(
+        &mut self,
+        property: attrs::ChildProperty<'p>,
+        parts: &mut Parts,
+        raw: bool,
+    ) -> Result<(), Refusal> {
+        use attrs::{ChildKey, ChildPropertyValue};
+        use solid_plan::Confident;
+        let text_node = self.emitter.options.hydratable && property.key == ChildKey::TextContent;
+        let text = match property.value {
+            ChildPropertyValue::Text(text) => text,
+            ChildPropertyValue::Folded(Confident::Str(text)) => text.as_str(),
+            ChildPropertyValue::Folded(Confident::Num(number)) => {
+                let text = if text_node && (*number == 0.0 || number.is_nan()) {
+                    " ".to_owned()
+                } else {
+                    solid_semantic::static_value::format_number(*number)
+                };
+                parts.push_str(&text);
+                return Ok(());
+            }
+            ChildPropertyValue::Folded(Confident::Bool(_)) => {
+                return Err(Unsupported::new(SPAN, "SSR boolean child property").into());
+            }
+            ChildPropertyValue::Hole(insert) => {
+                // `value || " "` would be a condition of its own.
+                if text_node && matches!(insert.hole, Hole::Condition(_)) {
+                    return Err(Unsupported::new(insert.span, "SSR hydratable textContent").into());
+                }
+                let value = match (&insert.value, text_node) {
+                    (PlanExpr::Source(value), true) => ChildValue::TextNode(*value),
+                    (PlanExpr::Source(value), false) => ChildValue::Source(*value),
+                    (PlanExpr::Folded(_) | PlanExpr::Synth(_) | PlanExpr::Show(_), _) => {
+                        unreachable!("a child property's value comes from source")
+                    }
+                };
+                // `value || " "` is a logical expression: with `wrapConditionals`, Babel's
+                // `transformCondition` imports the memo, then leaves it as it is.
+                if text_node
+                    && insert.kind == InsertKind::Dynamic
+                    && self.emitter.options.wrap_conditionals
+                {
+                    self.request_memo();
+                }
+                // Only a `children` attribute renders nodes the client allocates ids for.
+                let scope = property.key == ChildKey::Children;
+                let init = self.child_with(insert, value, raw, scope);
+                let group = property.key == ChildKey::TextContent;
+                self.hoist(parts, insert.span, init, group, false);
+                return Ok(());
+            }
+        };
+        let text = if text_node && text.is_empty() {
+            " "
+        } else {
+            text
+        };
+        if property.key == ChildKey::InnerHtml {
+            parts.push_opaque(text);
+        } else if raw {
+            parts.push_str(text);
+        } else {
+            parts.push_str(&solid_html::escape_text_value(text));
+        }
+        Ok(())
+    }
+
     /// A child hole's value: behind a thunk when it reads something reactive (no callee
     /// unwrap), its tests memoized for a condition, escaped unless the text is raw, in
     /// `_$scope(...)` when hydratable output reserves its ids.
@@ -517,10 +599,23 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             PlanExpr::Show(ternary) => ChildValue::Show(ternary),
             PlanExpr::Folded(_) | PlanExpr::Synth(_) => unreachable!("holes come from source"),
         };
+        self.child_with(insert, value, raw, true)
+    }
+
+    /// `child` for `value`; `may_scope` when the hole can reserve hydration ids at all.
+    fn child_with(
+        &mut self,
+        insert: &'p Insert,
+        value: ChildValue<'p>,
+        raw: bool,
+        may_scope: bool,
+    ) -> Init<'p> {
         let dynamic = insert.kind == InsertKind::Dynamic;
         // Babel's `canChildSlotAllocateIds`: a hole that renders nodes later reserves its ids.
-        let scope =
-            self.emitter.options.hydratable && insert.renders_nodes && (dynamic || insert.function);
+        let scope = may_scope
+            && self.emitter.options.hydratable
+            && insert.renders_nodes
+            && (dynamic || insert.function);
         if scope {
             self.request("scope");
         }
@@ -567,6 +662,6 @@ fn has_attribute(element: &Element, name: &str) -> bool {
         AttrSlot::Inline { name: key, .. }
         | AttrSlot::Write { name: key, .. }
         | AttrSlot::Event { name: key, .. } => key == name,
-        AttrSlot::Ref(_) => false,
+        AttrSlot::Ref(_) | AttrSlot::Children(_) => false,
     })
 }

@@ -41,9 +41,12 @@ impl solid_html::NamedAttribute for Planned<'_> {
         let (literal, null) = match &self.value {
             Value::Bare | Value::Text(_) | Value::Folded(_) => (true, false),
             Value::Runtime(AttrSlot::Write { null, .. }) => (*null, *null),
-            Value::Runtime(AttrSlot::Event { .. } | AttrSlot::Ref(_) | AttrSlot::Inline { .. }) => {
-                (false, false)
-            }
+            Value::Runtime(
+                AttrSlot::Event { .. }
+                | AttrSlot::Ref(_)
+                | AttrSlot::Inline { .. }
+                | AttrSlot::Children(_),
+            ) => (false, false),
         };
         solid_html::Literal { literal, null }
     }
@@ -72,6 +75,15 @@ pub(crate) fn plan(element: &Element) -> Result<(Vec<Planned<'_>>, bool), Refusa
                 (name.as_str(), *span, Value::Runtime(slot))
             }
             AttrSlot::Ref(shape) => ("ref", shape.span, Value::Runtime(slot)),
+            AttrSlot::Children(children) => (
+                "children",
+                children.span,
+                match &children.folded {
+                    Some(InlineValue::Text(text)) => Value::Text(text),
+                    Some(InlineValue::Folded(folded)) => Value::Folded(folded),
+                    Some(InlineValue::Bare) | None => Value::Runtime(slot),
+                },
+            ),
         };
         let key = if key == "$key" { "_key" } else { key };
         attributes.push(Planned {
@@ -86,6 +98,54 @@ pub(crate) fn plan(element: &Element) -> Result<(Vec<Planned<'_>>, bool), Refusa
     solid_html::dedupe(&mut attributes);
     let link_claim = element.tag == "a" && is_link_claim_candidate(&attributes);
     Ok((attributes, link_claim))
+}
+
+/// What an element's child properties (`innerHTML`, `textContent`, `innerText`, `children`)
+/// make of its content (Babel's SSR `transformAttributes`): the last one with a value is the
+/// content when the element has no JSX children, and any `innerHTML` leaves the children
+/// unescaped.
+#[derive(Default)]
+pub(crate) struct Content<'p> {
+    pub(crate) last: Option<ChildProperty<'p>>,
+    pub(crate) raw: bool,
+}
+
+/// A child property with a value.
+pub(crate) struct ChildProperty<'p> {
+    pub(crate) key: ChildKey,
+    pub(crate) value: ChildPropertyValue<'p>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChildKey {
+    InnerHtml,
+    TextContent,
+    InnerText,
+    Children,
+}
+
+pub(crate) enum ChildPropertyValue<'p> {
+    Text(&'p str),
+    Folded(&'p Confident),
+    /// Written at runtime: the value planned as a child.
+    Hole(&'p solid_plan::Insert),
+}
+
+impl<'p> Content<'p> {
+    fn record(&mut self, tag: &str, key: &str, value: ChildPropertyValue<'p>) {
+        let key = match key {
+            "innerHTML" => ChildKey::InnerHtml,
+            "textContent" => ChildKey::TextContent,
+            "innerText" => ChildKey::InnerText,
+            _ => ChildKey::Children,
+        };
+        // A void element has no content; its `children` is dropped.
+        if key == ChildKey::Children && solid_html::is_void_element(tag) {
+            return;
+        }
+        self.raw |= key == ChildKey::InnerHtml;
+        self.last = Some(ChildProperty { key, value });
+    }
 }
 
 /// Whether the attribute is one a link claim reads.
@@ -142,6 +202,7 @@ pub(crate) fn append<'p>(
     attribute: &Planned<'p>,
     parts: &mut Parts,
     mut links: Option<&mut Vec<(String, LinkEntry, bool)>>,
+    content: &mut Content<'p>,
 ) -> Result<(), Refusal> {
     let key = attribute.key.as_str();
     // A candidate anchor's link attribute is recorded for its hole: a static one as the string
@@ -164,8 +225,9 @@ pub(crate) fn append<'p>(
         }
         // A `prop:` value or a child property takes the runtime branch even when static.
         Value::Text(_) | Value::Folded(_) if reserved => {}
-        Value::Text(_) | Value::Folded(_) if child => {
-            return Err(Unsupported::new(attribute.span, "SSR child property").into());
+        Value::Text(text) if child => content.record(tag, key, ChildPropertyValue::Text(text)),
+        Value::Folded(folded) if child => {
+            content.record(tag, key, ChildPropertyValue::Folded(folded));
         }
         Value::Text(_) | Value::Folded(_) if key == "$ServerOnly" => {}
         Value::Text(text) => {
@@ -203,8 +265,18 @@ pub(crate) fn append<'p>(
             lowering.declare(name, Init::Ref(*value));
         }
         Value::Runtime(AttrSlot::Write { .. }) if reserved => {}
-        Value::Runtime(AttrSlot::Write { span, .. }) if child => {
-            return Err(Unsupported::new(*span, "SSR child property").into());
+        Value::Runtime(AttrSlot::Write { child: planned, .. }) if child => {
+            let insert = planned
+                .as_deref()
+                .expect("a child property is planned as a child");
+            content.record(tag, key, ChildPropertyValue::Hole(insert));
+        }
+        Value::Runtime(AttrSlot::Children(children)) => {
+            let insert = children
+                .child
+                .as_ref()
+                .expect("planned as a child when not folded");
+            content.record(tag, key, ChildPropertyValue::Hole(insert));
         }
         Value::Runtime(AttrSlot::Write {
             value,

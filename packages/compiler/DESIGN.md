@@ -319,8 +319,14 @@ ref or handler value (legacy reads the `_self$` it wrote there as a binding).
 
 **Children from attributes** (as built): without a spread, the last `children` attribute of
 an element with no JSX children (a later `textContent` resets it; void elements keep none) is
-planned as its one child (`ChildrenSource::ChildrenAttribute`) and never written. A textarea's
-literal default value, which legacy moves into its content the same way, is still refused.
+planned as its one child (`ChildrenSource::ChildrenAttribute`) and never written. That is the
+DOM's rule; the server renders the last child property instead, so the plan also keeps every
+`children` attribute with a value in `attrs`, in order (`AttrSlot::Children`: the value folded as
+an attribute's, else planned as a child), and plans the value of each runtime `innerHTML`,
+`textContent` and `innerText` as a child too (`AttrSlot::Write::child`: its condition, whether it
+renders nodes, whether it is a function). The DOM emitter skips `AttrSlot::Children`. A
+textarea's literal default value, which legacy moves into its content the same way, is still
+refused.
 
 **Removed 1.x attributes** (as built: `classList`, `on:`, `oncapture:`, `attr:`, `bool:`,
 `use:` on native elements) are not refusals: an element records the first of its own
@@ -475,6 +481,22 @@ takes its `_v$`, and escaped unless the element's text is raw. A component `ref`
 an expression (`ref`, `ref="x"`) is a prop as written in the plan (`PropEntry::is_literal_ref`):
 SSR passes it, the DOM's ref protocol drops it.
 
+Child properties (`innerHTML`, `textContent`, `innerText`, `children`) follow Babel's SSR
+`transformAttributes` on the planned attributes (deduplicated, so each is its last occurrence):
+any `innerHTML` with a value leaves the element's children unescaped, and without JSX children
+(a whitespace text counts, a `children` attribute the DOM promotes does not) the last one with a
+value is the content, after the JSX children's place: a `children` on a void element is dropped,
+a bare one is nothing. A value known at compile time is written into the markup (escaped unless
+the text is raw; `innerHTML`'s opaque to `validate`; a number as written), any other is a hole
+whose `_v$` comes last: a thunk when it reads something reactive, its tests memoized for a
+condition, escaped unless raw, in `_$scope(...)` only for `children`, and a `textContent` one
+groupable with the attribute thunks beside it (a group member that is not a thunk is inlined as
+it is, Babel's `unwrapExpressionArrow`). Hydratable output writes a `textContent` as
+`value || " "` (`ChildValue::TextNode`, folded for a literal), importing the memo when it is
+dynamic under `wrapConditionals` (Babel's `transformCondition` meets the `||`). Refused: a
+boolean value, and a hydratable `textContent` whose value is a condition (the `||` would be
+transformed as one).
+
 A link-claim anchor (Babel's `isLinkClaimCandidate` on the planned attributes) gets one hole
 after its attributes: `_$ssrLinkClaim(_lk$N)` when its link attributes (`href`, `target`, `rel`,
 `download`, `link`, `aria-current`) are static, their object registered once per set of entries
@@ -558,9 +580,8 @@ component, a fragment or a root lowered in place beside it writes (`jsx_beside`)
 a bare element beside it writes in place (`elements_beside`, checked by the root that writes it).
 Also refused: a nested template of one part with temps (a ref) where escaping may leave it,
 which legacy writes as its name and drops the temps; one dynamic component child wrapped without
-a memo helper, whose getter takes the body of any call with a function first argument; child
-properties and the `children` attribute, textarea values, bound selects and options outside
-them; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
+a memo helper, whose getter takes the body of any call with a function first argument;
+textarea values, bound selects and options outside them; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
 with a binding named `Array`.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in

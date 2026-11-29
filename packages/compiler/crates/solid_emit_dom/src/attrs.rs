@@ -121,6 +121,8 @@ impl DomEmitter<'_> {
                     (name, *span, value, *marked)
                 }
                 AttrSlot::Event { name, span, .. } => (name, *span, PlanValue::Slot(slot), false),
+                // Content, which the DOM renders from the element's children.
+                AttrSlot::Children(_) => continue,
                 AttrSlot::Ref(shape) => {
                     plans.push(PlannedAttribute {
                         key: "ref".to_owned(),
@@ -481,8 +483,8 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 }));
                 return Ok(());
             }
-            PlanValue::Slot(AttrSlot::Inline { .. }) => {
-                unreachable!("inline slots plan as values")
+            PlanValue::Slot(AttrSlot::Inline { .. } | AttrSlot::Children(_)) => {
+                unreachable!("inline slots plan as values, children attributes not at all")
             }
             PlanValue::Slot(AttrSlot::Write {
                 value,

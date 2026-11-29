@@ -537,7 +537,7 @@ fn folded_answers(
                                 }
                             }
                         }
-                        AttrSlot::Event { .. } | AttrSlot::Ref(_) => {}
+                        AttrSlot::Event { .. } | AttrSlot::Ref(_) | AttrSlot::Children(_) => {}
                     }
                 }
                 stack.extend(element.children.iter());

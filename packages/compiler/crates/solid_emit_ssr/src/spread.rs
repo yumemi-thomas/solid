@@ -50,6 +50,7 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                 AttrSlot::Ref(_)
                 | AttrSlot::Inline { .. }
                 | AttrSlot::Write { .. }
+                | AttrSlot::Children(_)
                 | AttrSlot::Event { .. } => None,
             })
             .collect();

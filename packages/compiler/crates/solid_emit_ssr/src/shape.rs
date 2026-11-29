@@ -77,15 +77,26 @@ fn template(layout: &TemplateLayout<'_>) -> Shape {
     }
 }
 
-fn init(init: &Init<'_>) -> Out {
-    match init {
+fn init(temp: &Init<'_>) -> Out {
+    match temp {
         Init::Child { value, form, .. } => child(*value, form),
         Init::Attribute(attribute) => Out::returning(attribute_value(attribute)),
         Init::Ref(value) => Out::source(*value),
         Init::HydrationKey => Out::none(),
-        Init::Group(members) => {
-            Out::concise(Out::Seq(members.iter().map(attribute_value).collect()))
-        }
+        Init::Group(members) => Out::concise(Out::Seq(
+            members
+                .iter()
+                .map(|member| match member {
+                    Init::Attribute(attribute) => attribute_value(attribute),
+                    member @ Init::Child { .. } => unwrapped(init(member)),
+                    Init::HydrationKey
+                    | Init::Ref(_)
+                    | Init::Group(_)
+                    | Init::Component { .. }
+                    | Init::Spread(_) => unreachable!("only attribute thunks and text holes group"),
+                })
+                .collect(),
+        )),
         Init::Component { layout, .. } => component(layout),
         Init::Spread(layout) => spread(layout),
     }
@@ -150,9 +161,33 @@ fn spread(layout: &SpreadLayout<'_>) -> Out {
     Out::Seq(items)
 }
 
+/// `build::unwrapped`: a thunk's body, anything else as it is.
+fn unwrapped(out: Out) -> Out {
+    match out {
+        Out::Function(Body::Expression(body)) => *body,
+        Out::Function(Body::Statements(mut statements))
+            if matches!(statements.as_slice(), [Stmt::Return(_)]) =>
+        {
+            let Some(Stmt::Return(value)) = statements.pop() else {
+                unreachable!("matched above");
+            };
+            value
+        }
+        out
+        @ (Out::Source(..) | Out::Clone(..) | Out::Function(_) | Out::Root(_) | Out::Seq(_)) => out,
+    }
+}
+
 /// `child_form` on a child hole's value.
 fn child(value: ChildValue<'_>, form: &ChildForm<'_>) -> Out {
     match (value, form) {
+        (ChildValue::TextNode(value), ChildForm::Raw) => Out::Seq(vec![Out::source(value)]),
+        (ChildValue::TextNode(value), ChildForm::Thunk) => {
+            Out::returning(Out::Seq(vec![Out::source(value)]))
+        }
+        (ChildValue::TextNode(_), ChildForm::Condition { .. }) => {
+            unreachable!("refused in the layout")
+        }
         (ChildValue::Source(value), ChildForm::Raw) => Out::source(value),
         (ChildValue::Source(value), ChildForm::Thunk) => Out::returning(Out::source(value)),
         (ChildValue::Source(value), ChildForm::Condition { condition, memo }) => {

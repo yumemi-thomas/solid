@@ -416,9 +416,9 @@ fn build_template<'a>(
 }
 
 /// A temp's value; `span` is its template's.
-pub(crate) fn init<'a>(cx: &mut Cx<'_, 'a>, init: &Init<'_>, span: Span) -> Expression<'a> {
+pub(crate) fn init<'a>(cx: &mut Cx<'_, 'a>, temp: &Init<'_>, span: Span) -> Expression<'a> {
     let ast = cx.ast;
-    match init {
+    match temp {
         Init::Child {
             value,
             span,
@@ -429,6 +429,17 @@ pub(crate) fn init<'a>(cx: &mut Cx<'_, 'a>, init: &Init<'_>, span: Span) -> Expr
             let value = match value {
                 ChildValue::Source(value) => cx.sources.take(*value),
                 ChildValue::Show(ternary) => show_ternary(cx, ternary),
+                ChildValue::TextNode(value) => {
+                    let value = cx.sources.take(*value);
+                    let space = string(ast, *span, " ");
+                    Expression::new_logical_expression(
+                        *span,
+                        value,
+                        LogicalOperator::Or,
+                        space,
+                        ast,
+                    )
+                }
             };
             let mut value = child_form(cx, *span, value, form);
             if *escape {
@@ -446,12 +457,18 @@ pub(crate) fn init<'a>(cx: &mut Cx<'_, 'a>, init: &Init<'_>, span: Span) -> Expr
         }
         Init::Ref(value) => cx.sources.take(*value),
         Init::Group(members) => {
-            let bodies = ArenaVec::from_iter_in(
-                members
-                    .iter()
-                    .map(|attribute| ArrayExpressionElement::from(attribute_value(cx, attribute))),
-                ast,
-            );
+            let mut bodies = ArenaVec::with_capacity_in(members.len(), ast);
+            for member in members {
+                bodies.push(ArrayExpressionElement::from(match member {
+                    Init::Attribute(attribute) => attribute_value(cx, attribute),
+                    member @ Init::Child { .. } => unwrapped(ast, init(cx, member, span)),
+                    Init::HydrationKey
+                    | Init::Ref(_)
+                    | Init::Group(_)
+                    | Init::Component { .. }
+                    | Init::Spread(_) => unreachable!("only attribute thunks and text holes group"),
+                }));
+            }
             let array = Expression::new_array_expression(SPAN, bodies, ast);
             let mut arguments = ArenaVec::with_capacity_in(2, ast);
             arguments.push(Argument::from(thunk_of(ast, SPAN, array)));
@@ -472,6 +489,28 @@ pub(crate) fn init<'a>(cx: &mut Cx<'_, 'a>, init: &Init<'_>, span: Span) -> Expr
             value
         }
     }
+}
+
+/// Babel's `unwrapExpressionArrow`: the body of an arrow without parameters that is an
+/// expression or one `return` of a value, anything else as it is.
+// Matches on oxc's nodes fall back for every other shape; the lint is for plan enums.
+#[allow(clippy::wildcard_enum_match_arm)]
+fn unwrapped<'a>(ast: &AstBuilder<'a>, value: Expression<'a>) -> Expression<'a> {
+    let Expression::ArrowFunctionExpression(mut arrow) = value else {
+        return value;
+    };
+    if arrow.params.items.is_empty() {
+        if let Some(body) = arrow.get_expression_mut() {
+            return body.take_in(ast);
+        }
+        if let Some(body) = arrow.get_function_body_mut()
+            && let [Statement::ReturnStatement(ret)] = body.statements.as_mut_slice()
+            && let Some(argument) = &mut ret.argument
+        {
+            return argument.take_in(ast);
+        }
+    }
+    Expression::ArrowFunctionExpression(arrow)
 }
 
 /// A child hole's value as its form writes it.

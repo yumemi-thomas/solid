@@ -298,8 +298,9 @@ pub enum Init<'p> {
     Attribute(Attribute<'p>),
     /// `_ref$ = value`: a native ref, evaluated and dropped.
     Ref(ExprRef),
-    /// `_$ssrGroup(() => [...], n)`: a run of attribute thunks, their bodies inlined.
-    Group(Vec<Attribute<'p>>),
+    /// `_$ssrGroup(() => [...], n)`: a run of attribute thunks and `textContent` holes, their
+    /// bodies inlined (a member that is not a thunk as it is).
+    Group(Vec<Init<'p>>),
     /// A component child: its call, escaped unless the element's text is raw.
     Component {
         layout: Box<ComponentLayout<'p>>,
@@ -315,6 +316,8 @@ pub enum ChildValue<'p> {
     Source(ExprRef),
     /// A lowered `<Show>`: `when ? consequent : fallback`.
     Show(&'p ShowTernary),
+    /// A hydratable `textContent`: `value || " "`, which a text node needs a character of.
+    TextNode(ExprRef),
 }
 
 /// How a child hole's value is written.

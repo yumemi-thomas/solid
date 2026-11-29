@@ -318,7 +318,14 @@ pub enum AttrSlot {
         object: Option<Box<ObjectValue>>,
         /// A `class` array of string literals ending in an object literal (`["a", { b: c }]`).
         class_array: Option<Box<ClassArray>>,
+        /// For a child property (`innerHTML`, `textContent`, `innerText`), the value planned as
+        /// a child: a mode may render it as the element's content.
+        child: Option<Box<Insert>>,
     },
+    /// A `children` attribute with a value, on an element without a spread: content, not an
+    /// attribute. The DOM renders the one [`ChildrenSource::ChildrenAttribute`] promotes; a
+    /// mode whose last child property is the content reads every one here, in order.
+    Children(Box<ChildrenAttribute>),
     Event {
         name: String,
         handler: Handler,
@@ -326,6 +333,17 @@ pub enum AttrSlot {
         span: Span,
     },
     Ref(RefShape),
+}
+
+/// A `children` attribute's value, as an attribute's (folded) and as a child's.
+#[derive(Debug)]
+pub struct ChildrenAttribute {
+    pub span: Span,
+    /// The value known at compile time: a string (entities decoded), or an expression folded as
+    /// an attribute's is.
+    pub folded: Option<InlineValue>,
+    /// The expression planned as a child (`span` the attribute's), when it does not fold.
+    pub child: Option<Insert>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

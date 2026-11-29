@@ -23,11 +23,11 @@ use solid_syntax::Module;
 use crate::confident::{ConfidentValue, evaluate_confident};
 use crate::text::{decode_jsx_attribute_entities, trim_jsx_text};
 use crate::{
-    AttrSlot, BoundHandler, ChildrenSource, ClassArray, Condition, Confident, Element,
-    ElementFlags, ExprRef, Fold, Handler, Hole, InlineValue, Insert, InsertKind, ObjectKey,
-    ObjectProperty, ObjectValue, PlanExpr, PlanNode, PlanOptions, Plans, RefKind, RefShape,
-    RemovedAttribute, Root, RootKey, RootSite, Spread, SpreadEntry, SpreadForm, SpreadValue,
-    Unsupported, WriteKind,
+    AttrSlot, BoundHandler, ChildrenAttribute, ChildrenSource, ClassArray, Condition, Confident,
+    Element, ElementFlags, ExprRef, Fold, Handler, Hole, InlineValue, Insert, InsertKind,
+    ObjectKey, ObjectProperty, ObjectValue, PlanExpr, PlanNode, PlanOptions, Plans, RefKind,
+    RefShape, RemovedAttribute, Root, RootKey, RootSite, Spread, SpreadEntry, SpreadForm,
+    SpreadValue, Unsupported, WriteKind,
 };
 
 /// The plans of every JSX root of `module`, or the first construct outside what is implemented.
@@ -471,17 +471,34 @@ impl Builder<'_, '_> {
             // resets it) is the child of an element without JSX children; it is never written.
             if spread.is_none() && matches!(&attribute.name, JSXAttributeName::Identifier(_)) {
                 if name == "children" {
-                    match &attribute.value {
-                        Some(JSXAttributeValue::ExpressionContainer(container))
-                            if container.expression.as_expression().is_some() =>
-                        {
+                    let span = attribute.span;
+                    let (folded, child) = match &attribute.value {
+                        Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                            let Some(expression) = container.expression.as_expression() else {
+                                continue;
+                            };
                             children_attribute = Some(attribute);
+                            match self.fold(expression)? {
+                                Some((folded, _)) => (Some(InlineValue::Folded(folded)), None),
+                                None => (None, Some(self.child_value(expression, span)?)),
+                            }
                         }
-                        Some(JSXAttributeValue::StringLiteral(_)) => {
+                        Some(JSXAttributeValue::StringLiteral(literal)) => {
                             children_attribute = Some(attribute);
+                            let text = literal
+                                .value
+                                .as_str()
+                                .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                            let text = decode_jsx_attribute_entities(text);
+                            (Some(InlineValue::Text(text)), None)
                         }
-                        _ => {}
-                    }
+                        _ => continue,
+                    };
+                    attrs.push(AttrSlot::Children(Box::new(ChildrenAttribute {
+                        span,
+                        folded,
+                        child,
+                    })));
                     continue;
                 }
                 if name == "textContent" {
@@ -567,7 +584,17 @@ impl Builder<'_, '_> {
                             Some((ExprRef(expression.node_id()), literal)),
                         ),
                         None => {
-                            attrs.push(self.runtime_attribute(name, expression, span)?);
+                            let mut slot = self.runtime_attribute(name, expression, span)?;
+                            if let AttrSlot::Write { name, child, .. } = &mut slot
+                                && matches!(attribute.name, JSXAttributeName::Identifier(_))
+                                && matches!(
+                                    name.as_str(),
+                                    "innerHTML" | "textContent" | "innerText"
+                                )
+                            {
+                                *child = Some(Box::new(self.child_value(expression, span)?));
+                            }
+                            attrs.push(slot);
                             continue;
                         }
                     }
@@ -839,6 +866,36 @@ impl Builder<'_, '_> {
         })
     }
 
+    /// A child property's value as a child hole (`span` the attribute's), its fold left to the
+    /// attribute's.
+    fn child_value(&self, expression: &Expression<'_>, span: Span) -> Result<Insert, Unsupported> {
+        let dynamic = self.dynamic(expression)?.is_dynamic(false, true);
+        let hole = if !dynamic {
+            Hole::Raw
+        } else if self.options.wrap_conditionals && is_condition_shape(expression) {
+            Hole::Condition(self.condition(expression)?)
+        } else {
+            Hole::Thunk
+        };
+        Ok(Insert {
+            value: PlanExpr::Source(ExprRef(expression.node_id())),
+            kind: if dynamic {
+                InsertKind::Dynamic
+            } else {
+                InsertKind::Once
+            },
+            span,
+            folded: None,
+            literal: false,
+            follows_expression: false,
+            spread: false,
+            function: is_function_shaped(expression),
+            bare_function: false,
+            renders_nodes: renders_nodes(expression),
+            hole,
+        })
+    }
+
     /// Babel's `transformCondition` decisions for a conditional or logical hole.
     pub(crate) fn condition(&self, expression: &Expression<'_>) -> Result<Condition, Unsupported> {
         match expression {
@@ -1049,6 +1106,7 @@ impl Builder<'_, '_> {
             called_function: is_called_function(expression),
             object,
             class_array,
+            child: None,
         })
     }
 
@@ -1331,7 +1389,7 @@ fn folds_textarea_value(attrs: &[AttrSlot]) -> bool {
             AttrSlot::Inline { name, .. }
             | AttrSlot::Write { name, .. }
             | AttrSlot::Event { name, .. } => name == key,
-            AttrSlot::Ref(_) => false,
+            AttrSlot::Ref(_) | AttrSlot::Children(_) => false,
         })
     };
     let inline = |slot: Option<&AttrSlot>| matches!(slot, Some(AttrSlot::Inline { .. }));
