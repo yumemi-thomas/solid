@@ -70,12 +70,14 @@ impl DomEmitter<'_> {
     /// The DOM attribute planning: `$key` and (on namespace roots) `xmlns` dropped, the
     /// special case for stateful properties, dedupe, then Babel's style and class passes:
     /// wrapping styles when `inlineStyles` is off, merging static styles, splitting style
-    /// objects, class arrays and class objects, and combining the classes left.
+    /// objects, class arrays and class objects, and combining the classes left. Also returns
+    /// a textarea's literal default value, moved into its content: the markup that replaces
+    /// its children.
     fn plan_attributes<'p>(
         &self,
         element: &'p Element,
         skip_xmlns: bool,
-    ) -> Result<Vec<PlannedAttribute<'p>>, Refusal> {
+    ) -> Result<(Vec<PlannedAttribute<'p>>, Option<String>), Refusal> {
         let mut plans = Vec::with_capacity(element.attrs.len());
         for slot in &element.attrs {
             let (name, span, value, marked) = match slot {
@@ -149,10 +151,10 @@ impl DomEmitter<'_> {
                 marked,
             });
         }
-        // A literal textarea value becomes its content, which is unsupported.
-        if solid_html::special_case_properties(&element.tag, &mut plans, false).is_some() {
-            return Err(Unsupported::new(element.span, "textarea value").into());
-        }
+        let content = match solid_html::special_case_properties(&element.tag, &mut plans, false) {
+            Some(index) => Some(textarea_content(element, &plans.remove(index))?),
+            None => None,
+        };
         solid_html::dedupe(&mut plans);
         let styled = plans.iter().any(|plan| plan.key == "style");
         if styled && !self.options.inline_styles {
@@ -167,7 +169,7 @@ impl DomEmitter<'_> {
             split_class_list(&mut plans);
             combine_class_attributes(&mut plans, element.span)?;
         }
-        Ok(plans)
+        Ok((plans, content))
     }
 
     fn disposition(&self, plan: &PlannedAttribute<'_>, tag: &str) -> Disposition {
@@ -212,26 +214,27 @@ impl DomEmitter<'_> {
         }
     }
 
-    /// The attributes of an element inlined into its parent's template; `false` when one is
-    /// written at runtime (the element then needs its own reference).
+    /// The attributes of an element inlined into its parent's template, and a textarea's
+    /// content from its default value; `None` when one is written at runtime (the element then
+    /// needs its own reference).
     pub(crate) fn static_attributes(
         &self,
         element: &Element,
         html: &mut String,
-    ) -> Result<bool, Refusal> {
-        let plans = self.plan_attributes(element, false)?;
+    ) -> Result<Option<Option<String>>, Refusal> {
+        let (plans, content) = self.plan_attributes(element, false)?;
         let mut pending = Vec::with_capacity(plans.len());
         for plan in &plans {
             match self.disposition(plan, &element.tag) {
                 Disposition::Skip => {}
                 Disposition::Inline(value) => pending.push((&plan.key, value)),
-                Disposition::Runtime => return Ok(false),
+                Disposition::Runtime => return Ok(None),
             }
         }
         for (key, value) in pending {
             self.append_inline(html, key, value);
         }
-        Ok(true)
+        Ok(Some(content))
     }
 
     /// Babel's `setAttr`: how one write compiles.
@@ -330,20 +333,21 @@ impl DomEmitter<'_> {
 impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
     /// The attributes of an element with its own reference: the template's, then its runtime
     /// writes in legacy's order (event handlers, last first; writes; refs; the element claim).
-    /// Returns whether a dynamic `textContent` needs a placeholder text node.
+    /// Returns whether a dynamic `textContent` needs a placeholder text node, and a textarea's
+    /// content from its default value.
     pub(crate) fn element_attributes(
         &mut self,
         element: &'p Element,
         element_id: &str,
         skip_xmlns: bool,
         html: &mut String,
-    ) -> Result<bool, Refusal> {
+    ) -> Result<(bool, Option<String>), Refusal> {
         let emitter = self.emitter;
         if let Some(spread) = &element.spread {
             self.spread(element, spread, element_id);
-            return Ok(false);
+            return Ok((false, None));
         }
-        let plans = emitter.plan_attributes(element, skip_xmlns)?;
+        let (plans, content) = emitter.plan_attributes(element, skip_xmlns)?;
         let slots_before = self.effect_slots.len();
         let mut writes = Vec::new();
         let mut events = Vec::new();
@@ -384,7 +388,7 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
             }
         }
         self.operations.extend(operations);
-        Ok(placeholder)
+        Ok((placeholder, content))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -903,6 +907,38 @@ impl solid_html::NamedAttribute for PlannedAttribute<'_> {
         };
         solid_html::Literal { literal, null }
     }
+}
+
+/// The markup of a textarea's literal default value, which Babel makes its one child (a string
+/// as JSX text: escaped, then trimmed as JSX text; a number or string folded as a static
+/// expression), dropping the children it has. Refused: children that are not text (their holes
+/// and roots would be dropped), a `children` attribute it would promote, and a bare or boolean
+/// value (a `{true}` child is a hole).
+fn textarea_content(element: &Element, value: &PlannedAttribute<'_>) -> Result<String, Refusal> {
+    let text_only = element
+        .children
+        .iter()
+        .all(|child| matches!(child, solid_plan::PlanNode::Text { .. }));
+    if !text_only || element.children_source != solid_plan::ChildrenSource::Jsx {
+        return Err(Unsupported::new(element.span, "textarea value and children").into());
+    }
+    Ok(match &value.value {
+        PlanValue::Literal(text) => {
+            escape_text(&solid_plan::text::trim_jsx_text(&escape_text_value(text)))
+        }
+        PlanValue::Folded(Confident::Str(text), ..) => escape_text_value(text),
+        PlanValue::Folded(Confident::Num(number), ..) => {
+            escape_text_value(&solid_semantic::static_value::format_number(*number))
+        }
+        PlanValue::None
+        | PlanValue::Folded(Confident::Bool(_), ..)
+        | PlanValue::Slot(_)
+        | PlanValue::Object { .. }
+        | PlanValue::Part { .. }
+        | PlanValue::NoInline(_) => {
+            return Err(Unsupported::new(element.span, "textarea value").into());
+        }
+    })
 }
 
 /// `inlineStyles: false`: every `style` value is wrapped in an arrow called in place, so the

@@ -597,7 +597,7 @@ fn precheck_refuses_only_what_the_builder_refuses() {
 
 /// The DOM precheck only refuses what the DOM emitter refuses: every module it rejects either
 /// has no plan or plans a native textarea whose default value is an attribute known at compile
-/// time, which the emitter refuses wherever it is laid out.
+/// time (bare or a boolean as written), which the emitter refuses wherever it is laid out.
 #[test]
 fn dom_precheck_refuses_only_what_the_emitter_refuses() {
     use solid_plan::{AttrSlot, ComponentChild, FragmentChild, PlanNode};
@@ -662,12 +662,13 @@ fn dom_precheck_refuses_only_what_the_emitter_refuses() {
         if let Ok(plans) = solid_plan::build(&module, &facts, &options) {
             assert!(
                 plans.roots.values().any(|root| textarea(&root.node)),
-                "the DOM precheck refused {:?}, which plans no literal textarea value",
+                "the DOM precheck refused {:?}, which plans no boolean textarea value",
                 input.path
             );
         }
     }
-    assert!(refused > 2, "only {refused} refused");
+    // `dom-textarea-boolean.tsx`.
+    assert!(refused > 0, "only {refused} refused");
 }
 
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their
