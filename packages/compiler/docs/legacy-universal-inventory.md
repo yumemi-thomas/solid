@@ -797,3 +797,8 @@ static-value checks to `--facts` (§6).
     universal mode skips it in the transform walk; the statement's deferred walk lowers it
     after the bare ones, or the list's when it was split off before a bare root's setup. The
     plan fact keeps such a module off the fast path.
+- **Host routing:** `generate: "universal"` goes through the rebuild under
+  `SOLID_COMPILER_PIPELINE=new|both` (`src/rebuilt.rs`, since slice 0), with legacy as the
+  fallback and the default; `dynamic` falls back (`generate mode`). Under `both` with
+  `SOLID_CORPUS_BOTH=1`, the corpus ledger holds (0 moved; `jsx/universal` 3541 of 3542 calls
+  rebuilt, the other a `<Show>` callback limit the DOM shares) and so does the vitest suite.
