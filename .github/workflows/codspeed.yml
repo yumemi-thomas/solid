@@ -54,3 +54,34 @@ jobs:
         with:
           mode: simulation
           run: ${{ matrix.command }}
+
+  compiler:
+    name: Compiler benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ".nvmrc"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/compiler
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-codspeed
+
+      # The corpus benchmarks read the pinned real-world sources.
+      - name: Fetching the corpus
+        run: node packages/compiler/scripts/corpus.mjs fetch
+
+      - name: Building benchmarks
+        working-directory: packages/compiler
+        run: cargo codspeed build
+
+      - name: Run benchmarks under CodSpeed
+        uses: CodSpeedHQ/action@v4
+        with:
+          mode: simulation
+          working-directory: packages/compiler
+          run: cargo codspeed run

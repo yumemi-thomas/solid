@@ -47,6 +47,12 @@ tsrx_tape_schema = { git = "https://github.com/tsrx-org/oxc", rev = "218e90ed566
 # harness (the classification-trace tests) without a Node host. Dev-only:
 # the shipped cdylib is unaffected.
 napi = { version = "3.12", default-features = false, features = ["napi4", "noop"] }
+# The performance gate: plain divan locally, instruction counts under CodSpeed.
+divan = { package = "codspeed-divan-compat", version = "6.1.0" }
+
+[[bench]]
+name = "compile"
+harness = false
 
 [build-dependencies]
 napi-build = "2.4"

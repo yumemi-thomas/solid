@@ -48,6 +48,13 @@ jobs:
   - name: Building
     run: pnpm run build
 
+  # Real-world corpus gate: every recorded output and Babel verdict must hold
+  # (packages/compiler/corpus/README.md).
+  - name: Compiler corpus gate
+    run: |
+      node packages/compiler/scripts/corpus.mjs fetch
+      node packages/compiler/scripts/corpus.mjs run
+
   - name: Testing & Coverage
     # Coveralls only reads solid-js's lcov, so signals and web skip a second run.
     run: |
