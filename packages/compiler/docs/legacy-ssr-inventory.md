@@ -857,6 +857,14 @@ Until slice 6, `hydratable` was refused, as DOM did then.
      above: an option's hole copies its `value`/`selected` expression and its one runtime
      child, which stay in the output too; a dynamic option hole is groupable like an attribute
      thunk; a select's `value` string is passed as written (entities not decoded).
+   - Left refused after these (decided not clean): JSX the output drops (`traverse`'s
+     "JSX dropped from the output", 15 first fallbacks): accepting it in SSR mode exposes an
+     ordering difference in class property arrows (probe dom-nested-class-fields: legacy lowers
+     the roots in an arrow's expression body before a later field's component getter), which
+     needs its own traversal work; the stolen setup (legacy declares the temps where the root
+     cannot read them) and the dropped nested ref (legacy writes `_tmpl$N` and drops the temps,
+     decided by the parent's escaper after the layout), both legacy bugs that would have to be
+     reproduced; the `<Show>` callback refusals, which the DOM shares (plan-level).
    - Not taken yet, each needing more than the emitter: the child properties (`innerHTML`,
      `textContent`, `innerText`) and the `children` attribute need the plan to keep every one of
      the four with its position (SSR's last one wins, where the DOM promotes `children` alone) and
