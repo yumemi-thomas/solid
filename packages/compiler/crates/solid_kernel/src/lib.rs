@@ -1,5 +1,5 @@
-//! Documents, spans and diagnostics: the vocabulary every other crate shares. It knows nothing
-//! about Solid or about any syntax tree.
+//! Documents, spans, diagnostics and printing: the vocabulary every other crate shares. It knows
+//! nothing about Solid.
 
 pub use oxc_span::{SourceType, Span};
 
@@ -64,5 +64,25 @@ impl Diagnostics {
 
     pub fn into_vec(self) -> Vec<Diagnostic> {
         self.0
+    }
+}
+
+/// Printed code, with its source map as JSON when one was asked for.
+pub struct Printed {
+    pub code: String,
+    pub map: Option<String>,
+}
+
+/// Prints a program once. `source_map_path` names the source in the map; `None` prints no map.
+pub fn print(program: &oxc_ast::ast::Program<'_>, source_map_path: Option<&str>) -> Printed {
+    let build = oxc_codegen::Codegen::new()
+        .with_options(oxc_codegen::CodegenOptions {
+            source_map_path: source_map_path.map(std::path::PathBuf::from),
+            ..oxc_codegen::CodegenOptions::default()
+        })
+        .build(program);
+    Printed {
+        code: build.code,
+        map: build.map.map(|map| map.to_json_string()),
     }
 }

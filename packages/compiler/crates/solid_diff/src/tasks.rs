@@ -5,10 +5,36 @@
 
 use solid_legacy::{
     TransformDirectivesOptions, TransformLazyOptions, TransformOptions, TransformRefreshOptions,
-    TransformSourceNamesOptions,
+    TransformResult, TransformSourceNamesOptions,
 };
 
 use crate::{Input, InputKind, Outcome, dom_renderer, either_bool, either_name, source_names_all};
+
+type Export<O, R> = fn(String, Option<O>) -> napi::Result<R>;
+
+/// One implementation of each public export, as the napi binding exposes them.
+pub struct Exports {
+    pub transform: Export<TransformOptions, TransformResult>,
+    pub lazy: Export<TransformLazyOptions, TransformResult>,
+    pub refresh: Export<TransformRefreshOptions, TransformResult>,
+    pub directives: Export<TransformDirectivesOptions, solid_legacy::TransformDirectivesResult>,
+    pub source_names: Export<TransformSourceNamesOptions, TransformResult>,
+}
+
+/// Today's compiler.
+pub const LEGACY: Exports = Exports {
+    transform: solid_legacy::transform,
+    lazy: solid_legacy::transform_lazy,
+    refresh: solid_legacy::transform_refresh,
+    directives: solid_legacy::transform_directives,
+    source_names: solid_legacy::transform_source_names,
+};
+
+/// The rebuild: ported exports from the rebuilt pipeline, the rest still legacy.
+pub const REBUILT: Exports = Exports {
+    lazy: |code, options| solidjs_compiler::rebuilt::transform_lazy(&code, options.as_ref()),
+    ..LEGACY
+};
 
 pub enum TaskKind {
     /// `transform()`; the function adjusts the options after `filename` is set.
@@ -37,7 +63,8 @@ impl Task {
     pub fn applies_to(&self, input: &Input) -> bool {
         match &self.kind {
             TaskKind::Transform(_) | TaskKind::ViteChain { .. } => input.kind != InputKind::Script,
-            TaskKind::Lazy { .. } | TaskKind::Refresh(_) => input.kind == InputKind::Jsx,
+            TaskKind::Lazy { .. } => true,
+            TaskKind::Refresh(_) => input.kind == InputKind::Jsx,
             TaskKind::Directives(_) => input.mentions("use server"),
             TaskKind::SourceNames { .. } => input.kind != InputKind::Tsrx,
             TaskKind::TsrxProjection => input.kind == InputKind::Tsrx,
@@ -316,7 +343,7 @@ fn filename(input: &Input) -> Option<String> {
     Some(input.filename.clone())
 }
 
-pub(crate) fn run_legacy(task: &Task, input: &Input) -> Outcome {
+pub(crate) fn run(exports: &Exports, task: &Task, input: &Input) -> Outcome {
     let code = input.source.clone();
     match &task.kind {
         TaskKind::Transform(adjust) => {
@@ -325,9 +352,9 @@ pub(crate) fn run_legacy(task: &Task, input: &Input) -> Outcome {
                 ..Default::default()
             };
             adjust(&mut options);
-            outcome_of(solid_legacy::transform(code, Some(options)))
+            outcome_of((exports.transform)(code, Some(options)))
         }
-        TaskKind::Lazy { source_map } => outcome_of(solid_legacy::transform_lazy(
+        TaskKind::Lazy { source_map } => outcome_of((exports.lazy)(
             code,
             Some(TransformLazyOptions {
                 filename: filename(input),
@@ -341,7 +368,7 @@ pub(crate) fn run_legacy(task: &Task, input: &Input) -> Outcome {
                 ..Default::default()
             };
             adjust(&mut options);
-            outcome_of(solid_legacy::transform_refresh(code, Some(options)))
+            outcome_of((exports.refresh)(code, Some(options)))
         }
         TaskKind::Directives(adjust) => {
             let mut options = TransformDirectivesOptions {
@@ -350,7 +377,7 @@ pub(crate) fn run_legacy(task: &Task, input: &Input) -> Outcome {
                 ..Default::default()
             };
             adjust(&mut options);
-            match solid_legacy::transform_directives(code, Some(options)) {
+            match (exports.directives)(code, Some(options)) {
                 Ok(out) => {
                     let functions: Vec<String> = out
                         .functions
@@ -370,7 +397,7 @@ pub(crate) fn run_legacy(task: &Task, input: &Input) -> Outcome {
                 },
             }
         }
-        TaskKind::SourceNames { source_map } => outcome_of(solid_legacy::transform_source_names(
+        TaskKind::SourceNames { source_map } => outcome_of((exports.source_names)(
             code,
             Some(TransformSourceNamesOptions {
                 filename: filename(input),
@@ -398,13 +425,13 @@ pub(crate) fn run_legacy(task: &Task, input: &Input) -> Outcome {
                 },
             }
         }
-        TaskKind::ViteChain { ssr } => vite_chain(input, *ssr),
+        TaskKind::ViteChain { ssr } => vite_chain(exports, input, *ssr),
     }
 }
 
-fn vite_chain(input: &Input, ssr: bool) -> Outcome {
+fn vite_chain(exports: &Exports, input: &Input, ssr: bool) -> Outcome {
     let mut maps = Vec::new();
-    let lazy = solid_legacy::transform_lazy(
+    let lazy = (exports.lazy)(
         input.source.clone(),
         Some(TransformLazyOptions {
             filename: filename(input),
@@ -423,7 +450,7 @@ fn vite_chain(input: &Input, ssr: bool) -> Outcome {
     maps.push(lazy.map.unwrap_or_default());
     let mut code = lazy.code;
     if !ssr {
-        let refresh = solid_legacy::transform_refresh(
+        let refresh = (exports.refresh)(
             code,
             Some(TransformRefreshOptions {
                 filename: filename(input),
@@ -447,7 +474,7 @@ fn vite_chain(input: &Input, ssr: bool) -> Outcome {
         maps.push(refresh.map.unwrap_or_default());
         code = refresh.code;
     }
-    let jsx = solid_legacy::transform(
+    let jsx = (exports.transform)(
         code,
         Some(TransformOptions {
             filename: filename(input),

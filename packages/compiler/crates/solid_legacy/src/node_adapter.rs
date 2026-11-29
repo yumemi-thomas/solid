@@ -59,8 +59,7 @@ pub struct TsrxTypecheckProjectionResult {
 
 /// Experimental host-independent TSRX projection for typechecking tools.
 #[cfg(feature = "tsrx")]
-#[napi]
-pub fn project_tsrx_for_typecheck(
+pub fn project_tsrx_for_typecheck_node(
     code: String,
     options: Option<ProjectTsrxForTypecheckOptions>,
 ) -> Result<TsrxTypecheckProjectionResult> {
@@ -171,7 +170,6 @@ fn utf16_offsets(source: &str, byte_offsets: &[u32]) -> Result<Vec<u32>> {
 /// The `"use server"` directive pass — a second, independent transform over
 /// the same parse infrastructure as the JSX pass. Applies to plain
 /// `.js`/`.ts` modules as well as JSX/TSX.
-#[napi]
 pub fn transform_directives(
     code: String,
     options: Option<TransformDirectivesOptions>,
@@ -184,7 +182,6 @@ pub fn transform_directives(
 /// `lazy(() => import("..."))` and `lazyModule(() => import("..."))` calls
 /// for the bundler plugin to resolve. Ported from vite-plugin-solid's
 /// `lazy-module-url` Babel plugin.
-#[napi]
 pub fn transform_lazy(
     code: String,
     options: Option<TransformLazyOptions>,
@@ -195,7 +192,6 @@ pub fn transform_lazy(
 /// The solid-refresh HMR pass — wraps components in `$$component(...)`
 /// registrations targeting the frozen solid-refresh runtime ABI. Ported from
 /// the `solid-refresh` Babel plugin (jsx: false mode).
-#[napi]
 pub fn transform_refresh(
     code: String,
     options: Option<TransformRefreshOptions>,
@@ -208,7 +204,6 @@ pub fn transform_refresh(
 /// (`createSignal(0, { name: "count" })`), prefixed with the enclosing
 /// non-component function (`createCounter.count`). Plain JavaScript, so it
 /// applies to `.js`/`.ts` modules as well as JSX/TSX.
-#[napi]
 pub fn transform_source_names(
     code: String,
     options: Option<TransformSourceNamesOptions>,
@@ -216,7 +211,6 @@ pub fn transform_source_names(
     crate::source_names::transform_source_names(code, options)
 }
 
-#[napi]
 pub fn transform(code: String, options: Option<TransformOptions>) -> Result<TransformResult> {
     let options = options.unwrap_or_default();
     let validation_error = if !supported_generate(options.generate.as_deref()) {
@@ -469,7 +463,7 @@ mod tests {
     #[test]
     fn typecheck_projection_converts_all_embedded_offsets_in_one_utf16_pass() {
         let source = "const marker = \"🚀\"; export const C = () => <><style>.a{}</style><script>ok</script></>;";
-        let output = project_tsrx_for_typecheck(
+        let output = project_tsrx_for_typecheck_node(
             source.into(),
             Some(ProjectTsrxForTypecheckOptions {
                 filename: Some("offsets.tsrx".into()),

@@ -7,8 +7,10 @@ use oxc_semantic::{Scoping, SemanticBuilder};
 use solid_syntax::Module;
 
 pub mod jsx;
+pub mod lazy;
 
 pub use jsx::{Dynamic, JsxFacts};
+pub use lazy::{LazySite, LazySites};
 
 /// Which facts a caller needs. Analysis computes only these (and what they depend on).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,6 +19,7 @@ pub struct Needs(u8);
 impl Needs {
     pub const SCOPING: Self = Self(1);
     pub const JSX: Self = Self(2);
+    pub const LAZY: Self = Self(4);
 
     pub fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
@@ -46,6 +49,7 @@ impl Default for Options<'_> {
 pub struct Facts {
     pub scoping: Scoping,
     jsx: Option<JsxFacts>,
+    lazy: Option<LazySites>,
 }
 
 impl Facts {
@@ -53,6 +57,12 @@ impl Facts {
         self.jsx
             .as_ref()
             .expect("analysis was not asked for Needs::JSX")
+    }
+
+    pub fn lazy(&self) -> &LazySites {
+        self.lazy
+            .as_ref()
+            .expect("analysis was not asked for Needs::LAZY")
     }
 }
 
@@ -66,5 +76,8 @@ pub fn analyze(module: &Module<'_>, needs: Needs, options: &Options<'_>) -> Fact
     let jsx = needs
         .contains(Needs::JSX)
         .then(|| jsx::analyze(module, &scoping, options));
-    Facts { scoping, jsx }
+    let lazy = needs
+        .contains(Needs::LAZY)
+        .then(|| lazy::analyze(&module.program, &scoping));
+    Facts { scoping, jsx, lazy }
 }

@@ -7,13 +7,13 @@
 //! solid-diff --dump <task> <path>                                    # print one outcome
 //! ```
 //!
-//! Exits 1 when anything differs. Until a rebuilt export exists, the in-process comparison runs
-//! legacy against itself, which checks that the harness is deterministic.
+//! Exits 1 when anything differs. The in-process comparison runs every task through legacy and
+//! through the rebuild (ported exports rebuilt, the others legacy).
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-use solid_diff::{Compiler, Legacy, all_tasks, compare, inputs, snapshot};
+use solid_diff::{Compiler, Legacy, Rebuilt, all_tasks, compare, inputs, snapshot};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -161,7 +161,7 @@ fn main() -> ExitCode {
     }
 
     let started = std::time::Instant::now();
-    let report = compare(&Legacy, &Legacy, &inputs, &tasks, threads);
+    let report = compare(&Legacy, &Rebuilt, &inputs, &tasks, threads);
     println!(
         "{} inputs × {} tasks: {} comparisons ({} agreed errors), {} differences in {:.1}s",
         report.inputs,

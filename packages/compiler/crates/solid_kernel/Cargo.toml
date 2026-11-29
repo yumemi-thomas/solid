@@ -4,7 +4,9 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
-description = "Documents, spans and diagnostics. Knows nothing about Solid."
+description = "Documents, spans, diagnostics and printing. Knows nothing about Solid."
 
 [dependencies]
+oxc_ast.workspace = true
+oxc_codegen.workspace = true
 oxc_span.workspace = true

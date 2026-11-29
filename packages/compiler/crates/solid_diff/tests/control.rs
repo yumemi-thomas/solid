@@ -93,3 +93,26 @@ fn every_task_applies_to_some_input() {
         );
     }
 }
+
+/// The rebuilt `lazy` export is exercised: it rewrites real inputs, and agrees with legacy on them.
+#[test]
+fn rebuilt_lazy_rewrites_real_inputs() {
+    let inputs = solid_diff::inputs::discover();
+    let task = all_tasks().into_iter().find(|t| t.name == "lazy").unwrap();
+    let rewritten: Vec<_> = inputs
+        .iter()
+        .filter(|input| task.applies_to(input))
+        .filter(|input| solid_diff::Rebuilt.run(&task, input).code != input.source)
+        .collect();
+    assert!(
+        rewritten.len() >= 15,
+        "only {} inputs rewritten",
+        rewritten.len()
+    );
+    for input in rewritten {
+        assert_eq!(
+            solid_diff::Rebuilt.run(&task, input),
+            Legacy.run(&task, input)
+        );
+    }
+}

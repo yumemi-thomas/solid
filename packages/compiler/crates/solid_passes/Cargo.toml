@@ -1,0 +1,19 @@
+[package]
+name = "solid_passes"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "Whole-file passes. Each reads facts computed on the untouched tree and changes the tree."
+
+[dependencies]
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
+oxc_span.workspace = true
+oxc_str.workspace = true
+oxc_syntax.workspace = true
+rustc-hash.workspace = true
+solid_kernel.workspace = true
+solid_semantic.workspace = true
+solid_syntax.workspace = true

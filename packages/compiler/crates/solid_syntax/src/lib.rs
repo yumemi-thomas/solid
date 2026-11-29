@@ -78,12 +78,26 @@ pub fn source_type(path: &str) -> Result<SourceType, Diagnostic> {
     })
 }
 
+/// The dialect for the passes that run before or beside the JSX transform: an unknown extension
+/// (`.tsrx` included) reads as TSX instead of failing.
+pub fn lenient_source_type(path: &str) -> SourceType {
+    SourceType::from_path(path).unwrap_or_else(|_| SourceType::tsx())
+}
+
 /// Parses a TSX/JSX/JS/TS document. Parentheses are not kept as nodes.
 pub fn parse<'a>(
     allocator: &'a Allocator,
     document: &Document<'a>,
 ) -> Result<Module<'a>, Diagnostic> {
-    let source_type = source_type(document.path)?;
+    parse_as(allocator, document, source_type(document.path)?)
+}
+
+/// Parses with an explicit dialect.
+pub fn parse_as<'a>(
+    allocator: &'a Allocator,
+    document: &Document<'a>,
+    source_type: SourceType,
+) -> Result<Module<'a>, Diagnostic> {
     let parsed = Parser::new(allocator, document.source, source_type)
         .with_options(ParseOptions {
             preserve_parens: false,
