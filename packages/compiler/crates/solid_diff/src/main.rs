@@ -69,9 +69,9 @@ fn main() -> ExitCode {
             .unwrap_or_default();
         let input = solid_diff::Input {
             path: path.clone().into(),
+            kind: solid_diff::InputKind::of(&filename),
             filename,
             source,
-            kind: solid_diff::InputKind::Jsx,
         };
         let mut failed = false;
         let mut first = true;

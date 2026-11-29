@@ -23,6 +23,19 @@ pub struct Output {
     pub diagnostics: Vec<Diagnostic>,
     /// What `transformDirectives` extracted; empty for the other entry points.
     pub server_functions: ServerFunctions,
+    /// A TSRX module's scoped styles; `None` for every other input. Nothing sets it yet: the
+    /// rebuild refuses TSRX.
+    pub css: Option<Stylesheet>,
+}
+
+/// The scoped CSS a TSRX module extracts from its `<style>` elements. A TSRX module without one
+/// still has a stylesheet, with empty `css` and no `hash`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stylesheet {
+    /// Every stylesheet of the module, joined.
+    pub css: String,
+    /// The scope classes, joined with spaces; `None` without a `<style>`.
+    pub hash: Option<String>,
 }
 
 impl Output {
@@ -33,6 +46,7 @@ impl Output {
             map: None,
             diagnostics: Vec::new(),
             server_functions: ServerFunctions::default(),
+            css: None,
         }
     }
 }
@@ -83,6 +97,7 @@ fn run(source: &str, path: &str, run: Run<'_>) -> Result<Output, Diagnostic> {
             map: None,
             diagnostics: diagnostics.into_vec(),
             server_functions,
+            css: None,
         });
     }
     let printed = solid_kernel::print(&module.program, run.source_map.then_some(path));
@@ -91,6 +106,7 @@ fn run(source: &str, path: &str, run: Run<'_>) -> Result<Output, Diagnostic> {
         map: printed.map,
         diagnostics: diagnostics.into_vec(),
         server_functions,
+        css: None,
     })
 }
 
@@ -426,5 +442,6 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
         map: printed.map,
         diagnostics: diagnostics.into_vec(),
         server_functions: ServerFunctions::default(),
+        css: None,
     }))
 }

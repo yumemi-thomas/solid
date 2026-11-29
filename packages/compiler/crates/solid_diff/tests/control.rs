@@ -897,3 +897,51 @@ fn rebuilt_ssr_transform_probes() {
         Coverage::Fallback("SSR setup a function body takes")
     );
 }
+
+/// The `.tsrx` probes are TSRX inputs: they get `tsrx-projection` and neither `refresh` nor
+/// `source-names`, the rebuilt `transform` refuses every one of them, and legacy's outcome on
+/// each is either an error or a stylesheet (empty without a `<style>`), so the harness compares
+/// `css` and `css_hash` for TSRX.
+#[test]
+fn tsrx_probes_are_tsrx_and_refused() {
+    use solid_diff::{Coverage, rebuild_coverage};
+    let inputs = solid_diff::inputs::discover();
+    let probes: Vec<_> = inputs
+        .iter()
+        .filter(|input| input.path.components().any(|c| c.as_os_str() == "probes"))
+        .filter(|input| input.filename.ends_with(".tsrx"))
+        .collect();
+    assert!(probes.len() >= 35, "only {} TSRX probes", probes.len());
+    let tasks = all_tasks();
+    let (mut errors, mut styled) = (0, 0);
+    for probe in &probes {
+        assert_eq!(probe.kind, InputKind::Tsrx, "{}", probe.filename);
+        for task in &tasks {
+            let applies = task.applies_to(probe);
+            if task.name == "tsrx-projection" || task.name.starts_with("jsx/") {
+                assert!(applies, "{} skips {}", task.name, probe.filename);
+            }
+            if task.name.starts_with("refresh/") || task.name.starts_with("source-names") {
+                assert!(!applies, "{} runs on {}", task.name, probe.filename);
+            }
+            if task.name == "jsx/dom" || task.name == "jsx/ssr" {
+                assert_eq!(
+                    rebuild_coverage(task, probe),
+                    Some(Coverage::Fallback("TSRX syntax")),
+                    "{} on {}",
+                    task.name,
+                    probe.filename
+                );
+            }
+        }
+        let dom = tasks.iter().find(|task| task.name == "jsx/dom").unwrap();
+        let legacy = Legacy.run(dom, probe);
+        match (&legacy.error, &legacy.css) {
+            (Some(_), _) => errors += 1,
+            (None, Some(_)) => styled += usize::from(legacy.css_hash.is_some()),
+            (None, None) => panic!("{}: a TSRX output without css", probe.filename),
+        }
+    }
+    assert!(errors >= 12, "only {errors} TSRX error probes");
+    assert!(styled >= 9, "only {styled} TSRX probes with a scoped style");
+}
