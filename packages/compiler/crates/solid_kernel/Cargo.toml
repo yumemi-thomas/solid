@@ -1,0 +1,10 @@
+[package]
+name = "solid_kernel"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "Documents, spans and diagnostics. Knows nothing about Solid."
+
+[dependencies]
+oxc_span.workspace = true

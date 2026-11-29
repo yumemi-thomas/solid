@@ -1,0 +1,108 @@
+//! Parsing: turns a document into the tree every later crate reads.
+//!
+//! This is the only crate that reads source bytes. Questions that need the text around a node,
+//! such as "is this expression preceded by a `/*@static*/` comment", are answered here.
+
+use oxc_allocator::Allocator;
+use oxc_ast::ast::{Comment, Program};
+use oxc_parser::{ParseOptions, Parser};
+use oxc_span::{SourceType, Span};
+use oxc_syntax::{identifier::is_white_space, line_terminator::is_line_terminator};
+use solid_kernel::{Diagnostic, Document};
+
+/// A parsed module. The tree is never changed while facts are computed from it.
+pub struct Module<'a> {
+    pub program: Program<'a>,
+    pub source_type: SourceType,
+    source: &'a str,
+}
+
+impl<'a> Module<'a> {
+    pub fn source(&self) -> &'a str {
+        self.source
+    }
+
+    pub fn comments(&self) -> &[Comment] {
+        &self.program.comments
+    }
+
+    /// Whether the comments right before `position` start with `marker`: the run of comments
+    /// separated only by whitespace and `(`, ending at `position`, whose first comment's text
+    /// (delimiters and surrounding whitespace removed) equals `marker`.
+    pub fn is_marked(&self, position: u32, marker: &str) -> bool {
+        let comments = self.comments();
+        let mut index = comments.partition_point(|comment| comment.span.end <= position);
+        let mut boundary = position;
+        let mut first = None;
+        while index > 0 {
+            let comment = &comments[index - 1];
+            if !self.gap_is_trivia(comment.span.end, boundary) {
+                break;
+            }
+            first = Some(comment.span);
+            boundary = comment.span.start;
+            index -= 1;
+        }
+        first.is_some_and(|span| comment_text(self.source, span) == marker)
+    }
+
+    fn gap_is_trivia(&self, start: u32, end: u32) -> bool {
+        self.source[start as usize..end as usize]
+            .chars()
+            .all(|c| c == '(' || is_js_whitespace(c))
+    }
+}
+
+/// The text of a comment without its delimiters and without surrounding whitespace.
+fn comment_text(source: &str, span: Span) -> &str {
+    let raw = &source[span.start as usize..span.end as usize];
+    let body = raw
+        .strip_prefix("/*")
+        .and_then(|rest| rest.strip_suffix("*/"))
+        .or_else(|| raw.strip_prefix("//"))
+        .unwrap_or(raw);
+    body.trim_matches(is_js_whitespace)
+}
+
+fn is_js_whitespace(c: char) -> bool {
+    is_white_space(c) || is_line_terminator(c)
+}
+
+/// The dialect a file name selects; TSX when there is none.
+pub fn source_type(path: &str) -> Result<SourceType, Diagnostic> {
+    if path.is_empty() {
+        return Ok(SourceType::tsx());
+    }
+    SourceType::from_path(path).map_err(|error| {
+        Diagnostic::error("solid/configuration", Span::default(), error.to_string())
+    })
+}
+
+/// Parses a TSX/JSX/JS/TS document. Parentheses are not kept as nodes.
+pub fn parse<'a>(
+    allocator: &'a Allocator,
+    document: &Document<'a>,
+) -> Result<Module<'a>, Diagnostic> {
+    let source_type = source_type(document.path)?;
+    let parsed = Parser::new(allocator, document.source, source_type)
+        .with_options(ParseOptions {
+            preserve_parens: false,
+            ..ParseOptions::default()
+        })
+        .parse();
+    // Oxc reports TS 18007 for parenthesized sequences in JSX containers, which the compiler
+    // accepts; every other diagnostic is a real error.
+    if let Some(error) = parsed
+        .diagnostics
+        .iter()
+        .map(ToString::to_string)
+        .find(|message| !message.contains("JSX expressions may not use the comma operator"))
+    {
+        return Err(Diagnostic::error("solid/parse", Span::default(), error));
+    }
+    Ok(Module {
+        program: parsed.program,
+        source_type,
+        source: document.source,
+    })
+}

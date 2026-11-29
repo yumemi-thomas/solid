@@ -1,0 +1,20 @@
+[package]
+name = "solid_semantic"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+description = "Facts about the untouched tree: scopes and JSX classification, in side tables keyed by NodeId."
+
+[dependencies]
+oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
+oxc_semantic.workspace = true
+oxc_span.workspace = true
+oxc_syntax.workspace = true
+rustc-hash.workspace = true
+solid_syntax.workspace = true
+
+[dev-dependencies]
+oxc_allocator.workspace = true
+solid_kernel.workspace = true
