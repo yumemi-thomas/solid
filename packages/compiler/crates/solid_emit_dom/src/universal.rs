@@ -18,7 +18,7 @@
 //! (`insert` with its anchor, conditions memoized on the lowered branches), and the roots nested
 //! in it: lowered through the traversal's `Inline` hook where legacy lowers them in the middle of
 //! their element, by the deferred walk elsewhere ([`shape`] describes where they end up).
-//! Refused: `children` attributes and `<Show>` holes.
+//! Refused: `children` attributes.
 
 use oxc_allocator::Vec as ArenaVec;
 use oxc_ast::ast::{
@@ -751,17 +751,25 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
     /// A hole as `insert` receives it: as written, behind a thunk, a zero-argument call's
     /// callee, or a condition with its outermost test hoisted into a `_c$` memo (named now).
     fn hole(&mut self, insert: &'p Insert) -> Result<InsertCall<'p>, Refusal> {
+        // Legacy lowers the roots in a hole before it wraps it: a lowered `<Show>`'s ternary
+        // in order, its consequent a root of its own.
         let value = match &insert.value {
-            PlanExpr::Source(value) => HoleValue::Source(*value),
+            PlanExpr::Source(value) => {
+                self.walk_inline(*value)?;
+                HoleValue::Source(*value)
+            }
             PlanExpr::Show(ternary) => {
-                return Err(Unsupported::new(ternary.span, "universal Show hole").into());
+                self.walk_inline(ternary.when)?;
+                if let Some(body) = ternary.body {
+                    self.lower_inline(body)?;
+                }
+                if let Some(fallback) = ternary.fallback {
+                    self.walk_inline(fallback)?;
+                }
+                HoleValue::Show(ternary)
             }
             PlanExpr::Folded(_) | PlanExpr::Synth(_) => unreachable!("holes come from source"),
         };
-        // Legacy lowers the roots in a hole before it wraps it.
-        if let HoleValue::Source(value) = value {
-            self.walk_inline(value)?;
-        }
         self.request("insert");
         let shape = match &insert.hole {
             solid_plan::Hole::Raw => crate::Shape::Raw,
@@ -813,6 +821,14 @@ impl Lowering<'_, '_, '_, '_, '_, '_> {
     fn walk_inline(&mut self, value: ExprRef) -> Result<(), Refusal> {
         match self.inline.as_deref_mut() {
             Some(inline) => inline.walk(self.cx, value, &[]),
+            None => Ok(()),
+        }
+    }
+
+    /// Lowers `key`, a root no source node holds (a `<Show>`'s consequent), now.
+    fn lower_inline(&mut self, key: solid_plan::RootKey) -> Result<(), Refusal> {
+        match self.inline.as_deref_mut() {
+            Some(inline) => inline.root(self.cx, key),
             None => Ok(()),
         }
     }

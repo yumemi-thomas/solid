@@ -745,8 +745,12 @@ live state; the shape still lists the expression, and the deferred walk finds it
 lowered inline leaves the `this` capture to its parent (legacy's `finalize_root_capture` runs for
 the outer root only). A dynamic hole whose value is a root with setup is handed on as the arrow
 that root lowered to (`Shape::LoweredCallee`, Babel's zero-argument call unwrapping of the
-lowered value, spanned like the element). Refused: a nested root's own `this` tag (legacy captures
-it when it lowers the root inline).
+lowered value, spanned like the element). A lowered `<Show>` in a native element's hole is
+visited the same way before it is wrapped: `when`, then its consequent, a root no source node
+holds, lowered in place through `Inline::root`, then `fallback`; its condition is decided on the
+branches as lowered (the plan's `show_condition` under `Branches::Lowered`: the consequent
+fragment by its lowered value, the fallback as any lowered branch). Refused: a nested root's own
+`this` tag (legacy captures it when it lowers the root inline).
 
 ## Passes
 

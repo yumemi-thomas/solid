@@ -32,7 +32,7 @@ use crate::{
 
 /// How a condition reads its branches.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Branches {
+pub(crate) enum Branches {
     /// As written: JSX counts as dynamic.
     Source,
     /// As the universal transform has them when it decides a child hole's condition: their
@@ -1171,7 +1171,7 @@ impl Builder<'_, '_> {
     }
 
     /// [`Builder::condition`], each branch read as `branches` says.
-    fn condition_on(
+    pub(crate) fn condition_on(
         &self,
         expression: &Expression<'_>,
         branches: Branches,
@@ -1244,7 +1244,7 @@ impl Builder<'_, '_> {
     }
 
     /// Whether a condition's branch reads something reactive, tags counted.
-    fn branch_dynamic(
+    pub(crate) fn branch_dynamic(
         &self,
         branch: &Expression<'_>,
         branches: Branches,
@@ -1275,8 +1275,17 @@ impl Builder<'_, '_> {
         fragment: &JSXFragment<'_>,
         marked: bool,
     ) -> Result<bool, Unsupported> {
-        let mut values = Vec::with_capacity(fragment.children.len());
-        for child in &fragment.children {
+        self.lowered_children_dynamic(&fragment.children, marked)
+    }
+
+    /// [`Builder::lowered_fragment_dynamic`] for a fragment of `children`.
+    pub(crate) fn lowered_children_dynamic(
+        &self,
+        children: &[JSXChild<'_>],
+        marked: bool,
+    ) -> Result<bool, Unsupported> {
+        let mut values = Vec::with_capacity(children.len());
+        for child in children {
             values.push(match child {
                 JSXChild::Text(text) => {
                     if trim_jsx_text(&text.value).is_empty() {

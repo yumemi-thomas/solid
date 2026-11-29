@@ -984,11 +984,13 @@ fn rebuilt_universal_transform_probes() {
         "universal-nested-inline.tsx",
         "universal-nested.tsx",
         "universal-conditions-fragments.tsx",
+        "universal-conditions-show.tsx",
+        "universal-options.tsx",
+        "universal-show.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
     for (probe, reason) in [
-        ("universal-conditions-show.tsx", "universal Show hole"),
         ("universal-this.tsx", "this as a nested root's own tag"),
         (
             "universal-conditions-deep.tsx",
@@ -998,7 +1000,6 @@ fn rebuilt_universal_transform_probes() {
             "universal-declarators.tsx",
             "JSX under TypeScript wrappers beside a bare root",
         ),
-        ("universal-options.tsx", "universal Show hole"),
         (
             "universal-children-attribute.tsx",
             "universal children attribute",

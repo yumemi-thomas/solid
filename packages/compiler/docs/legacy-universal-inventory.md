@@ -758,3 +758,14 @@ static-value checks to `--facts` (§6).
   Babel unwraps; only the spans differ from a thunk), and a spread getter returning a root
   hoists the root's setup into the getter. Refused: a nested root whose own tag spells `this`
   (§1 item 4; the plan does not know which roots legacy lowers inline).
+- **Slice 8 (as built):** a `<Show>` hole of a native element walks `when`, lowers the consequent
+  (`RootKey::ShowBody` or `ShowCallbackBody`) through `Inline::root` (the traversal's
+  `lower_key` with the parent's containers, in place), then walks `fallback`, before any `_c$`.
+  Its condition reads the branches as lowered (§7 kind 3, confirmed by `universal-show.tsx`: a
+  static-text body is not memoized): the consequent is the children's lowered fragment value
+  (a callback's element body a call, its fragment body by the same rule), the fallback any
+  lowered branch, a condition in the fallback decided the same way. A `<Show>` elsewhere (a
+  fragment's or a component's child) stays raw for the deferred walk and keeps the DOM's rule.
+  Fixed on the way: the check for a root whose value is a root as written unwrapped one-item
+  sequences in every mode, which refused a universal `<Show>` body whose one element is a bare
+  `createElement` call holding a nested root; only SSR writes such a wrapper.

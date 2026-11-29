@@ -14,7 +14,7 @@ use solid_semantic::{
     Dynamic, Fallback, JsxFacts, ShowChildren, ShowFacts, ShowForm, ShowLowering,
 };
 
-use crate::build::{Builder, is_condition_shape};
+use crate::build::{Branches, Builder, is_condition_shape};
 use crate::{
     Condition, ExprRef, Fragment, FragmentChild, Hole, Insert, InsertKind, PlanExpr, RootKey,
     ShowCallbackBody, ShowTernary, Unsupported,
@@ -314,25 +314,43 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// Babel's `transformCondition` on the ternary: the test memoized when a branch is dynamic.
+    /// Babel's `transformCondition` on the ternary: the test memoized when a branch is dynamic,
+    /// each branch read as `branches` says (the universal transform lowers a native element's
+    /// hole before it decides).
     fn show_condition(
         &self,
         element: &JSXElement<'_>,
+        lowering: &ShowLowering,
         dynamics: &ShowDynamics,
+        branches: Branches,
     ) -> Result<Condition, Unsupported> {
         let when = attribute(element, "when").expect("a lowered Show has a when");
         let fallback = attribute(element, "fallback");
         let fallback_dynamic = match fallback {
-            Some(fallback) => self.dynamic(fallback)?.is_dynamic(true, true),
+            Some(fallback) => self.branch_dynamic(fallback, branches)?,
             None => false,
         };
-        let branch_dynamic = dynamics.consequent || fallback_dynamic;
+        let consequent = match (branches, lowering.children) {
+            (Branches::Source, _) => dynamics.consequent,
+            // The consequent's fragment, as `lower_fragment` leaves it.
+            (Branches::Lowered, ShowChildren::Jsx) => {
+                self.lowered_children_dynamic(&element.children, false)?
+            }
+            (Branches::Lowered, ShowChildren::Callback) => match callback_body(element) {
+                Some(Jsx::Fragment(body)) => {
+                    self.lowered_children_dynamic(&body.children, false)?
+                }
+                Some(Jsx::Element(_)) | None => true,
+            },
+            (Branches::Lowered, ShowChildren::Empty) => false,
+        };
+        let branch_dynamic = consequent || fallback_dynamic;
         if !branch_dynamic || !self.dynamic(when)?.is_dynamic(false, false) {
             return Ok(Condition::Unchanged);
         }
         let alternate = match fallback {
             Some(fallback) if is_condition_shape(fallback) => {
-                Some(Box::new(self.condition(fallback)?))
+                Some(Box::new(self.condition_on(fallback, branches)?))
             }
             _ => None,
         };
@@ -364,7 +382,12 @@ impl Builder<'_, '_> {
         let hole = if !dynamic {
             Hole::Raw
         } else if self.options.wrap_conditionals {
-            Hole::Condition(self.show_condition(element, &dynamics)?)
+            let branches = if self.options.universal {
+                Branches::Lowered
+            } else {
+                Branches::Source
+            };
+            Hole::Condition(self.show_condition(element, lowering, &dynamics, branches)?)
         } else {
             Hole::Thunk
         };
@@ -397,7 +420,12 @@ impl Builder<'_, '_> {
         let hole = if !dynamics.ternary.is_dynamic(false, true) {
             None
         } else if self.options.wrap_conditionals {
-            Some(Hole::Condition(self.show_condition(element, &dynamics)?))
+            Some(Hole::Condition(self.show_condition(
+                element,
+                lowering,
+                &dynamics,
+                Branches::Source,
+            )?))
         } else {
             Some(Hole::Thunk)
         };

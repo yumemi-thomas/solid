@@ -190,6 +190,10 @@ pub trait Inline<L: Lower + ?Sized> {
     /// at `steps`: the roots it meets are lowered in place and the functions it enters
     /// processed, so the deferred walk later finds them done.
     fn walk(&mut self, lower: &mut L, expression: ExprRef, steps: &[Step]) -> Result<(), L::Error>;
+
+    /// Lowers `key`, a root no source node holds (a lowered `<Show>`'s consequent) among the
+    /// root's, in place now.
+    fn root(&mut self, lower: &mut L, key: RootKey) -> Result<(), L::Error>;
 }
 
 /// [`Inline`] when no root holds another: an expression of a root holds no root to lower.
@@ -197,6 +201,10 @@ struct Flat;
 
 impl<L: Lower + ?Sized> Inline<L> for Flat {
     fn walk(&mut self, _: &mut L, _: ExprRef, _: &[Step]) -> Result<(), L::Error> {
+        Ok(())
+    }
+
+    fn root(&mut self, _: &mut L, _: RootKey) -> Result<(), L::Error> {
         Ok(())
     }
 }
@@ -212,26 +220,50 @@ struct InlineWalk<'s, 'c, 'p, 'r, 'a, L: Lower> {
     own: Option<Containers<'r, 'a>>,
 }
 
-impl<L: Lower> Inline<L> for InlineWalk<'_, '_, '_, '_, '_, L> {
-    fn walk(&mut self, lower: &mut L, expression: ExprRef, steps: &[Step]) -> Result<(), L::Error> {
+impl<'p, 'r, 'a, L: Lower> InlineWalk<'_, '_, 'p, 'r, 'a, L> {
+    /// The state, and the containers the root's expressions are among.
+    fn parts(&mut self) -> (&mut State<'p, L>, &Containers<'r, 'a>) {
+        let plans = self.state.plans;
         let containers = match (self.containers, self.jsx) {
             (Some(containers), _) => containers,
-            (None, Some(jsx)) => {
-                let callbacks = &self.state.plans.show_callbacks;
-                self.own.get_or_insert_with(|| jsx.containers(callbacks))
-            }
+            (None, Some(jsx)) => self
+                .own
+                .get_or_insert_with(|| jsx.containers(&plans.show_callbacks)),
             (None, None) => unreachable!("a synthesized root is met in its parent's output"),
         };
+        (&mut *self.state, containers)
+    }
+}
+
+/// Runs `walk` as an inline walk, and returns its error.
+fn inline_walk<L: Lower>(
+    state: &mut State<'_, L>,
+    walk: impl FnOnce(&mut State<'_, L>),
+) -> Result<(), L::Error> {
+    state.inline += 1;
+    walk(state);
+    state.inline -= 1;
+    match state.error.take() {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+impl<L: Lower> Inline<L> for InlineWalk<'_, '_, '_, '_, '_, L> {
+    fn walk(&mut self, lower: &mut L, expression: ExprRef, steps: &[Step]) -> Result<(), L::Error> {
+        let (state, containers) = self.parts();
         let Some(found) = containers.resolve(expression, steps) else {
             return Err(Unsupported::new(Span::default(), "output shape mismatch").into());
         };
-        self.state.inline += 1;
-        self.state.walk_expression(lower, found, false);
-        self.state.inline -= 1;
-        match self.state.error.take() {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
+        inline_walk(state, |state| state.walk_expression(lower, found, false))
+    }
+
+    fn root(&mut self, lower: &mut L, key: RootKey) -> Result<(), L::Error> {
+        let (state, containers) = self.parts();
+        let span = state.plans.root(key).span;
+        inline_walk(state, |state| {
+            state.lower_key(lower, key, None, Some(containers), span, Placement::InPlace);
+        })
     }
 }
 
@@ -836,9 +868,10 @@ impl<'p, L: Lower> State<'p, L> {
         });
         // Legacy lowers a root that is another root's value as written (a fragment's or a
         // `<Show>` body's one child) in a later pass, out of this order (SSR's splicer would
-        // leave it raw too).
+        // leave it raw too, under the escape it writes around a value).
         let mut value = &lowered.value;
-        while let Out::Seq(items) = value
+        while self.mode == Mode::Ssr
+            && let Out::Seq(items) = value
             && let [only] = items.as_slice()
         {
             value = only;
