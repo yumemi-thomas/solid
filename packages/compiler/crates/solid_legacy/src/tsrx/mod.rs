@@ -9,12 +9,10 @@
 //! `@solidjs/babel-plugin/src/tsrx/desugar.ts` and its fixture corpus; both
 //! frontends must lower identically.
 
-mod leaf;
 mod lower;
 mod names;
 mod project;
 mod source_map;
-mod spans;
 mod style_projection;
 mod tooling;
 
@@ -75,7 +73,7 @@ fn project_error(source: &str, error: project::ProjectError) -> CompileError {
     CompileError::parse(format!("{} ({line}:{column})", error.message))
 }
 
-pub use spans::clear_generated_spans;
+pub use solid_tsrx::spans::clear_generated_spans;
 
 /// Parse compiler-projected TSX for the explicit tooling path.
 pub(crate) fn parse_projected_tsx<'a>(

@@ -713,22 +713,6 @@ impl<'a> AstBuilder<'a> {
         JSXExpressionContainer::new(span, expression, &self.inner())
     }
 
-    pub(crate) fn jsx_attribute_item_expression(
-        &self,
-        span: Span,
-        name: &str,
-        expression: Expression<'a>,
-    ) -> JSXAttributeItem<'a> {
-        JSXAttributeItem::Attribute(JSXAttribute::boxed(
-            span,
-            JSXAttributeName::Identifier(JSXIdentifier::boxed(span, self.str(name), &self.inner())),
-            Some(JSXAttributeValue::ExpressionContainer(
-                JSXExpressionContainer::boxed(span, expression.into(), &self.inner()),
-            )),
-            &self.inner(),
-        ))
-    }
-
     pub(crate) fn jsx_attribute_item_string(
         &self,
         span: Span,
@@ -747,28 +731,6 @@ impl<'a> AstBuilder<'a> {
 
     pub(crate) fn jsx_identifier(&self, span: Span, name: impl Into<Str<'a>>) -> JSXIdentifier<'a> {
         JSXIdentifier::new(span, name, &self.inner())
-    }
-
-    pub(crate) fn expression_jsx_element(
-        &self,
-        span: Span,
-        name: &str,
-        attributes: ArenaVec<'a, JSXAttributeItem<'a>>,
-        children: ArenaVec<'a, JSXChild<'a>>,
-    ) -> Expression<'a> {
-        let opening_name = JSXElementName::IdentifierReference(
-            self.alloc_identifier_reference(span, self.ident(name)),
-        );
-        let closing_name = JSXElementName::IdentifierReference(
-            self.alloc_identifier_reference(span, self.ident(name)),
-        );
-        Expression::JSXElement(JSXElement::boxed(
-            span,
-            JSXOpeningElement::boxed(span, opening_name, None, attributes, &self.inner()),
-            children,
-            Some(JSXClosingElement::boxed(span, closing_name, &self.inner())),
-            &self.inner(),
-        ))
     }
 
     pub(crate) fn jsx_child_expression(

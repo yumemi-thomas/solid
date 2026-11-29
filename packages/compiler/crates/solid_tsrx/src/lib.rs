@@ -1,12 +1,18 @@
 //! The TSRX frontend that legacy and the rebuild share: the parser engine's call and its
-//! diagnostics, the tape walker ([`tape`]) and the compiler-owned semantic IR ([`semantic`]).
+//! diagnostics, the tape walker ([`tape`]), the compiler-owned semantic IR ([`semantic`]), and
+//! the lowering of the IR and the parser's scaffold to an oxc tree ([`leaf`], [`lower`],
+//! [`spans`]; legacy adds its template and scoped-style passes).
 //!
 //! `tsrx_parser_engine` (the community oxc-tsrx project, pinned by revision) parses; its tape
 //! is revision-neutral, so no oxc types cross the boundary. Every failure is a parse error
 //! whose message legacy reports as it is: the engine's first diagnostic, or the IR's, with its
 //! `(line:column)`.
 
+mod build;
+pub mod leaf;
+pub mod lower;
 pub mod semantic;
+pub mod spans;
 pub mod tape;
 
 use tsrx_parser_engine::{
@@ -18,12 +24,32 @@ use tsrx_tape_schema::{CoordinateDomain, ParseCompleteness, RecordIndex, ValueRe
 /// A TSRX module the frontend rejects: the message as legacy reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrontendError {
+    pub kind: FrontendErrorKind,
     pub message: String,
 }
 
+/// The stage legacy files a frontend error under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrontendErrorKind {
+    /// The engine, the IR or the scaffold parse rejects the module.
+    Parse,
+    /// The lowering cannot build the tree.
+    Transform,
+}
+
 impl FrontendError {
+    /// A parse error.
     pub fn new(message: impl Into<String>) -> Self {
         Self {
+            kind: FrontendErrorKind::Parse,
+            message: message.into(),
+        }
+    }
+
+    /// A lowering error.
+    pub fn transform(message: impl Into<String>) -> Self {
+        Self {
+            kind: FrontendErrorKind::Transform,
             message: message.into(),
         }
     }

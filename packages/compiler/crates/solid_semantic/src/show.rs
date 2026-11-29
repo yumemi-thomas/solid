@@ -126,7 +126,7 @@ impl ShowFacts {
 
 pub(crate) fn analyze(
     program: &Program<'_>,
-    source: &str,
+    spelled: bool,
     scoping: &Scoping,
     module_name: &str,
     built_ins: &[&str],
@@ -141,8 +141,9 @@ pub(crate) fn analyze(
             .map(|(symbol, _)| *symbol)
             .collect(),
         imports,
-        // An unbound `<Show>` is spelled in the source.
-        builtin: built_ins.contains(&"Show") && source.contains("Show"),
+        // An unbound `<Show>` is spelled in the source (`spelled`, or the tree holds generated
+        // ones).
+        builtin: built_ins.contains(&"Show") && spelled,
         reads: std::cell::OnceCell::new(),
         context: vec![Context::Statement],
         facts: ShowFacts::default(),

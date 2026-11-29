@@ -580,6 +580,24 @@ nestedControlFlow (×2), rawContent (×2; `innerHTML`/`textContent` only, no raw
 simpleElement, switchCase (×3), tryCatchPending (×3), tryShapeMatrix, typedProps, unicodeSpans,
 runtime/dom, runtime/ssr, and lexicalTraps in the map tasks.
 
+Done, with source maps only (the user's decision above). Legacy's lowering moved instead of
+being ported: `leaf.rs` (the scaffold parse, the leaf map, the parenthesis normalizer and the
+leaf finders), `spans.rs`, and the control-flow part of `lower.rs` (`Lowerer`, the scaffold
+replacer, the code-block finalizer and the text sanitizer) now live in `solid_tsrx` as
+`leaf`, `spans` and `lower`; legacy imports them and keeps its template and style passes between
+the shared steps (its outcomes checked unchanged against a snapshot of every task). The rebuild
+runs the engine once and parses the scaffold once (the engine's own projection and oxc 0.140
+parse are internal to it); its leaf lookups are still legacy's span searches, cloned. It
+refuses: TSRX without a source map (`check` still reports the frontend's errors), any template
+site (dynamic tag, shorthand attribute, raw script, `<style>`), and Q9 conservatively (a
+built-in tag at offset 0 whose name the module binds anywhere, which also refuses the Q10
+import case). One rebuild prefilter needed the TSRX case: `lowerShow`'s "is `Show` spelled in
+the source" (`solid_semantic::show`), now also true for a TSRX tree. Coverage with a source map
+(`dom`, `ssr`, `ssr-hydratable`, `ssr/hoist-props-off`, `dynamic` source-map tasks): 43 inputs
+with templates and 15 frontend or transform errors of the 77 TSRX inputs; `universal/source-map`
+45 and 13. Not covered: 12 style probes, 3 dynamic-tag inputs, `propShorthand`,
+`tsrx-script-raw`, and the two shadowing probes.
+
 **S4: template sites.** Dynamic tags (`Dynamic`/`component`, the anchorer) and shorthand
 attributes. This unlocks `dom/dynamicTags`, `universal/dynamicTags` and `dom/propShorthand`.
 

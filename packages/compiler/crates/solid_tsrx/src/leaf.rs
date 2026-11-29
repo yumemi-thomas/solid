@@ -1,5 +1,8 @@
 //! Load ordinary JavaScript, TypeScript, and JSX leaves from the parser's
 //! legal-TSX scaffold without deserializing `FlatTape`.
+//!
+//! Moved from legacy (`solid_legacy/src/tsrx/leaf.rs`), which imports it, so that legacy and
+//! the rebuild build the same tree.
 
 use std::collections::HashMap;
 
@@ -9,24 +12,24 @@ use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_span::{GetSpan, SourceType, Span};
 use tsrx_syntax::{ControlContext, ProjectionSegment, project_for_parser, scan_for_parser};
 
-use super::semantic::AuthoredSpan;
-use crate::error::CompileError;
+use crate::FrontendError;
+use crate::semantic::AuthoredSpan;
 
 /// An Oxc program containing parser scaffolds plus all authored standard-
 /// language leaves. The scaffold is temporary; direct semantic lowering
 /// replaces it before the shared JSX transforms run.
-pub(super) struct LeafProgram<'a> {
+pub struct LeafProgram<'a> {
     pub program: Program<'a>,
-    pub(super) map: LeafMap,
+    pub map: LeafMap,
     parenthesized: HashMap<AuthoredSpan, AuthoredSpan>,
     marker_prefix: String,
     control_contexts: Vec<ControlContext>,
 }
 
 impl<'a> LeafProgram<'a> {
-    pub fn parse(allocator: &'a Allocator, source: &str) -> Result<Self, CompileError> {
+    pub fn parse(allocator: &'a Allocator, source: &str) -> Result<Self, FrontendError> {
         let overlay = scan_for_parser(source)
-            .map_err(|error| CompileError::parse(format!("TSRX scan failed: {error:?}")))?;
+            .map_err(|error| FrontendError::new(format!("TSRX scan failed: {error:?}")))?;
         let control_contexts = overlay
             .view()
             .nodes
@@ -34,10 +37,10 @@ impl<'a> LeafProgram<'a> {
             .map(|node| node.context)
             .collect();
         let projection = project_for_parser(source, &overlay)
-            .map_err(|error| CompileError::parse(format!("TSRX projection failed: {error:?}")))?;
+            .map_err(|error| FrontendError::new(format!("TSRX projection failed: {error:?}")))?;
         let marker_prefix = projection
             .parser_marker_prefix()
-            .ok_or_else(|| CompileError::parse("TSRX parser projection has no marker prefix"))?
+            .ok_or_else(|| FrontendError::new("TSRX parser projection has no marker prefix"))?
             .to_string();
         let projected = allocator.alloc_str(projection.source());
         let parsed = oxc_parser::Parser::new(allocator, projected, SourceType::tsx())
@@ -46,8 +49,13 @@ impl<'a> LeafProgram<'a> {
                 ..oxc_parser::ParseOptions::default()
             })
             .parse();
-        if let Some(error) = crate::shared::parser::first_parser_error(parsed.diagnostics) {
-            return Err(CompileError::parse(error));
+        // Oxc reports TS 18007 for parenthesized sequences in JSX containers, which the
+        // compiler accepts; every other diagnostic is a real error.
+        if let Some(error) = parsed.diagnostics.iter().find_map(|diagnostic| {
+            let message = diagnostic.to_string();
+            (!message.contains("JSX expressions may not use the comma operator")).then_some(message)
+        }) {
+            return Err(FrontendError::new(error));
         }
         let map = LeafMap::new(projection.view().segments, projected);
         let mut program = parsed.program;
@@ -169,7 +177,7 @@ struct LeafSegment {
     authored_start: u32,
 }
 
-pub(super) struct LeafMap {
+pub struct LeafMap {
     segments: Vec<LeafSegment>,
     synthetic_statement_ends: Vec<u32>,
 }
@@ -203,7 +211,7 @@ impl LeafMap {
         }
     }
 
-    fn authored_span(&self, projected: Span) -> Option<AuthoredSpan> {
+    pub fn authored_span(&self, projected: Span) -> Option<AuthoredSpan> {
         let projected = self.without_synthetic_terminator(projected);
         let mut index = self
             .segments
@@ -236,7 +244,7 @@ impl LeafMap {
         })
     }
 
-    pub(super) fn authored_extent(&self, projected: Span) -> Option<AuthoredSpan> {
+    pub fn authored_extent(&self, projected: Span) -> Option<AuthoredSpan> {
         let projected = self.without_synthetic_terminator(projected);
         let start = self.authored_endpoint(projected.start, true)?;
         let end = self.authored_endpoint(projected.end, false)?;
@@ -256,11 +264,11 @@ impl LeafMap {
         }
     }
 
-    pub(super) fn authored_start(&self, projected: Span) -> Option<u32> {
+    pub fn authored_start(&self, projected: Span) -> Option<u32> {
         self.authored_endpoint(projected.start, true)
     }
 
-    fn authored_endpoint(&self, offset: u32, start: bool) -> Option<u32> {
+    pub fn authored_endpoint(&self, offset: u32, start: bool) -> Option<u32> {
         let index = if start {
             self.segments
                 .partition_point(|segment| segment.projected.start <= offset)
@@ -432,62 +440,6 @@ mod tests {
         for comment in &program.comments {
             assert!(comment.span.source_text(source).starts_with("/*"));
             assert!(source.is_char_boundary(comment.attached_to as usize));
-        }
-    }
-
-    #[test]
-    fn preserves_codegen_comment_contract() {
-        let source = "/*! license */ export function F(items) @{ const local = /* @__PURE__ */ factory(); @for(const item of items; key(/* key */ item.id)) { <div>{local}</div> } }";
-        let allocator = Allocator::default();
-        let lowered =
-            super::super::run_compiler_frontend(&allocator, source, Some("comment.tsrx")).unwrap();
-        assert_eq!(lowered.program.comments.len(), 3);
-        let output = crate::compile(
-            source,
-            &crate::CompileOptions {
-                filename: Some("comment.tsrx".into()),
-                source_map: true,
-                ..crate::CompileOptions::default()
-            },
-        )
-        .unwrap();
-        assert!(output.code.contains("license"), "{}", output.code);
-    }
-
-    #[test]
-    fn codegen_comments_use_authored_utf8_offsets() {
-        for generate in [
-            crate::Generate::Dom,
-            crate::Generate::Ssr,
-            crate::Generate::Universal,
-        ] {
-            for value in ["🚀", "x🚀x", "é", "abcd"] {
-                let source = format!(
-                    "export function F(items, ready) @{{ @for(const item of items; key(item.id + \"{value}\")) {{ <div/> }} }}"
-                );
-                let result = std::panic::catch_unwind(|| {
-                    crate::compile(
-                        &source,
-                        &crate::CompileOptions {
-                            filename: Some("comments.tsrx".into()),
-                            generate,
-                            source_map: true,
-                            ..crate::CompileOptions::default()
-                        },
-                    )
-                });
-                let output = result
-                    .expect("codegen must not panic on authored UTF-8")
-                    .expect("valid TSRX");
-                let allocator = Allocator::default();
-                let parsed =
-                    oxc_parser::Parser::new(&allocator, &output.code, SourceType::mjs()).parse();
-                assert!(
-                    parsed.diagnostics.is_empty(),
-                    "invalid generated JS: {}",
-                    output.code
-                );
-            }
         }
     }
 

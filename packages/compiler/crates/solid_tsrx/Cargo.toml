@@ -4,11 +4,23 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
-description = "The TSRX frontend legacy and the rebuild share: the engine call and its diagnostics, the tape walker and the semantic IR."
+description = "The TSRX frontend legacy and the rebuild share: the engine call and its diagnostics, the tape walker, the semantic IR and the lowering to an oxc tree."
 
 [dependencies]
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
+oxc_parser.workspace = true
+oxc_span.workspace = true
+oxc_str.workspace = true
+oxc_syntax.workspace = true
 # `tsrx_parser_engine` (the community oxc-tsrx project, pinned by revision) is the only TSRX
 # grammar authority on the Rust side; it carries its own git-pinned oxc, and no oxc types cross
 # the boundary (the parse result is a revision-neutral FlatTape).
 tsrx_parser_engine = { git = "https://github.com/tsrx-org/oxc", rev = "218e90ed566b4b83d4a23550cb0fc0de2d10fef0" }
 tsrx_tape_schema = { git = "https://github.com/tsrx-org/oxc", rev = "218e90ed566b4b83d4a23550cb0fc0de2d10fef0" }
+# The scanner and the legal-TSX scaffold projection the lowering parses with oxc.
+tsrx_syntax = { git = "https://github.com/tsrx-org/oxc", rev = "218e90ed566b4b83d4a23550cb0fc0de2d10fef0" }
+
+[dev-dependencies]
+oxc_codegen.workspace = true

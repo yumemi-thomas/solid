@@ -189,7 +189,8 @@ pub fn analyze(module: &Module<'_>, needs: Needs, options: &Options<'_>) -> Fact
         .then(|| match options.lower_show {
             Some(module_name) => show::analyze(
                 &module.program,
-                module.source(),
+                // A TSRX tree holds `<Show>` elements the source does not spell.
+                module.is_tsrx() || module.source().contains("Show"),
                 &scoping,
                 module_name,
                 options.built_ins,

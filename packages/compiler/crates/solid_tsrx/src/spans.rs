@@ -4,6 +4,9 @@
 //! synthesizes carry empty (`start == end`) spans so the source map only
 //! anchors authored text; without source maps every span is cleared so the
 //! codegen never mistakes a stale authored offset for a real position.
+//!
+//! Moved from legacy; the rebuild compiles TSRX only with source maps, so it clears the empty
+//! spans only.
 
 use oxc_ast::ast::Program;
 use oxc_ast_visit::{VisitMut, walk_mut};

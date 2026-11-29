@@ -8,11 +8,12 @@ description = "Parses TSX/JSX into the tree every later crate reads. The only cr
 
 [features]
 # The TSRX frontend (`solid_tsrx`, shared with legacy).
-tsrx = ["dep:solid_tsrx"]
+tsrx = ["dep:oxc_ast_visit", "dep:solid_tsrx"]
 
 [dependencies]
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
+oxc_ast_visit = { workspace = true, optional = true }
 oxc_parser.workspace = true
 oxc_span.workspace = true
 oxc_syntax.workspace = true

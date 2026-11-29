@@ -8,23 +8,24 @@ use oxc_ast::ast::{
     JSXAttributeName, JSXAttributeValue, JSXChild, JSXElement, JSXElementName, Program,
     PropertyKey, PropertyKind, Statement, TemplateElementValue, VariableDeclarationKind,
 };
-use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
+use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_span::{GetSpan, Span};
 use oxc_str::JSStr;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator};
-use tsrx_syntax::ControlContext;
+
+use solid_tsrx::{
+    leaf::{LeafMap, LeafProgram},
+    lower::{
+        Replaced, check_control_count, check_supported, finalize_code_blocks, first_authored_start,
+        generated_span, jsx_element_start, jsx_fragment_start, replace_controls, sanitize_text,
+    },
+};
 
 use super::{
-    leaf::LeafProgram,
-    semantic::{
-        AuthoredSpan, CodeBlock, ControlFlow, ForLoop, IfChain, SolidTsrxModule, TemplateBlock,
-        TemplateSite, Try as SemanticTry,
-    },
+    semantic::{AuthoredSpan, SolidTsrxModule, TemplateSite},
     style_projection::{
-        RefSetup, StyleAction, StyleProjection, decode_json_string, is_callback_ref,
-        is_direct_ref_target,
+        RefSetup, StyleAction, StyleProjection, is_callback_ref, is_direct_ref_target,
     },
-    tape::Node,
 };
 use crate::style::ClassMapEntry;
 use crate::{error::CompileError, shared::ast_builder::AstBuilder};
@@ -41,11 +42,7 @@ pub(super) fn lower<'a>(
     semantic: &SolidTsrxModule<'_>,
     styles: &StyleProjection<'_>,
 ) -> Result<DirectLowered<'a>, CompileError> {
-    if !is_supported(semantic, styles) {
-        return Err(direct_invariant(
-            "semantic control-flow validation admitted an unsupported block",
-        ));
-    }
+    check_supported(semantic)?;
     let mut leaves = LeafProgram::parse(allocator, source)?;
     let Some(style_owner_setups) =
         build_style_owner_setups(allocator, AstBuilder::new(allocator), &leaves, styles)
@@ -54,16 +51,7 @@ pub(super) fn lower<'a>(
             "a scoped style ref target could not be loaded",
         ));
     };
-    let controls = semantic
-        .control_flow
-        .iter()
-        .filter(|control| !matches!(control, ControlFlow::CodeBlock(_)))
-        .collect::<Vec<_>>();
-    if leaves.control_contexts().len() != controls.len() {
-        return Err(direct_invariant(
-            "parser and semantic control-flow counts do not match",
-        ));
-    }
+    check_control_count(&leaves, semantic)?;
 
     let marker_prefix = leaves.marker_prefix().to_string();
     let mut templates = TemplateScaffoldReplacer::new(
@@ -88,79 +76,11 @@ pub(super) fn lower<'a>(
         ));
     }
 
-    let mut lowerer = Lowerer {
-        allocator,
-        ast: AstBuilder::new(allocator),
-        semantic,
-        leaves: &leaves,
-    };
-    let parenthesized_starts = leaves.parenthesized_starts();
-    let mut expression_replacements = HashMap::new();
-    let mut statement_replacements = HashMap::new();
-    for (index, (control, context)) in controls
-        .into_iter()
-        .zip(leaves.control_contexts())
-        .enumerate()
-    {
-        let expression = lowerer.control(control)?;
-        if *context == ControlContext::Statement {
-            let Some(anchor) = control_anchor(control) else {
-                return Err(direct_invariant(
-                    "a statement control-flow construct is missing its anchor",
-                ));
-            };
-            let anchor = parenthesized_starts.get(&anchor).copied().unwrap_or(anchor);
-            statement_replacements.insert(anchor, expression);
-        } else {
-            expression_replacements.insert(leaves.wrapper_name(index), expression);
-        }
-    }
-    let mut code_block_replacements = HashMap::new();
-    let mut code_block_origins = HashMap::new();
-    for control in &semantic.control_flow {
-        let ControlFlow::CodeBlock(block) = control else {
-            continue;
-        };
-        let Some(render) = block.render else {
-            return Err(direct_invariant(
-                "a code block is missing its render expression",
-            ));
-        };
-        let Some((start, _)) = render.span() else {
-            return Err(direct_invariant(
-                "a code block render expression is missing its authored span",
-            ));
-        };
-        let start = parenthesized_starts.get(&start).copied().unwrap_or(start);
-        code_block_replacements.insert(start, lowerer.code_block(block)?);
-        code_block_origins.insert(start, ast_span(block.origin.span));
-    }
-    let function_style_owners = code_block_origins
-        .iter()
-        .map(|(render, origin)| (*render, origin.start))
-        .collect();
-    leaves.rebase();
-    let mut replacer = ScaffoldReplacer {
-        ast: AstBuilder::new(allocator),
-        marker_prefix: &marker_prefix,
-        parenthesized_starts: &parenthesized_starts,
-        expression_replacements,
-        statement_replacements,
-        code_block_replacements,
-    };
-    replacer.visit_program(&mut leaves.program);
-    let mut scaffold_finder = ParserScaffoldFinder {
-        prefix: &marker_prefix,
-        found: false,
-    };
-    scaffold_finder.visit_program(&leaves.program);
-    if scaffold_finder.found {
-        return Err(direct_invariant(&format!(
-            "control-flow parser scaffolds could not be replaced; expressions {:?}, statements {:?}",
-            replacer.expression_replacements.keys().collect::<Vec<_>>(),
-            replacer.statement_replacements.keys().collect::<Vec<_>>()
-        )));
-    }
+    let Replaced {
+        mut code_blocks,
+        function_style_owners,
+        parenthesized_starts,
+    } = replace_controls(allocator, &mut leaves, semantic)?;
     let dynamic_origins = semantic
         .template_sites
         .iter()
@@ -174,27 +94,12 @@ pub(super) fn lower<'a>(
     }
     .visit_program(&mut leaves.program);
 
-    let mut code_blocks = replacer
-        .code_block_replacements
-        .keys()
-        .filter_map(|render| {
-            code_block_origins
-                .get(render)
-                .copied()
-                .map(|origin| (*render, origin))
-        })
-        .collect::<HashMap<_, _>>();
-    FunctionCodeBlockFinalizer {
-        ast: AstBuilder::new(allocator),
-        code_blocks: &mut code_blocks,
-        parenthesized_starts: &parenthesized_starts,
-    }
-    .visit_program(&mut leaves.program);
-    if !code_blocks.is_empty() {
-        return Err(direct_invariant(
-            "a function code block could not be finalized",
-        ));
-    }
+    finalize_code_blocks(
+        allocator,
+        &mut leaves.program,
+        &mut code_blocks,
+        &parenthesized_starts,
+    )?;
     let mut style_owners = StyleOwnerLowerer::new(
         AstBuilder::new(allocator),
         style_owner_setups,
@@ -208,7 +113,7 @@ pub(super) fn lower<'a>(
             style_owners.observed
         )));
     }
-    AuthoredJsxTextSanitizer { source }.visit_program(&mut leaves.program);
+    sanitize_text(&mut leaves.program, source);
     let authored = allocator.alloc_str(source);
     Ok(DirectLowered {
         program: leaves.finish(authored),
@@ -219,582 +124,6 @@ pub(super) fn lower<'a>(
 
 fn direct_invariant(message: &str) -> CompileError {
     CompileError::transform(format!("TSRX direct lowering invariant failed: {message}"))
-}
-
-fn is_supported(semantic: &SolidTsrxModule<'_>, _styles: &StyleProjection<'_>) -> bool {
-    semantic.control_flow.iter().all(|control| match control {
-        ControlFlow::If(chain) => supported_if(chain),
-        ControlFlow::Switch(switch) => switch.arms.iter().all(|arm| supported_block(arm.block())),
-        ControlFlow::For(loop_) => {
-            supported_block(&loop_.body) && loop_.empty.as_ref().is_none_or(supported_block)
-        }
-        ControlFlow::Try(try_) => {
-            supported_block(&try_.body)
-                && try_.pending.as_ref().is_none_or(supported_block)
-                && try_
-                    .catch
-                    .as_ref()
-                    .is_none_or(|catch| supported_block(&catch.body))
-        }
-        ControlFlow::CodeBlock(_) => true,
-    })
-}
-
-fn supported_if(chain: &IfChain<'_>) -> bool {
-    chain
-        .branches
-        .iter()
-        .all(|branch| supported_block(&branch.body))
-        && chain.fallback.as_ref().is_none_or(supported_block)
-}
-
-fn supported_block(block: &TemplateBlock<'_>) -> bool {
-    block.setup.is_empty() || !block.renders.is_empty()
-}
-
-struct Lowerer<'a, 's, 't> {
-    allocator: &'a Allocator,
-    ast: AstBuilder<'a>,
-    semantic: &'s SolidTsrxModule<'t>,
-    leaves: &'s LeafProgram<'a>,
-}
-
-impl<'a> Lowerer<'a, '_, '_> {
-    fn control(&mut self, control: &ControlFlow<'_>) -> Result<Expression<'a>, CompileError> {
-        match control {
-            ControlFlow::CodeBlock(block) => self.code_block(block),
-            ControlFlow::If(chain) => self.if_chain(chain),
-            ControlFlow::For(loop_) => self.for_loop(loop_),
-            ControlFlow::Switch(switch) => self.switch(switch),
-            ControlFlow::Try(try_) => self.try_expression(try_),
-        }
-    }
-
-    fn code_block(&mut self, block: &CodeBlock<'_>) -> Result<Expression<'a>, CompileError> {
-        let span = generated_span(block.origin.span);
-        let mut statements = self.ast.vec_with_capacity(block.setup.len() + 1);
-        for setup in &block.setup {
-            statements.push(self.statement(*setup)?);
-        }
-        let render = block
-            .render
-            .ok_or_else(|| direct_invariant("a code block is missing its render expression"))
-            .and_then(|render| self.render_expression(render))?;
-        statements.push(self.ast.statement_return(span, Some(render)));
-        let parameters = self.ast.formal_parameters(
-            span,
-            FormalParameterKind::ArrowFormalParameters,
-            self.ast.vec(),
-            None,
-        );
-        let body = self.ast.function_body(span, self.ast.vec(), statements);
-        let arrow = self
-            .ast
-            .expression_arrow_function(span, false, false, None, parameters, None, body);
-        Ok(self
-            .ast
-            .expression_call(span, arrow, None, self.ast.vec(), false))
-    }
-
-    fn try_expression(&mut self, try_: &SemanticTry<'_>) -> Result<Expression<'a>, CompileError> {
-        let span = generated_span(try_.origin.span);
-        let mut inner = self.block_expression(&try_.body)?.ok_or_else(|| {
-            CompileError::transform("A TSRX @try block must end with rendered output")
-        })?;
-        if let Some(pending) = try_.pending.as_ref() {
-            let mut attributes = self.ast.vec();
-            if let Some(fallback) = self.block_expression(pending)? {
-                attributes.push(
-                    self.ast
-                        .jsx_attribute_item_expression(span, "fallback", fallback),
-                );
-            }
-            let children = self.ast.vec1(self.jsx_child(span, inner));
-            inner = self
-                .ast
-                .expression_jsx_element(span, "Loading", attributes, children);
-        }
-        if let Some(catch) = try_.catch.as_ref() {
-            let mut patterns = Vec::new();
-            match &catch.binding {
-                Some(_) => {
-                    let parameter =
-                        catch.origin.tape.node_field("param").ok_or_else(|| {
-                            CompileError::transform("TSRX @catch binding is missing")
-                        })?;
-                    patterns.push(self.binding_pattern(parameter)?);
-                }
-                None => patterns.push(
-                    self.ast
-                        .binding_pattern_binding_identifier(span, self.ast.ident("_e")),
-                ),
-            }
-            if let Some(reset) = catch.reset {
-                patterns.push(self.binding_pattern(reset)?);
-            }
-            let callback_span = ast_span(catch.origin.span);
-            let callback = self.arrow_with_block(callback_span, patterns, &catch.body)?;
-            let attributes = self.ast.vec1(
-                self.ast
-                    .jsx_attribute_item_expression(span, "fallback", callback),
-            );
-            let children = self.ast.vec1(self.jsx_child(span, inner));
-            inner = self
-                .ast
-                .expression_jsx_element(span, "Errored", attributes, children);
-        }
-        Ok(inner)
-    }
-
-    fn for_loop(&mut self, loop_: &ForLoop<'_>) -> Result<Expression<'a>, CompileError> {
-        let span = generated_span(loop_.origin.span);
-        let mut attributes = self.ast.vec();
-        attributes.push(self.ast.jsx_attribute_item_expression(
-            span,
-            "each",
-            self.expression(loop_.iterable)?,
-        ));
-        let fallback = loop_
-            .empty
-            .as_ref()
-            .map(|empty| self.block_expression(empty))
-            .transpose()?
-            .flatten();
-
-        if let Some(key) = loop_.key {
-            let key_expression = self.expression(key)?;
-            let mut key_callback =
-                self.arrow_from_patterns(ast_span_of(key), &[loop_.pattern], key_expression)?;
-            if let Expression::ArrowFunctionExpression(callback) = &mut key_callback {
-                for parameter in &mut callback.params.items {
-                    GeneratedSubtreeUnspanner.visit_binding_pattern(&mut parameter.pattern);
-                }
-            }
-            attributes.push(
-                self.ast
-                    .jsx_attribute_item_expression(span, "keyed", key_callback),
-            );
-        } else if loop_.callback_mode.emits_non_keyed_intent() {
-            attributes.push(self.ast.jsx_attribute_item_expression(
-                span,
-                "keyed",
-                self.ast.expression_boolean_literal(span, false),
-            ));
-        }
-        if let Some(fallback) = fallback {
-            attributes.push(
-                self.ast
-                    .jsx_attribute_item_expression(span, "fallback", fallback),
-            );
-        }
-        let mut patterns = vec![loop_.pattern];
-        if let Some(index) = loop_.index {
-            patterns.push(index);
-        }
-        let callback_patterns = patterns
-            .iter()
-            .map(|pattern| self.binding_pattern(*pattern))
-            .collect::<Result<Vec<_>, _>>()?;
-        let callback = self.arrow_with_block(span, callback_patterns, &loop_.body)?;
-        let children = self.ast.vec1(self.ast.jsx_child_expression(span, callback));
-        Ok(self
-            .ast
-            .expression_jsx_element(span, "For", attributes, children))
-    }
-
-    fn switch(
-        &mut self,
-        switch: &super::semantic::Switch<'_>,
-    ) -> Result<Expression<'a>, CompileError> {
-        let span = generated_span(switch.origin.span);
-        let mut attributes = self.ast.vec();
-        if let Some(default) = switch.default_arm()
-            && let Some(expression) = self.block_expression(default.block())?
-        {
-            attributes.push(
-                self.ast
-                    .jsx_attribute_item_expression(span, "fallback", expression),
-            );
-        }
-        let mut children = self.ast.vec();
-        for arm in &switch.arms {
-            let super::semantic::SwitchArm::Case { test, block, .. } = arm else {
-                continue;
-            };
-            let arm_span = ast_span(block.node_span());
-            let condition = self.ast.expression_binary(
-                arm_span,
-                self.expression(switch.discriminant)?,
-                BinaryOperator::StrictEquality,
-                self.expression(*test)?,
-            );
-            let mut match_attributes = self.ast.vec();
-            match_attributes.push(
-                self.ast
-                    .jsx_attribute_item_expression(arm_span, "when", condition),
-            );
-            let match_children = self.block_children(block)?;
-            let match_ = self.ast.expression_jsx_element(
-                arm_span,
-                "Match",
-                match_attributes,
-                match_children,
-            );
-            children.push(self.jsx_child(arm_span, match_));
-        }
-        Ok(self
-            .ast
-            .expression_jsx_element(span, "Switch", attributes, children))
-    }
-
-    fn if_chain(&mut self, chain: &IfChain<'_>) -> Result<Expression<'a>, CompileError> {
-        let span = generated_span(chain.origin.span);
-        if let [branch] = chain.branches.as_slice() {
-            let mut attributes = self.ast.vec();
-            attributes.push(self.ast.jsx_attribute_item_expression(
-                span,
-                "when",
-                self.expression(branch.test)?,
-            ));
-            if let Some(fallback) = chain.fallback.as_ref()
-                && let Some(expression) = self.block_expression(fallback)?
-            {
-                attributes.push(
-                    self.ast
-                        .jsx_attribute_item_expression(span, "fallback", expression),
-                );
-            }
-            let children = self.block_children(&branch.body)?;
-            return Ok(self
-                .ast
-                .expression_jsx_element(span, "Show", attributes, children));
-        }
-
-        let mut attributes = self.ast.vec();
-        if let Some(fallback) = chain.fallback.as_ref()
-            && let Some(expression) = self.block_expression(fallback)?
-        {
-            attributes.push(
-                self.ast
-                    .jsx_attribute_item_expression(span, "fallback", expression),
-            );
-        }
-        let mut children = self.ast.vec();
-        for branch in &chain.branches {
-            let branch_span = ast_span(branch.body.node_span());
-            let mut match_attributes = self.ast.vec();
-            match_attributes.push(self.ast.jsx_attribute_item_expression(
-                branch_span,
-                "when",
-                self.expression(branch.test)?,
-            ));
-            let match_children = self.block_children(&branch.body)?;
-            let match_ = self.ast.expression_jsx_element(
-                branch_span,
-                "Match",
-                match_attributes,
-                match_children,
-            );
-            children.push(self.jsx_child(branch_span, match_));
-        }
-        Ok(self
-            .ast
-            .expression_jsx_element(span, "Switch", attributes, children))
-    }
-
-    fn block_expression(
-        &mut self,
-        block: &TemplateBlock<'_>,
-    ) -> Result<Option<Expression<'a>>, CompileError> {
-        let render = self.block_render_expression(block)?;
-        if block.setup.is_empty() {
-            return Ok(render);
-        }
-        let Some(render) = render else {
-            return Ok(None);
-        };
-        let span = Span::default();
-        let mut statements = self.ast.vec_with_capacity(block.setup.len() + 1);
-        for setup in &block.setup {
-            statements.push(self.statement(*setup)?);
-        }
-        statements.push(self.ast.statement_return(span, Some(render)));
-        let parameters = self.ast.formal_parameters(
-            span,
-            FormalParameterKind::ArrowFormalParameters,
-            self.ast.vec(),
-            None,
-        );
-        let body = self.ast.function_body(span, self.ast.vec(), statements);
-        let arrow = self
-            .ast
-            .expression_arrow_function(span, false, false, None, parameters, None, body);
-        Ok(Some(self.ast.expression_call(
-            span,
-            arrow,
-            None,
-            self.ast.vec(),
-            false,
-        )))
-    }
-
-    fn block_render_expression(
-        &mut self,
-        block: &TemplateBlock<'_>,
-    ) -> Result<Option<Expression<'a>>, CompileError> {
-        let render = match block.renders.as_slice() {
-            [] => Ok(None),
-            [only] => self.render_expression(*only).map(Some),
-            many => {
-                let span = Span::default();
-                let mut children = self.ast.vec_with_capacity(many.len());
-                for render in many {
-                    let expression = self.render_expression(*render)?;
-                    children.push(self.jsx_child(Span::default(), expression));
-                }
-                Ok(Some(self.ast.expression_jsx_fragment(span, children)))
-            }
-        }?;
-        Ok(render)
-    }
-
-    fn block_children(
-        &mut self,
-        block: &TemplateBlock<'_>,
-    ) -> Result<oxc_allocator::Vec<'a, JSXChild<'a>>, CompileError> {
-        if !block.setup.is_empty() {
-            let expression = self.block_expression(block)?.ok_or_else(|| {
-                CompileError::transform(
-                    "A TSRX control-flow block with setup statements must end with rendered output",
-                )
-            })?;
-            return Ok(self.ast.vec1(self.jsx_child(Span::default(), expression)));
-        }
-        let mut children = self.ast.vec_with_capacity(block.renders.len());
-        for render in &block.renders {
-            let expression = self.render_expression(*render)?;
-            children.push(self.jsx_child(Span::default(), expression));
-        }
-        Ok(children)
-    }
-
-    fn jsx_child(&self, span: Span, expression: Expression<'a>) -> JSXChild<'a> {
-        match expression {
-            Expression::JSXElement(element) => JSXChild::Element(element),
-            Expression::JSXFragment(fragment) => JSXChild::Fragment(fragment),
-            expression => self.ast.jsx_child_expression(span, expression),
-        }
-    }
-
-    fn entry(&mut self, node: Node<'_>) -> Result<Expression<'a>, CompileError> {
-        if let Some(control) = self.semantic.control_for(node) {
-            return self.control(control);
-        }
-        self.expression(node)
-    }
-
-    fn render_expression(&mut self, node: Node<'_>) -> Result<Expression<'a>, CompileError> {
-        if node.ty() == "JSXText" {
-            let value = node
-                .str_field("value")
-                .and_then(decode_json_string)
-                .ok_or_else(|| CompileError::transform("A TSRX JSX text node is invalid"))?;
-            return Ok(self.ast.expression_string_literal(
-                ast_span_of(node),
-                self.ast.str(&value),
-                None,
-            ));
-        }
-        self.entry(node)
-    }
-
-    fn expression(&self, node: Node<'_>) -> Result<Expression<'a>, CompileError> {
-        let authored = node
-            .span()
-            .map(|(start, end)| AuthoredSpan { start, end })
-            .ok_or_else(|| CompileError::transform("TSRX leaf is missing its authored span"))?;
-        self.leaves
-            .expression(self.allocator, authored)
-            .ok_or_else(|| {
-                CompileError::transform(format!(
-                    "Unable to load authored TSRX expression at {}..{}",
-                    authored.start, authored.end
-                ))
-            })
-    }
-
-    fn binding_pattern(
-        &self,
-        node: Node<'_>,
-    ) -> Result<oxc_ast::ast::BindingPattern<'a>, CompileError> {
-        let authored = node
-            .span()
-            .map(|(start, end)| AuthoredSpan { start, end })
-            .ok_or_else(|| CompileError::transform("TSRX binding is missing its authored span"))?;
-        if let Some(name) = identifier_name(node) {
-            return Ok(self
-                .ast
-                .binding_pattern_binding_identifier(ast_span(authored), self.ast.ident(name)));
-        }
-        self.leaves
-            .binding_pattern(self.allocator, authored)
-            .ok_or_else(|| {
-                CompileError::transform(format!(
-                    "Unable to load authored TSRX binding at {}..{}",
-                    authored.start, authored.end
-                ))
-            })
-    }
-
-    fn statement(&self, node: Node<'_>) -> Result<Statement<'a>, CompileError> {
-        let authored = node
-            .span()
-            .map(|(start, end)| AuthoredSpan { start, end })
-            .ok_or_else(|| {
-                CompileError::transform("TSRX statement is missing its authored span")
-            })?;
-        self.leaves
-            .statement(self.allocator, authored)
-            .ok_or_else(|| {
-                CompileError::transform(format!(
-                    "Unable to load authored TSRX statement at {}..{}",
-                    authored.start, authored.end
-                ))
-            })
-    }
-
-    fn arrow_from_patterns(
-        &self,
-        span: Span,
-        patterns: &[Node<'_>],
-        expression: Expression<'a>,
-    ) -> Result<Expression<'a>, CompileError> {
-        let mut bindings = Vec::with_capacity(patterns.len());
-        for pattern in patterns {
-            bindings.push(self.binding_pattern(*pattern)?);
-        }
-        Ok(self.arrow(span, bindings, expression))
-    }
-
-    fn arrow(
-        &self,
-        span: Span,
-        patterns: Vec<oxc_ast::ast::BindingPattern<'a>>,
-        expression: Expression<'a>,
-    ) -> Expression<'a> {
-        let parameters = self.ast.formal_parameters(
-            span,
-            FormalParameterKind::ArrowFormalParameters,
-            self.ast.vec_from_iter(patterns.into_iter().map(|pattern| {
-                self.ast.formal_parameter(
-                    span,
-                    self.ast.vec(),
-                    pattern,
-                    None,
-                    None,
-                    false,
-                    None,
-                    false,
-                    false,
-                )
-            })),
-            None,
-        );
-        let body = self.ast.function_body(
-            span,
-            self.ast.vec(),
-            self.ast
-                .vec1(self.ast.statement_expression(span, expression)),
-        );
-        self.ast
-            .expression_arrow_function(span, true, false, None, parameters, None, body)
-    }
-
-    fn arrow_with_block(
-        &mut self,
-        span: Span,
-        patterns: Vec<oxc_ast::ast::BindingPattern<'a>>,
-        block: &TemplateBlock<'_>,
-    ) -> Result<Expression<'a>, CompileError> {
-        let render = self.block_render_expression(block)?.ok_or_else(|| {
-            CompileError::transform("A TSRX callback block must end with rendered output")
-        })?;
-        if block.setup.is_empty() {
-            return Ok(self.arrow(span, patterns, render));
-        }
-        let parameters = self.ast.formal_parameters(
-            span,
-            FormalParameterKind::ArrowFormalParameters,
-            self.ast.vec_from_iter(patterns.into_iter().map(|pattern| {
-                self.ast.formal_parameter(
-                    span,
-                    self.ast.vec(),
-                    pattern,
-                    None,
-                    None,
-                    false,
-                    None,
-                    false,
-                    false,
-                )
-            })),
-            None,
-        );
-        let mut statements = self.ast.vec_with_capacity(block.setup.len() + 1);
-        for setup in &block.setup {
-            statements.push(self.statement(*setup)?);
-        }
-        statements.push(self.ast.statement_return(span, Some(render)));
-        let body = self.ast.function_body(span, self.ast.vec(), statements);
-        Ok(self
-            .ast
-            .expression_arrow_function(span, false, false, None, parameters, None, body))
-    }
-}
-
-fn control_anchor(control: &ControlFlow<'_>) -> Option<u32> {
-    let node = match control {
-        ControlFlow::If(chain) => chain.branches.first()?.test,
-        ControlFlow::For(loop_) => loop_.iterable,
-        ControlFlow::Switch(switch) => switch.discriminant,
-        ControlFlow::Try(try_) => *try_
-            .body
-            .renders
-            .iter()
-            .find(|render| render.ty() != "JSXText")?,
-        _ => return None,
-    };
-    node.span().map(|(start, _)| start)
-}
-
-trait TemplateBlockSpan {
-    fn node_span(&self) -> AuthoredSpan;
-}
-
-impl TemplateBlockSpan for TemplateBlock<'_> {
-    fn node_span(&self) -> AuthoredSpan {
-        let (start, end) = self.node.span().unwrap_or_default();
-        AuthoredSpan { start, end }
-    }
-}
-
-fn ast_span(span: AuthoredSpan) -> Span {
-    Span::new(span.start, span.end)
-}
-
-fn generated_span(span: AuthoredSpan) -> Span {
-    Span::new(span.start, span.start)
-}
-
-fn ast_span_of(node: Node<'_>) -> Span {
-    node.span()
-        .map_or(Span::default(), |(start, end)| Span::new(start, end))
-}
-
-fn identifier_name(node: Node<'_>) -> Option<&str> {
-    (node.ty() == "Identifier")
-        .then(|| node.str_field("name"))
-        .flatten()
 }
 
 fn build_style_owner_setups<'a>(
@@ -1112,53 +441,15 @@ impl<'a> VisitMut<'a> for StyleOwnerLowerer<'a> {
     }
 }
 
-struct AuthoredJsxTextSanitizer<'s> {
-    source: &'s str,
-}
-
-struct GeneratedSubtreeUnspanner;
-
-impl<'a> VisitMut<'a> for GeneratedSubtreeUnspanner {
-    fn visit_span(&mut self, span: &mut Span) {
-        *span = Span::default();
-        walk_mut::walk_span(self, span);
-    }
-}
-
-impl<'a> VisitMut<'a> for AuthoredJsxTextSanitizer<'_> {
-    fn visit_jsx_text(&mut self, text: &mut oxc_ast::ast::JSXText<'a>) {
-        let authored = self
-            .source
-            .get(text.span.start as usize..text.span.end as usize);
-        let parsed = text.raw.unwrap_or(text.value);
-        if authored != Some(parsed.as_str()) {
-            if let Some((start, _)) = self
-                .source
-                .match_indices(parsed.as_str())
-                .min_by_key(|(start, _)| (*start as u32).abs_diff(text.span.start))
-            {
-                text.span = Span::new(start as u32, (start + parsed.len()) as u32);
-            } else {
-                text.span = Span::default();
-                text.raw = None;
-            }
-        }
-    }
-}
-
 struct StyleScaffoldLowerer<'a, 'm> {
     ast: AstBuilder<'a>,
-    map: &'m super::leaf::LeafMap,
+    map: &'m LeafMap,
     actions: HashMap<u32, StyleAction>,
     hashes: HashMap<u32, Vec<String>>,
 }
 
 impl<'a, 'm> StyleScaffoldLowerer<'a, 'm> {
-    fn new(
-        ast: AstBuilder<'a>,
-        map: &'m super::leaf::LeafMap,
-        styles: &StyleProjection<'_>,
-    ) -> Self {
+    fn new(ast: AstBuilder<'a>, map: &'m LeafMap, styles: &StyleProjection<'_>) -> Self {
         Self {
             ast,
             map,
@@ -1353,7 +644,7 @@ impl<'a> VisitMut<'a> for StyleScaffoldLowerer<'a, '_> {
 
 struct TemplateScaffoldReplacer<'a, 'm, 's> {
     ast: AstBuilder<'a>,
-    map: &'m super::leaf::LeafMap,
+    map: &'m LeafMap,
     marker_prefix: &'m str,
     shorthand_names: Vec<&'s str>,
     raw_scripts: HashMap<AuthoredSpan, AuthoredSpan>,
@@ -1367,7 +658,7 @@ struct TemplateScaffoldReplacer<'a, 'm, 's> {
 impl<'a, 'm, 's> TemplateScaffoldReplacer<'a, 'm, 's> {
     fn new(
         ast: AstBuilder<'a>,
-        map: &'m super::leaf::LeafMap,
+        map: &'m LeafMap,
         marker_prefix: &'m str,
         semantic: &'s SolidTsrxModule<'s>,
         source: &'s str,
@@ -1532,198 +823,6 @@ fn jsx_attribute_name<'a>(name: &'a JSXAttributeName<'_>) -> Option<&'a str> {
     }
 }
 
-struct ScaffoldReplacer<'a, 's> {
-    marker_prefix: &'s str,
-    parenthesized_starts: &'s HashMap<u32, u32>,
-    ast: AstBuilder<'a>,
-    expression_replacements: HashMap<String, Expression<'a>>,
-    statement_replacements: HashMap<u32, Expression<'a>>,
-    code_block_replacements: HashMap<u32, Expression<'a>>,
-}
-
-impl<'a> ScaffoldReplacer<'a, '_> {
-    fn take_expression_replacement(
-        &mut self,
-        expression: &Expression<'a>,
-    ) -> Option<Expression<'a>> {
-        code_block_anchor(expression)
-            .and_then(|anchor| self.code_block_replacements.remove(&anchor))
-            .or_else(|| match expression {
-                Expression::CallExpression(call) => try_scaffold_anchor(call)
-                    .and_then(|anchor| remove_near(&mut self.statement_replacements, anchor))
-                    .or_else(|| {
-                        call.callee.get_identifier_reference().and_then(|callee| {
-                            self.expression_replacements.remove(callee.name.as_str())
-                        })
-                    }),
-                _ => None,
-            })
-    }
-}
-
-impl<'a> VisitMut<'a> for ScaffoldReplacer<'a, '_> {
-    fn visit_statement(&mut self, statement: &mut Statement<'a>) {
-        let anchor = match statement {
-            Statement::IfStatement(statement) => Some(statement.test.span()),
-            Statement::ForOfStatement(statement) => {
-                // Annotated headers wrap the authored iterable in a synthetic
-                // H{ordinal}_ call. Its own span is erased during rebasing.
-                let iterable = match &statement.right {
-                    Expression::CallExpression(call)
-                        if call
-                            .callee
-                            .get_identifier_reference()
-                            .is_some_and(|callee| {
-                                callee
-                                    .name
-                                    .as_str()
-                                    .strip_prefix(self.marker_prefix)
-                                    .and_then(|suffix| suffix.strip_prefix('H'))
-                                    .and_then(|suffix| suffix.strip_suffix('_'))
-                                    .is_some_and(|ordinal| {
-                                        !ordinal.is_empty()
-                                            && ordinal.bytes().all(|byte| byte.is_ascii_digit())
-                                    })
-                            }) =>
-                    {
-                        call.arguments.first().and_then(Argument::as_expression)
-                    }
-                    expression => Some(expression),
-                };
-                iterable.map(GetSpan::span)
-            }
-            Statement::SwitchStatement(statement) => Some(statement.discriminant.span()),
-            Statement::TryStatement(statement) => {
-                statement
-                    .block
-                    .body
-                    .last()
-                    .and_then(|statement| match statement {
-                        Statement::ExpressionStatement(statement) => {
-                            Some(statement.expression.span())
-                        }
-                        _ => None,
-                    })
-            }
-            _ => None,
-        }
-        .map(|span| {
-            self.parenthesized_starts
-                .get(&span.start)
-                .copied()
-                .unwrap_or(span.start)
-        });
-        if let Some(replacement) =
-            anchor.and_then(|anchor| remove_near(&mut self.statement_replacements, anchor))
-        {
-            let span = replacement.span();
-            *statement = self.ast.statement_expression(span, replacement);
-            return;
-        }
-        walk_mut::walk_statement(self, statement);
-    }
-
-    fn visit_expression(&mut self, expression: &mut Expression<'a>) {
-        if let Some(replacement) = self.take_expression_replacement(expression) {
-            *expression = replacement;
-            walk_mut::walk_expression(self, expression);
-            return;
-        }
-        walk_mut::walk_expression(self, expression);
-    }
-
-    fn visit_jsx_children(&mut self, children: &mut oxc_allocator::Vec<'a, JSXChild<'a>>) {
-        for child in children.iter_mut() {
-            let span = child.span();
-            let replacement = match child {
-                JSXChild::ExpressionContainer(container) => container
-                    .expression
-                    .as_expression()
-                    .and_then(|expression| self.take_expression_replacement(expression)),
-                _ => None,
-            };
-            if let Some(replacement) = replacement {
-                *child = match replacement {
-                    Expression::JSXElement(element) => JSXChild::Element(element),
-                    Expression::JSXFragment(fragment) => JSXChild::Fragment(fragment),
-                    replacement => self.ast.jsx_child_expression(span, replacement),
-                };
-            }
-        }
-        walk_mut::walk_jsx_children(self, children);
-    }
-}
-
-fn remove_near<V>(values: &mut HashMap<u32, V>, start: u32) -> Option<V> {
-    if let Some(value) = values.remove(&start) {
-        return Some(value);
-    }
-    let key = values
-        .keys()
-        .copied()
-        .filter(|candidate| candidate.abs_diff(start) <= 2)
-        .min_by_key(|candidate| candidate.abs_diff(start))?;
-    values.remove(&key)
-}
-
-struct ParserScaffoldFinder<'s> {
-    prefix: &'s str,
-    found: bool,
-}
-
-impl<'a> Visit<'a> for ParserScaffoldFinder<'_> {
-    fn visit_identifier_reference(&mut self, identifier: &oxc_ast::ast::IdentifierReference<'a>) {
-        self.found |= identifier.name.as_str().starts_with(self.prefix);
-    }
-
-    fn visit_identifier_name(&mut self, identifier: &oxc_ast::ast::IdentifierName<'a>) {
-        self.found |= identifier.name.as_str().starts_with(self.prefix);
-    }
-
-    fn visit_jsx_identifier(&mut self, identifier: &oxc_ast::ast::JSXIdentifier<'a>) {
-        self.found |= identifier.name.as_str().starts_with(self.prefix);
-    }
-}
-
-fn try_scaffold_anchor(call: &oxc_ast::ast::CallExpression<'_>) -> Option<u32> {
-    let Expression::ObjectExpression(object) = call.arguments.first()?.as_expression()? else {
-        return None;
-    };
-    let body = object.properties.iter().find_map(|property| {
-        let oxc_ast::ast::ObjectPropertyKind::ObjectProperty(property) = property else {
-            return None;
-        };
-        let Expression::FunctionExpression(function) = &property.value else {
-            return None;
-        };
-        function.body.as_ref()
-    })?;
-    let Statement::ExpressionStatement(statement) = body.statements.last()? else {
-        return None;
-    };
-    Some(statement.expression.span().start)
-}
-
-fn code_block_anchor(expression: &Expression<'_>) -> Option<u32> {
-    let function = match expression {
-        Expression::UnaryExpression(unary) => match &unary.argument {
-            Expression::FunctionExpression(function) => function,
-            _ => return None,
-        },
-        Expression::FunctionExpression(function) => function,
-        _ => return None,
-    };
-    if !function.r#async || !function.generator {
-        return None;
-    }
-    let statement = function.body.as_ref()?.statements.last()?;
-    let Statement::ExpressionStatement(statement) = statement else {
-        return None;
-    };
-    let span = statement.expression.span();
-    Some(span.start)
-}
-
 struct DynamicElementAnchorer<'s> {
     origins: &'s [AuthoredSpan],
 }
@@ -1766,87 +865,6 @@ impl<'a> VisitMut<'a> for DynamicElementAnchorer<'_> {
     }
 }
 
-struct FunctionCodeBlockFinalizer<'a, 'c> {
-    ast: AstBuilder<'a>,
-    parenthesized_starts: &'c HashMap<u32, u32>,
-    code_blocks: &'c mut HashMap<u32, Span>,
-}
-
-impl<'a> VisitMut<'a> for FunctionCodeBlockFinalizer<'a, '_> {
-    fn visit_function_body(&mut self, body: &mut FunctionBody<'a>) {
-        walk_mut::walk_function_body(self, body);
-        let Some(Statement::ExpressionStatement(statement)) = body.statements.last_mut() else {
-            return;
-        };
-        let start = match &statement.expression {
-            Expression::JSXElement(element) => {
-                let start = jsx_element_start(element);
-                (start != 0)
-                    .then_some(start)
-                    .or_else(|| first_authored_start(&statement.expression))
-                    .unwrap_or_default()
-            }
-            Expression::JSXFragment(fragment) => {
-                let start = jsx_fragment_start(fragment);
-                (start != 0)
-                    .then_some(start)
-                    .or_else(|| first_authored_start(&statement.expression))
-                    .unwrap_or_default()
-            }
-            expression => first_authored_start(expression).unwrap_or(expression.span().start),
-        };
-        let start = self
-            .parenthesized_starts
-            .get(&start)
-            .copied()
-            .unwrap_or(start);
-        let Some(span) = remove_near(self.code_blocks, start) else {
-            return;
-        };
-        let expression = std::mem::replace(
-            &mut statement.expression,
-            self.ast.expression_null_literal(Span::default()),
-        );
-        *body.statements.last_mut().expect("last statement exists") =
-            self.ast.statement_return(span, Some(expression));
-    }
-}
-
-fn jsx_element_start(element: &JSXElement<'_>) -> u32 {
-    if element.span != Span::default() {
-        element.span.start
-    } else {
-        element.opening_element.span.start
-    }
-}
-
-fn jsx_fragment_start(fragment: &oxc_ast::ast::JSXFragment<'_>) -> u32 {
-    if fragment.span != Span::default() {
-        fragment.span.start
-    } else {
-        fragment.opening_fragment.span.start
-    }
-}
-
-fn first_authored_start(expression: &Expression<'_>) -> Option<u32> {
-    let mut finder = AuthoredStartFinder { start: None };
-    finder.visit_expression(expression);
-    finder.start
-}
-
-struct AuthoredStartFinder {
-    start: Option<u32>,
-}
-
-impl<'a> Visit<'a> for AuthoredStartFinder {
-    fn visit_span(&mut self, span: &Span) {
-        if *span != Span::default() {
-            self.start = Some(self.start.map_or(span.start, |start| start.min(span.start)));
-        }
-        walk::walk_span(self, span);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use oxc_codegen::Codegen;
@@ -1866,5 +884,62 @@ mod tests {
         let code = Codegen::new().build(&lowered.program).code;
         assert!(code.contains("<Show"));
         assert!(!code.contains("_tsrx"));
+    }
+
+    #[test]
+    fn preserves_codegen_comment_contract() {
+        let source = "/*! license */ export function F(items) @{ const local = /* @__PURE__ */ factory(); @for(const item of items; key(/* key */ item.id)) { <div>{local}</div> } }";
+        let allocator = Allocator::default();
+        let lowered =
+            super::super::run_compiler_frontend(&allocator, source, Some("comment.tsrx")).unwrap();
+        assert_eq!(lowered.program.comments.len(), 3);
+        let output = crate::compile(
+            source,
+            &crate::CompileOptions {
+                filename: Some("comment.tsrx".into()),
+                source_map: true,
+                ..crate::CompileOptions::default()
+            },
+        )
+        .unwrap();
+        assert!(output.code.contains("license"), "{}", output.code);
+    }
+
+    #[test]
+    fn codegen_comments_use_authored_utf8_offsets() {
+        for generate in [
+            crate::Generate::Dom,
+            crate::Generate::Ssr,
+            crate::Generate::Universal,
+        ] {
+            for value in ["🚀", "x🚀x", "é", "abcd"] {
+                let source = format!(
+                    "export function F(items, ready) @{{ @for(const item of items; key(item.id + \"{value}\")) {{ <div/> }} }}"
+                );
+                let result = std::panic::catch_unwind(|| {
+                    crate::compile(
+                        &source,
+                        &crate::CompileOptions {
+                            filename: Some("comments.tsrx".into()),
+                            generate,
+                            source_map: true,
+                            ..crate::CompileOptions::default()
+                        },
+                    )
+                });
+                let output = result
+                    .expect("codegen must not panic on authored UTF-8")
+                    .expect("valid TSRX");
+                let allocator = Allocator::default();
+                let parsed =
+                    oxc_parser::Parser::new(&allocator, &output.code, oxc_span::SourceType::mjs())
+                        .parse();
+                assert!(
+                    parsed.diagnostics.is_empty(),
+                    "invalid generated JS: {}",
+                    output.code
+                );
+            }
+        }
     }
 }

@@ -41,7 +41,7 @@ above it in this table, never on a sibling in its own row. `tests/structure.rs` 
 | ---------------------------------------------------------- | -------------------------------------------- | ------------------------------ |
 | `solid_kernel`                                             | documents, spans, diagnostics, names, output | oxc_span, oxc_allocator        |
 | `solid_html`                                               | HTML: elements, stateful properties, escaping, markup validation | kernel, html5ever |
-| `solid_tsrx`                                               | the TSRX engine call and diagnostics, tape walker, semantic IR (shared with legacy) | tsrx_parser_engine, tsrx_tape_schema |
+| `solid_tsrx`                                               | the TSRX engine call and diagnostics, tape walker, semantic IR, the scaffold lowering to an oxc tree (shared with legacy) | tsrx_parser_engine, tsrx_tape_schema, tsrx_syntax, oxc |
 | `solid_syntax`                                             | parsing TSX/JSX and TSRX into one tree       | kernel, oxc*parser, tsrx*\*    |
 | `solid_semantic`                                           | facts about the untouched tree               | kernel, syntax, oxc_semantic   |
 | `solid_plan`                                               | the mode-neutral `RenderPlan`                | kernel, syntax, semantic       |
@@ -155,9 +155,14 @@ pub struct Module<'a> {
 ```
 
 - TSX/JSX: `oxc_parser`, as today.
-- TSRX: the tsrx parser's `FlatTape` is lowered straight into an oxc 0.144 `Program` with the
-  `AstBuilder`. Control-flow blocks, style blocks and authored spans go into `TsrxTable`. There
-  is no per-leaf text projection and no reparse. The style compiler moves to `solid_syntax::style`.
+- TSRX (as built, slice S3; `solid_syntax::tsrx`, feature `tsrx`): the engine validates the
+  module once and its `FlatTape` becomes the semantic IR; the parser's legal-TSX scaffold is
+  parsed once with oxc 0.160 and becomes the tree, each control-flow construct replaced by the
+  Solid JSX legacy builds. That lowering is legacy's, moved into `solid_tsrx` (legacy imports it
+  and adds its template and style passes). Authored nodes keep authored spans; generated ones
+  get legacy's map-mode spans (empty ones `(0, 0)`). No NodeId-keyed table is needed:
+  `Module::is_tsrx` is the only TSRX fact downstream (the empty stylesheet, the `input.tsrx` map
+  name, and `<Show>` elements the source does not spell).
 - `syntax` is the only crate that reads source bytes.
 
 ## Facts
@@ -907,16 +912,12 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
    errors as legacy does). Decided: legacy's CSS engine moves once into a shared leaf crate,
    `solid_style`, used by legacy and the rebuild; TSRX without source maps stays refused until
    the cutover, where its comment placement changes as an intended ledger change. Then
-   `crates/solid_legacy` is deleted. Until then the rebuilt
-   `transform` refuses TSRX sources before parsing, and they compile on legacy. Legacy does not
-   project TSRX to TSX text for compiling (that projection serves type checking only): it parses
-   the tape, re-parses each embedded leaf, builds the Solid JSX tree from its typed IR straight
-   into an oxc `Program`, extracts the scoped styles (`css`, `cssHash`), and clears every span
-   (without source maps) or every generated one before the JSX transform runs. Taking that tree
-   now would mean calling legacy's private frontend from `solid_syntax` or copying it, and
-   reproducing a span-cleared tree in facts that read spans (static markers, locations, error
-   positions): a compatibility layer around code this step replaces, so the rebuild waits for
-   it instead.
+   `crates/solid_legacy` is deleted. S3 is built: with source maps the rebuilt `transform`
+   compiles TSRX control flow through the lowering moved into `solid_tsrx` (see Syntax). It
+   refuses TSRX without source maps (legacy clears every span then), template sites (dynamic
+   tags, shorthand attributes, raw scripts), `<style>`, and a built-in tag at offset 0 when the
+   module binds that name (legacy keys shadowing by span start, so one shadowed generated tag
+   shadows them all).
 7. **Simplification.** Byte-identical replacement carries legacy's quirks over on purpose; each
    one lives in a named place so it can be removed afterwards. One quirk per change: choose the
    simpler behavior, accept its output change in its own ledger commit, delete the code that

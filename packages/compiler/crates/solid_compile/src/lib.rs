@@ -24,8 +24,8 @@ pub struct Output {
     pub diagnostics: Vec<Diagnostic>,
     /// What `transformDirectives` extracted; empty for the other entry points.
     pub server_functions: ServerFunctions,
-    /// A TSRX module's scoped styles; `None` for every other input. Nothing sets it yet: the
-    /// rebuild refuses TSRX.
+    /// A TSRX module's scoped styles (empty: the rebuild refuses `<style>` for now); `None` for
+    /// every other input.
     pub css: Option<Stylesheet>,
 }
 
@@ -359,9 +359,9 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
         )))
     };
     if options.tsrx {
-        // The frontend's errors are legacy's; a module it accepts is not lowered yet.
         #[cfg(feature = "tsrx")]
-        solid_syntax::tsrx::check(source, options.filename)?;
+        return transform_tsrx(source, options);
+        #[cfg(not(feature = "tsrx"))]
         return unsupported("TSRX syntax");
     }
     let path = options.filename.unwrap_or("");
@@ -371,6 +371,34 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
     let allocator = Allocator::default();
     let document = Document::new(source, path);
     let module = solid_syntax::parse_as(&allocator, &document, source_type)?;
+    transform_module(&allocator, module, options)
+}
+
+/// A TSRX module, lowered by the TSRX frontend. The frontend's errors are legacy's. Without
+/// source maps legacy clears every span of the tree (comments, static markers, `loc` and error
+/// positions go with them), which the rebuild does not reproduce: such modules stay on legacy.
+#[cfg(feature = "tsrx")]
+fn transform_tsrx(source: &str, options: &TransformOptions<'_>) -> Result<Transformed, Diagnostic> {
+    let unsupported = |reason| {
+        Ok(Transformed::Unsupported(Unsupported::new(
+            Default::default(),
+            reason,
+        )))
+    };
+    if !options.source_map {
+        solid_syntax::tsrx::check(source, options.filename)?;
+        return unsupported("TSRX without a source map");
+    }
+    let allocator = Allocator::default();
+    let module = match solid_syntax::tsrx::lower(&allocator, source, options.filename)? {
+        solid_syntax::tsrx::Lowered::Module(module) => module,
+        solid_syntax::tsrx::Lowered::Unsupported(reason) => return unsupported(reason),
+    };
+    // Legacy keys built-in shadowing by span start (see `shares_shadowed_start`).
+    let built_ins: Vec<&str> = options.built_ins.iter().map(String::as_str).collect();
+    if solid_syntax::tsrx::shares_shadowed_start(&module, &built_ins) {
+        return unsupported("TSRX built-in shadowed at offset 0");
+    }
     transform_module(&allocator, module, options)
 }
 
@@ -384,7 +412,9 @@ pub fn transform_module<'a>(
     if let Some(required) = options.require_import_source
         && !module.has_jsx_import_source(required)
     {
-        return Ok(Transformed::Output(Output::source(module.source())));
+        let mut output = Output::source(module.source());
+        output.css = module.is_tsrx().then(Stylesheet::default);
+        return Ok(Transformed::Output(output));
     }
     // The mode's options the plan reads, and when the transform learns a statement's bindings:
     // the DOM and universal after the statement, SSR before it.
@@ -475,13 +505,18 @@ pub fn transform_module<'a>(
     {
         return Err(error.clone());
     }
-    let map_path = options.filename.unwrap_or("input.jsx");
+    let map_path = options.filename.unwrap_or(if module.is_tsrx() {
+        "input.tsrx"
+    } else {
+        "input.jsx"
+    });
     let printed = solid_kernel::print(&module.program, options.source_map.then_some(map_path));
     Ok(Transformed::Output(Output {
         code: printed.code,
         map: printed.map,
         diagnostics: diagnostics.into_vec(),
         server_functions: ServerFunctions::default(),
-        css: None,
+        // TSRX reports a stylesheet, empty without a `<style>`.
+        css: module.is_tsrx().then(Stylesheet::default),
     }))
 }

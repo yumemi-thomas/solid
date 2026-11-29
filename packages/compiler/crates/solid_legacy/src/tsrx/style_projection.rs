@@ -712,48 +712,7 @@ pub(super) fn push_class_map(out: &mut String, entries: &[ClassMapEntry]) {
     out.push('}');
 }
 
-pub(super) fn decode_json_string(value: &str) -> Option<String> {
-    let mut out = String::with_capacity(value.len());
-    let mut chars = value.chars();
-    while let Some(ch) = chars.next() {
-        if ch != '\\' {
-            out.push(ch);
-            continue;
-        }
-        match chars.next()? {
-            '"' => out.push('"'),
-            '\\' => out.push('\\'),
-            '/' => out.push('/'),
-            'b' => out.push('\u{0008}'),
-            'f' => out.push('\u{000c}'),
-            'n' => out.push('\n'),
-            'r' => out.push('\r'),
-            't' => out.push('\t'),
-            'u' => {
-                let digits: String = chars.by_ref().take(4).collect();
-                let unit = u16::from_str_radix(&digits, 16).ok()?;
-                if (0xd800..=0xdbff).contains(&unit) {
-                    if chars.next()? != '\\' || chars.next()? != 'u' {
-                        return None;
-                    }
-                    let low_digits: String = chars.by_ref().take(4).collect();
-                    let low = u16::from_str_radix(&low_digits, 16).ok()?;
-                    if !(0xdc00..=0xdfff).contains(&low) {
-                        return None;
-                    }
-                    let scalar = 0x10000 + (((unit as u32 - 0xd800) << 10) | (low as u32 - 0xdc00));
-                    out.push(char::from_u32(scalar)?);
-                } else if (0xdc00..=0xdfff).contains(&unit) {
-                    return None;
-                } else {
-                    out.push(char::from_u32(unit as u32)?);
-                }
-            }
-            _ => return None,
-        }
-    }
-    Some(out)
-}
+pub(super) use solid_tsrx::tape::decode_json_string;
 
 #[cfg(test)]
 mod source_location_tests {
