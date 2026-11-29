@@ -15,12 +15,13 @@
 //! attribute), blocks are validated in the Babel frontend's order first and
 //! re-analyzed cheaply during emission.
 
+use solid_tsrx_typecheck::ProjectionMap;
+
 use super::{
     semantic::{
         self, CodeBlock, ControlFlow, ForLoop, IfChain, RenderShape as Shape,
         Switch as SemanticSwitch, SwitchArm, TemplateSite, Try as SemanticTry,
     },
-    source_map::ProjectionMap,
     style_projection::{
         self, RefSetup, StyleAction, StyleProjection, class_attribute, decode_json_string,
         is_callback_ref, is_class_attribute, is_direct_ref_target, push_class_map, push_js_string,

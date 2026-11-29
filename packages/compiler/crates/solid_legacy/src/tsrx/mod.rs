@@ -11,10 +11,8 @@
 
 mod leaf;
 mod lower;
-mod names;
 mod project;
 mod semantic;
-mod source_map;
 mod spans;
 mod style_projection;
 mod tape;
@@ -146,39 +144,6 @@ fn project_error(source: &str, error: project::ProjectError) -> CompileError {
 }
 
 pub use spans::clear_generated_spans;
-
-/// Parse compiler-projected TSX for the explicit tooling path.
-pub(crate) fn parse_projected_tsx<'a>(
-    allocator: &'a oxc_allocator::Allocator,
-    projection: &'a Projection,
-) -> Result<oxc_ast::ast::Program<'a>, CompileError> {
-    let parsed = oxc_parser::Parser::new(allocator, &projection.text, oxc_span::SourceType::tsx())
-        .with_options(oxc_parser::ParseOptions {
-            preserve_parens: false,
-            ..oxc_parser::ParseOptions::default()
-        })
-        .parse();
-    if let Some(error) = crate::shared::parser::first_parser_error(parsed.diagnostics) {
-        return Err(CompileError::parse(error));
-    }
-    Ok(parsed.program)
-}
-
-/// Compose codegen's projected-TSX source map back to authored TSRX.
-pub fn compose_source_map(
-    intermediate: &oxc_sourcemap::SourceMap<'_>,
-    projection: &Projection,
-    authored_source: &str,
-    filename: &str,
-) -> String {
-    source_map::compose(
-        intermediate,
-        &projection.source_map,
-        &projection.text,
-        authored_source,
-        filename,
-    )
-}
 
 fn parse_source(
     source: &str,

@@ -417,3 +417,26 @@ export function Card(props: { visible: boolean; name: string }) @{
         "generated tooling imports must not map to authored TSRX"
     );
 }
+
+#[test]
+fn typecheck_projection_converts_all_embedded_offsets_in_one_utf16_pass() {
+    let source = "const marker = \"🚀\"; export const C = () => <><style>.a{}</style><script>ok</script></>;";
+    let output = project_tsrx_for_typecheck(
+        source,
+        &TsrxTypecheckProjectionOptions {
+            filename: Some("offsets.tsrx".into()),
+        },
+    )
+    .expect("TSRX typecheck projection");
+    let output = solid_tsrx_typecheck::utf16::to_utf16(source, output).expect("UTF-16 offsets");
+    assert_eq!(output.embedded_regions.len(), 2);
+    for region in output.embedded_regions {
+        let byte_start = source.find(&region.content).expect("embedded content");
+        let byte_end = byte_start + region.content.len();
+        assert_eq!(
+            region.start,
+            source[..byte_start].encode_utf16().count() as u32
+        );
+        assert_eq!(region.end, source[..byte_end].encode_utf16().count() as u32);
+    }
+}

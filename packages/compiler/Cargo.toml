@@ -13,6 +13,7 @@ oxc_ast_visit = "0.160"
 oxc_codegen = "0.160"
 oxc_parser = "0.160"
 oxc_semantic = "0.160"
+oxc_sourcemap = "10.0"
 oxc_span = "0.160"
 oxc_str = "0.160"
 oxc_syntax = "0.160"
@@ -26,6 +27,7 @@ solid_emit_dom = { path = "crates/solid_emit_dom" }
 solid_emit_ssr = { path = "crates/solid_emit_ssr" }
 solid_passes = { path = "crates/solid_passes" }
 solid_style = { path = "crates/solid_style" }
+solid_tsrx_typecheck = { path = "crates/solid_tsrx_typecheck" }
 solid_compile = { path = "crates/solid_compile" }
 
 [package]
@@ -45,11 +47,12 @@ doctest = false
 default = ["node", "tsrx"]
 # `napi-derive` here is what tells the napi CLI to generate index.d.ts and the WASI loaders.
 node = ["solid_legacy/node", "dep:napi", "dep:napi-derive"]
-tsrx = ["solid_legacy/tsrx"]
+tsrx = ["solid_legacy/tsrx", "dep:solid_tsrx_typecheck"]
 
 [dependencies]
 solid_legacy = { path = "crates/solid_legacy", default-features = false }
 solid_compile.workspace = true
+solid_tsrx_typecheck = { workspace = true, optional = true }
 napi = { version = "3.12", default-features = false, features = ["napi4"], optional = true }
 napi-derive = { version = "3.6", optional = true }
 
