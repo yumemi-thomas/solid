@@ -1072,8 +1072,8 @@ fn rebuilt_errors_match_legacy() {
 
 /// The `.tsrx` probes are TSRX inputs: they get `tsrx-projection` and neither `refresh` nor
 /// `source-names`; without a source map the rebuilt `transform` reports the error of every one
-/// the TSRX frontend rejects and refuses the rest (slice S2); with one it compiles the control
-/// flow (slice S3) and refuses template sites and `<style>`; and legacy's outcome on each is
+/// the TSRX frontend rejects and refuses the rest (slice S2); with one it compiles them (slices
+/// S3 to S6) but for legacy's span-keyed collisions; and legacy's outcome on each is
 /// either an error or a stylesheet (empty without a `<style>`), so the harness compares `css`
 /// and `css_hash` for TSRX.
 #[test]
@@ -1111,14 +1111,13 @@ fn tsrx_probes_are_tsrx_and_covered() {
             if task.name == "jsx/dom/source-map" {
                 match rebuild_coverage(task, probe) {
                     Some(Coverage::Templates) => compiled += 1,
-                    Some(Coverage::Fallback(reason)) => assert!(
-                        probe.source.contains("<style")
-                            || reason != "TSRX <style>" && reason.starts_with("TSRX "),
-                        "{} on {}: {reason}",
-                        task.name,
-                        probe.filename
+                    Some(Coverage::Fallback(reason)) => assert_eq!(
+                        reason, "TSRX built-in shadowed at offset 0",
+                        "{} on {}",
+                        task.name, probe.filename
                     ),
-                    Some(Coverage::NoTemplates) => assert!(legacy.error.is_some()),
+                    // An error, or the `requireImportSource` skip.
+                    Some(Coverage::NoTemplates) => {}
                     other => panic!("{} on {}: {other:?}", task.name, probe.filename),
                 }
             }

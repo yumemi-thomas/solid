@@ -6,8 +6,8 @@
 //! code-block IIFEs). Authored nodes keep their authored spans; generated ones get the spans
 //! legacy gives them with source maps on, empty ones cleared to `(0, 0)`.
 //!
-//! As built (slice S4): template sites (dynamic tags, shorthand attributes, raw scripts) are
-//! lowered too; `<style>` is not yet, and the caller compiles TSRX only with source maps.
+//! The whole lowering, template sites and scoped styles included, is legacy's, moved into
+//! `solid_tsrx::lower`. As built (slice S6), the caller compiles TSRX only with source maps.
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{BindingIdentifier, JSXElementName, JSXOpeningElement};
@@ -15,17 +15,17 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_span::{SourceType, Span};
 use rustc_hash::FxHashSet;
 use solid_kernel::Diagnostic;
-use solid_tsrx::{
-    FrontendError, leaf::LeafProgram, lower, semantic::TemplateSite, spans::clear_generated_spans,
-};
+use solid_tsrx::{FrontendError, spans::clear_generated_spans};
 
 use crate::Module;
 
-/// What the frontend makes of a TSRX module it accepts.
-pub enum Lowered<'a> {
-    Module(Module<'a>),
-    /// The module holds something the lowering does not build yet.
-    Unsupported(&'static str),
+/// What the frontend makes of a TSRX module it accepts: the tree, and the stylesheets its
+/// `<style>` elements extract (joined), with their scope classes (joined with spaces; `None`
+/// without a `<style>`).
+pub struct Lowered<'a> {
+    pub module: Module<'a>,
+    pub css: String,
+    pub css_hash: Option<String>,
 }
 
 fn error(error: FrontendError) -> Diagnostic {
@@ -44,49 +44,26 @@ pub fn check(source: &str, filename: Option<&str>) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-/// Lowers a TSRX module to the tree legacy compiles with source maps on: the engine runs once,
-/// the scaffold is parsed once.
+/// Lowers a TSRX module to the tree legacy compiles with source maps on, and its scoped styles:
+/// the engine runs once, the scaffold is parsed once.
 pub fn lower<'a>(
     allocator: &'a Allocator,
-    source: &'a str,
+    source: &str,
     filename: Option<&str>,
 ) -> Result<Lowered<'a>, Diagnostic> {
-    let tape = solid_tsrx::parse_tape(source, filename.unwrap_or("input.tsrx")).map_err(error)?;
-    let semantic = solid_tsrx::lower_semantic(source, &tape).map_err(error)?;
-    // Legacy plans the scoped styles here; with no `<style>` the plan is empty and cannot fail.
-    if semantic
-        .template_sites
-        .iter()
-        .any(|site| matches!(site, TemplateSite::StyleElement { .. }))
-    {
-        return Ok(Lowered::Unsupported("TSRX <style>"));
-    }
-    lower::check_supported(&semantic).map_err(error)?;
-    let mut leaves = LeafProgram::parse(allocator, source).map_err(error)?;
-    lower::check_control_count(&leaves, &semantic).map_err(error)?;
-    lower::replace_template_sites(allocator, &mut leaves, &semantic, source).map_err(error)?;
-    let lower::Replaced {
-        mut code_blocks,
-        parenthesized_starts,
-        ..
-    } = lower::replace_controls(allocator, &mut leaves, &semantic).map_err(error)?;
-    lower::anchor_dynamic_elements(&mut leaves.program, &semantic);
-    lower::finalize_code_blocks(
-        allocator,
-        &mut leaves.program,
-        &mut code_blocks,
-        &parenthesized_starts,
-    )
-    .map_err(error)?;
-    lower::sanitize_text(&mut leaves.program, source);
-    let mut program = leaves.finish(source);
+    let lowered = solid_tsrx::lower::frontend(allocator, source, filename).map_err(error)?;
+    let mut program = lowered.program;
     clear_generated_spans(&mut program, true);
-    Ok(Lowered::Module(Module {
-        program,
-        source_type: SourceType::tsx(),
-        source,
-        tsrx: true,
-    }))
+    Ok(Lowered {
+        module: Module {
+            source: program.source_text,
+            program,
+            source_type: SourceType::tsx(),
+            tsrx: true,
+        },
+        css: lowered.css,
+        css_hash: lowered.css_hash,
+    })
 }
 
 /// Whether legacy would take a built-in tag at offset 0 for a shadowed one: it keys shadowing
@@ -150,9 +127,12 @@ mod tests {
     fn generated_nodes_are_unspanned_and_authored_leaves_keep_their_spans() {
         let source = "export const View = ({ ready }) => @if (ready) { <p>yes</p> };";
         let allocator = Allocator::default();
-        let Lowered::Module(module) = lowered(&allocator, source) else {
-            panic!("refused");
-        };
+        let Lowered {
+            module,
+            css,
+            css_hash,
+        } = lowered(&allocator, source);
+        assert_eq!((css.as_str(), css_hash), ("", None));
         assert!(module.is_tsrx());
         assert_eq!(module.program.source_text, source);
         struct Find(Vec<(String, Span)>);
@@ -179,23 +159,13 @@ mod tests {
     }
 
     #[test]
-    fn template_sites_are_lowered_and_styles_refused() {
-        for source in [
-            "export const V = (as) => <{as} />;",
-            "export function V({ value }) @{ <input {value} /> }",
-        ] {
-            let allocator = Allocator::default();
-            assert!(
-                matches!(lowered(&allocator, source), Lowered::Module(_)),
-                "{source}"
-            );
-        }
-        let source = "export function V() @{ <div><style>.a { color: red; }</style></div> }";
+    fn scoped_styles_come_with_the_tree() {
+        let source = "export function V() @{ <div><p class=\"a\">x</p><style>.a { color: red; }</style></div> }";
         let allocator = Allocator::default();
-        assert!(matches!(
-            lowered(&allocator, source),
-            Lowered::Unsupported("TSRX <style>")
-        ));
+        let Lowered { css, css_hash, .. } = lowered(&allocator, source);
+        let hash = css_hash.expect("a scope class");
+        assert!(hash.starts_with("tsrx-"), "{hash}");
+        assert!(css.contains(&format!(".a.{hash}")), "{css}");
     }
 
     #[test]
@@ -203,9 +173,7 @@ mod tests {
         let source =
             "import { Show } from './mine';\nexport const V = ({ a }) => @if (a) { <p>a</p> };";
         let allocator = Allocator::default();
-        let Lowered::Module(module) = lowered(&allocator, source) else {
-            panic!("refused");
-        };
+        let module = lowered(&allocator, source).module;
         assert!(shares_shadowed_start(&module, &["Show", "For"]));
         assert!(!shares_shadowed_start(&module, &["For"]));
     }

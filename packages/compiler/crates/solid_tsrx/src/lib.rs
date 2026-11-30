@@ -13,6 +13,7 @@ pub mod leaf;
 pub mod lower;
 pub mod semantic;
 pub mod spans;
+pub mod style_projection;
 pub mod tape;
 
 use tsrx_parser_engine::{

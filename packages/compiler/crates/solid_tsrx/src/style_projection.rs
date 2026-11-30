@@ -3,42 +3,60 @@
 //! This module translates parser tape into the CSS engine's element model,
 //! assigns style actions to authored nodes, and prepares renderer-facing hash
 //! and ref metadata. It intentionally owns no general TSRX construct emission.
+//!
+//! Moved from legacy, which imports it (the lowering and the typecheck projection both plan
+//! with it).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::project::ProjectError;
-use super::{
+use crate::{
     semantic::SolidTsrxModule,
     tape::{self, Node},
 };
-use crate::style::{
-    self, Attribute, AttributeValue, ClassMapEntry, Element, ElementChild, ElementKind, StyleInput,
+use solid_style::{
+    Attribute, AttributeValue, ClassMapEntry, Element, ElementChild, ElementKind, StyleInput,
     StyleKind, StyleLocation,
 };
 
+/// A structured frontend diagnostic in authored coordinates.
+pub struct ProjectError {
+    pub message: String,
+    /// Authored byte offset the diagnostic points at.
+    pub start: u32,
+}
+
+impl ProjectError {
+    pub fn new(message: impl Into<String>, node: Node<'_>) -> Self {
+        Self {
+            message: message.into(),
+            start: node.span().map(|(start, _)| start).unwrap_or(0),
+        }
+    }
+}
+
 #[derive(Clone)]
-pub(super) enum StyleAction {
+pub enum StyleAction {
     Remove,
     ClassMap(Vec<ClassMapEntry>),
     EmptyElement,
 }
 
 #[derive(Clone)]
-pub(super) struct RefSetup<'t> {
-    pub(super) target: Node<'t>,
-    pub(super) class_map: Vec<ClassMapEntry>,
-    pub(super) temp_name: Option<String>,
+pub struct RefSetup<'t> {
+    pub target: Node<'t>,
+    pub class_map: Vec<ClassMapEntry>,
+    pub temp_name: Option<String>,
 }
 
-pub(super) struct StyleProjection<'t> {
-    pub(super) actions: BTreeMap<u32, StyleAction>,
-    pub(super) element_hashes: BTreeMap<u32, Vec<String>>,
-    pub(super) owner_setups: BTreeMap<u32, Vec<RefSetup<'t>>>,
-    pub(super) css: String,
-    pub(super) css_hash: Option<String>,
+pub struct StyleProjection<'t> {
+    pub actions: BTreeMap<u32, StyleAction>,
+    pub element_hashes: BTreeMap<u32, Vec<String>>,
+    pub owner_setups: BTreeMap<u32, Vec<RefSetup<'t>>>,
+    pub css: String,
+    pub css_hash: Option<String>,
 }
 
-pub(super) fn plan<'s, 't>(
+pub fn plan<'s, 't>(
     source: &'s str,
     filename: &'s str,
     module: &SolidTsrxModule<'t>,
@@ -208,7 +226,7 @@ impl<'s, 't> StyleProcessor<'s, 't> {
         let mut annotatable = BTreeSet::new();
         collect_annotatable_ids(&roots, &mut annotatable);
         let refs = style_ref_targets(style_node);
-        let output = style::compile_style_with_class_map_selectors(
+        let output = solid_style::compile_style_with_class_map_selectors(
             StyleInput {
                 css,
                 location,
@@ -239,7 +257,7 @@ impl<'s, 't> StyleProcessor<'s, 't> {
     fn compile_expression_style(&mut self, style_node: Node<'t>) -> Result<(), ProjectError> {
         let start = span_of(style_node)?.0;
         let (css, location) = self.style_source(style_node)?;
-        let output = style::compile_style(StyleInput {
+        let output = solid_style::compile_style(StyleInput {
             css,
             location,
             elements: &[],
@@ -290,7 +308,7 @@ impl<'s, 't> StyleProcessor<'s, 't> {
         ))
     }
 
-    fn style_error(&self, node: Node<'t>, style_error: style::StyleError) -> ProjectError {
+    fn style_error(&self, node: Node<'t>, style_error: solid_style::StyleError) -> ProjectError {
         let payload_start = node
             .node_field("openingElement")
             .and_then(Node::span)
@@ -655,15 +673,15 @@ fn style_ref_targets(style_node: Node<'_>) -> Vec<Node<'_>> {
         .collect()
 }
 
-pub(super) fn is_direct_ref_target(node: Node<'_>) -> bool {
+pub fn is_direct_ref_target(node: Node<'_>) -> bool {
     matches!(node.ty(), "Identifier" | "MemberExpression")
 }
 
-pub(super) fn is_callback_ref(node: Node<'_>) -> bool {
+pub fn is_callback_ref(node: Node<'_>) -> bool {
     matches!(node.ty(), "ArrowFunctionExpression" | "FunctionExpression")
 }
 
-pub(super) fn is_class_attribute(node: Node<'_>) -> bool {
+pub fn is_class_attribute(node: Node<'_>) -> bool {
     node.ty() == "JSXAttribute"
         && node
             .node_field("name")
@@ -671,14 +689,14 @@ pub(super) fn is_class_attribute(node: Node<'_>) -> bool {
             .is_some_and(|name| matches!(name, "class" | "className"))
 }
 
-pub(super) fn class_attribute(opening: Node<'_>) -> Option<Node<'_>> {
+pub fn class_attribute(opening: Node<'_>) -> Option<Node<'_>> {
     opening
         .list_field("attributes")
         .flatten()
         .find(|attribute| is_class_attribute(*attribute))
 }
 
-pub(super) fn push_js_string(out: &mut String, value: &str) {
+pub fn push_js_string(out: &mut String, value: &str) {
     out.push('"');
     for ch in value.chars() {
         match ch {
@@ -699,7 +717,7 @@ pub(super) fn push_js_string(out: &mut String, value: &str) {
     out.push('"');
 }
 
-pub(super) fn push_class_map(out: &mut String, entries: &[ClassMapEntry]) {
+pub fn push_class_map(out: &mut String, entries: &[ClassMapEntry]) {
     out.push('{');
     for (index, entry) in entries.iter().enumerate() {
         if index != 0 {
@@ -712,7 +730,7 @@ pub(super) fn push_class_map(out: &mut String, entries: &[ClassMapEntry]) {
     out.push('}');
 }
 
-pub(super) use solid_tsrx::tape::decode_json_string;
+pub use crate::tape::decode_json_string;
 
 #[cfg(test)]
 mod source_location_tests {

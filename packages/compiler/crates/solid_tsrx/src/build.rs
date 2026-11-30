@@ -5,7 +5,7 @@ use oxc_allocator::{Allocator, ArenaBox, ArenaVec};
 use oxc_ast::{ast::*, builder::AstBuilder as OxcAstBuilder};
 use oxc_span::Span;
 use oxc_str::{Ident, JSStr, Str};
-use oxc_syntax::operator::BinaryOperator;
+use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Builder<'a> {
@@ -46,6 +46,19 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn str(&self, value: &str) -> Str<'a> {
         Str::from_str_in(value, &self.inner())
+    }
+
+    pub(crate) fn concat_js_str<const N: usize>(&self, parts: [JSStr<'_>; N]) -> JSStr<'a> {
+        JSStr::from_js_strs_array_in(parts, &self.inner())
+    }
+
+    pub(crate) fn expression_template_literal(
+        &self,
+        span: Span,
+        quasis: ArenaVec<'a, TemplateElement<'a>>,
+        expressions: ArenaVec<'a, Expression<'a>>,
+    ) -> Expression<'a> {
+        Expression::new_template_literal(span, quasis, expressions, &self.inner())
     }
 
     pub(crate) fn alloc<T>(&self, value: T) -> ArenaBox<'a, T> {
@@ -268,5 +281,180 @@ impl<'a> Builder<'a> {
             JSXClosingFragment::new(span, &self.inner()),
             &self.inner(),
         ))
+    }
+
+    pub(crate) fn alloc_static_member_expression(
+        &self,
+        span: Span,
+        object: Expression<'a>,
+        property: IdentifierName<'a>,
+        optional: bool,
+    ) -> ArenaBox<'a, StaticMemberExpression<'a>> {
+        StaticMemberExpression::boxed(span, object, property, optional, &self.inner())
+    }
+
+    pub(crate) fn alloc_string_literal(
+        &self,
+        span: Span,
+        value: impl Into<JSStr<'a>>,
+        raw: Option<Str<'a>>,
+    ) -> ArenaBox<'a, StringLiteral<'a>> {
+        StringLiteral::boxed(span, value, raw, &self.inner())
+    }
+
+    pub(crate) fn alloc_variable_declaration(
+        &self,
+        span: Span,
+        kind: VariableDeclarationKind,
+        declarations: ArenaVec<'a, VariableDeclarator<'a>>,
+        declare: bool,
+    ) -> ArenaBox<'a, VariableDeclaration<'a>> {
+        VariableDeclaration::boxed(span, kind, declarations, declare, &self.inner())
+    }
+
+    pub(crate) fn expression_assignment(
+        &self,
+        span: Span,
+        operator: AssignmentOperator,
+        left: AssignmentTarget<'a>,
+        right: Expression<'a>,
+    ) -> Expression<'a> {
+        Expression::new_assignment_expression(span, operator, left, right, &self.inner())
+    }
+
+    pub(crate) fn expression_identifier(
+        &self,
+        span: Span,
+        name: impl Into<Ident<'a>>,
+    ) -> Expression<'a> {
+        Expression::new_identifier(span, name, &self.inner())
+    }
+
+    pub(crate) fn expression_logical(
+        &self,
+        span: Span,
+        left: Expression<'a>,
+        operator: LogicalOperator,
+        right: Expression<'a>,
+    ) -> Expression<'a> {
+        Expression::new_logical_expression(span, left, operator, right, &self.inner())
+    }
+
+    pub(crate) fn expression_object(
+        &self,
+        span: Span,
+        properties: ArenaVec<'a, ObjectPropertyKind<'a>>,
+    ) -> Expression<'a> {
+        Expression::new_object_expression(span, properties, &self.inner())
+    }
+
+    pub(crate) fn expression_unary(
+        &self,
+        span: Span,
+        operator: UnaryOperator,
+        argument: Expression<'a>,
+    ) -> Expression<'a> {
+        Expression::new_unary_expression(span, operator, argument, &self.inner())
+    }
+
+    pub(crate) fn identifier_name(
+        &self,
+        span: Span,
+        name: impl Into<Ident<'a>>,
+    ) -> IdentifierName<'a> {
+        IdentifierName::new(span, name, &self.inner())
+    }
+
+    pub(crate) fn jsx_attribute_item_string(
+        &self,
+        span: Span,
+        name: &str,
+        value: impl Into<JSStr<'a>>,
+    ) -> JSXAttributeItem<'a> {
+        JSXAttributeItem::Attribute(JSXAttribute::boxed(
+            span,
+            JSXAttributeName::Identifier(JSXIdentifier::boxed(span, self.str(name), &self.inner())),
+            Some(JSXAttributeValue::StringLiteral(
+                self.alloc_string_literal(span, value, None),
+            )),
+            &self.inner(),
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn object_property_kind_object_property(
+        &self,
+        span: Span,
+        kind: PropertyKind,
+        key: PropertyKey<'a>,
+        value: Expression<'a>,
+        method: bool,
+        shorthand: bool,
+        computed: bool,
+    ) -> ObjectPropertyKind<'a> {
+        ObjectPropertyKind::new_object_property(
+            span,
+            kind,
+            property_key(key, computed),
+            value,
+            method,
+            shorthand,
+            &self.inner(),
+        )
+    }
+
+    pub(crate) fn statement_block(
+        &self,
+        span: Span,
+        body: ArenaVec<'a, Statement<'a>>,
+    ) -> Statement<'a> {
+        Statement::new_block_statement(span, body, &self.inner())
+    }
+
+    pub(crate) fn statement_if(
+        &self,
+        span: Span,
+        test: Expression<'a>,
+        consequent: Statement<'a>,
+        alternate: Option<Statement<'a>>,
+    ) -> Statement<'a> {
+        Statement::new_if_statement(span, test, consequent, alternate, &self.inner())
+    }
+
+    pub(crate) fn template_element(
+        &self,
+        span: Span,
+        value: TemplateElementValue<'a>,
+        tail: bool,
+    ) -> TemplateElement<'a> {
+        TemplateElement::new(span, value, tail, &self.inner())
+    }
+
+    pub(crate) fn variable_declarator(
+        &self,
+        span: Span,
+        _kind: VariableDeclarationKind,
+        id: BindingPattern<'a>,
+        type_annotation: Option<ArenaBox<'a, TSTypeAnnotation<'a>>>,
+        init: Option<Expression<'a>>,
+        definite: bool,
+    ) -> VariableDeclarator<'a> {
+        VariableDeclarator::new(span, id, type_annotation, init, definite, &self.inner())
+    }
+
+    pub(crate) fn vec_from_array<T, const N: usize>(&self, values: [T; N]) -> ArenaVec<'a, T> {
+        ArenaVec::from_array_in(values, &self.inner())
+    }
+}
+
+fn property_key(key: PropertyKey<'_>, computed: bool) -> PropertyKey<'_> {
+    match (key, computed) {
+        (PropertyKey::StringLiteral(literal), false) => PropertyKey::StaticStringLiteral(literal),
+        (PropertyKey::NumericLiteral(literal), false) => PropertyKey::StaticNumericLiteral(literal),
+        (PropertyKey::BigIntLiteral(literal), false) => PropertyKey::StaticBigIntLiteral(literal),
+        (PropertyKey::StaticStringLiteral(literal), true) => PropertyKey::StringLiteral(literal),
+        (PropertyKey::StaticNumericLiteral(literal), true) => PropertyKey::NumericLiteral(literal),
+        (PropertyKey::StaticBigIntLiteral(literal), true) => PropertyKey::BigIntLiteral(literal),
+        (key, _) => key,
     }
 }

@@ -22,11 +22,11 @@ use super::{
         self, CodeBlock, ControlFlow, ForLoop, IfChain, RenderShape as Shape,
         Switch as SemanticSwitch, SwitchArm, TemplateSite, Try as SemanticTry,
     },
-    style_projection::{
-        self, RefSetup, StyleAction, StyleProjection, class_attribute, decode_json_string,
-        is_callback_ref, is_class_attribute, is_direct_ref_target, push_class_map, push_js_string,
-    },
     tape::Node,
+};
+use solid_tsrx::style_projection::{
+    self, RefSetup, StyleAction, StyleProjection, class_attribute, decode_json_string,
+    is_callback_ref, is_class_attribute, is_direct_ref_target, push_class_map, push_js_string,
 };
 
 /// Result of projecting one TSRX module to plain TSX.
@@ -42,21 +42,7 @@ pub struct Projection {
     pub(super) source_map: ProjectionMap,
 }
 
-/// A structured frontend diagnostic in authored coordinates.
-pub struct ProjectError {
-    pub message: String,
-    /// Authored byte offset the diagnostic points at.
-    pub start: u32,
-}
-
-impl ProjectError {
-    fn new(message: impl Into<String>, node: Node<'_>) -> Self {
-        Self {
-            message: message.into(),
-            start: node.span().map(|(start, _)| start).unwrap_or(0),
-        }
-    }
-}
+pub use solid_tsrx::style_projection::ProjectError;
 
 type Result<T> = std::result::Result<T, ProjectError>;
 

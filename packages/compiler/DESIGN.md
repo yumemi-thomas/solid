@@ -70,8 +70,8 @@ so legacy (as `solid_legacy::style`) and the rebuild's TSRX lowering call the sa
 copied, renames the generated Solid helpers to `__tsrx_*` imports, prints once, and composes the
 source map and the exact mappings back to the TSRX; `utf16::to_utf16` converts the offsets for
 the napi host (`src/typecheck.rs`). The front half, legacy's `run_tooling_frontend` and
-`tsrx/project.rs`, stays in legacy until `style_projection` has moved with the frontend into
-`solid_tsrx`; then it moves into this crate on top of the shared IR.
+`tsrx/project.rs`, stays in legacy for now; it plans its styles with `solid_tsrx::style_projection`
+(moved with the lowering), and moves into this crate on top of the shared IR.
 
 Universal output is the `universal` module of `solid_emit_dom`, not a crate of its own: its
 components, fragments, holes and conditions, `<Show>` ternaries, refs, `Sources`, shapes and the
@@ -170,14 +170,14 @@ pub struct Module<'a> {
 ```
 
 - TSX/JSX: `oxc_parser`, as today.
-- TSRX (as built, slice S3; `solid_syntax::tsrx`, feature `tsrx`): the engine validates the
+- TSRX (as built, slice S6; `solid_syntax::tsrx`, feature `tsrx`): the engine validates the
   module once and its `FlatTape` becomes the semantic IR; the parser's legal-TSX scaffold is
-  parsed once with oxc 0.160 and becomes the tree, each control-flow construct replaced by the
-  Solid JSX legacy builds. That lowering is legacy's, moved into `solid_tsrx` (legacy imports it
-  and adds its template and style passes). Authored nodes keep authored spans; generated ones
-  get legacy's map-mode spans (empty ones `(0, 0)`). No NodeId-keyed table is needed:
-  `Module::is_tsrx` is the only TSRX fact downstream (the empty stylesheet, the `input.tsrx` map
-  name, and `<Show>` elements the source does not spell).
+  parsed once with oxc 0.160 and becomes the tree, each control-flow construct, template site
+  and scoped-style scaffold replaced by the Solid JSX legacy builds. That lowering is legacy's,
+  moved whole into `solid_tsrx::lower` (legacy calls it). Authored nodes keep authored spans;
+  generated ones get legacy's map-mode spans (empty ones `(0, 0)`). No NodeId-keyed table is
+  needed: `Module::is_tsrx` is the only TSRX fact downstream (the `input.tsrx` map name and
+  `<Show>` elements the source does not spell); the stylesheet comes back beside the tree.
 - `syntax` is the only crate that reads source bytes.
 
 ## Facts
@@ -933,8 +933,10 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
    the cutover, where its comment placement changes as an intended ledger change. Then
    `crates/solid_legacy` is deleted. S3 is built: with source maps the rebuilt `transform`
    compiles TSRX control flow through the lowering moved into `solid_tsrx` (see Syntax), and
-   S4 its template sites (dynamic tags, shorthand attributes, raw scripts). It refuses TSRX
-   without source maps (legacy clears every span then), `<style>`, a built-in tag at offset 0
+   S4 its template sites (dynamic tags, shorthand attributes, raw scripts), and S6 its scoped
+   styles: legacy's whole lowering, `style_projection` included, is `solid_tsrx::lower::frontend`,
+   which legacy and the rebuild both call. It refuses TSRX without source maps (legacy clears
+   every span then), a built-in tag at offset 0
    when the module binds that name (legacy keys shadowing by span start, so one shadowed
    generated tag shadows them all), and SSR hoisted props of components that share a span
    start (legacy keys props sites by it).

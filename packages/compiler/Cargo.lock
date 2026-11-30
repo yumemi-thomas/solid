@@ -1721,6 +1721,7 @@ dependencies = [
  "oxc_span 0.160.0",
  "oxc_str 0.160.0",
  "oxc_syntax 0.160.0",
+ "solid_style",
  "tsrx_parser_engine",
  "tsrx_syntax",
  "tsrx_tape_schema",

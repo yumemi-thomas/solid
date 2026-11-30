@@ -14,6 +14,7 @@ oxc_parser.workspace = true
 oxc_span.workspace = true
 oxc_str.workspace = true
 oxc_syntax.workspace = true
+solid_style.workspace = true
 # `tsrx_parser_engine` (the community oxc-tsrx project, pinned by revision) is the only TSRX
 # grammar authority on the Rust side; it carries its own git-pinned oxc, and no oxc types cross
 # the boundary (the parse result is a revision-neutral FlatTape).

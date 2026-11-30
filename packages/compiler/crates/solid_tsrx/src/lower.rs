@@ -1,23 +1,24 @@
-//! Direct lowering from compiler-owned TSRX semantics to Oxc AST: the control-flow part.
+//! Direct lowering from compiler-owned TSRX semantics to Oxc AST.
 //!
-//! Moved from legacy (`solid_legacy/src/tsrx/lower.rs`), which imports it and adds its template
-//! and scoped-style passes around it, so that legacy and the rebuild build the same tree. The
-//! steps run in this order: [`check_supported`], [`LeafProgram::parse`],
-//! [`check_control_count`], [`replace_template_sites`], the style scaffold pass (legacy only, for
-//! now), [`replace_controls`], [`anchor_dynamic_elements`], [`finalize_code_blocks`], the style
-//! owners (legacy only),
-//! [`sanitize_text`] and [`LeafProgram::finish`].
+//! Moved from legacy (`solid_legacy/src/tsrx/lower.rs`), which calls [`frontend`] as the
+//! rebuild does, so both build the same tree. The steps: the engine and the semantic IR, the
+//! scoped-style plan, the scaffold parse ([`LeafProgram::parse`]), then the template-site,
+//! style-scaffold and control-flow replacements, the `Dynamic` anchors, the code-block returns,
+//! the style owners' setups, the text spans, and the authored comments.
 
 use std::collections::{HashMap, HashSet};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, Expression, FunctionBody, JSXAttributeItem, JSXAttributeName, JSXAttributeValue,
-    JSXChild, JSXElement, JSXElementName, Statement,
+    Argument, AssignmentTarget, Expression, FunctionBody, JSXAttributeItem, JSXAttributeName,
+    JSXAttributeValue, JSXChild, JSXElement, JSXElementName, Program, PropertyKey, PropertyKind,
+    Statement, TemplateElementValue, VariableDeclarationKind,
 };
 use oxc_ast_visit::{Visit, VisitMut, walk, walk_mut};
 use oxc_span::{GetSpan, Span};
-use oxc_syntax::operator::BinaryOperator;
+use oxc_str::JSStr;
+use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator};
+use solid_style::ClassMapEntry;
 use tsrx_syntax::ControlContext;
 
 use crate::{
@@ -28,15 +29,35 @@ use crate::{
         AuthoredSpan, CodeBlock, ControlFlow, ForLoop, IfChain, SolidTsrxModule, TemplateBlock,
         TemplateSite, Try as SemanticTry,
     },
+    style_projection::{
+        RefSetup, StyleAction, StyleProjection, is_callback_ref, is_direct_ref_target,
+    },
     tape::Node,
 };
+
+/// Lowers a TSRX module: its tree, with the spans legacy gives it before clearing them, and its
+/// scoped styles.
+pub fn frontend<'a>(
+    allocator: &'a Allocator,
+    source: &str,
+    filename: Option<&str>,
+) -> Result<DirectLowered<'a>, FrontendError> {
+    let filename = filename.unwrap_or("input.tsrx");
+    let tape = crate::parse_tape(source, filename)?;
+    let semantic = crate::lower_semantic(source, &tape)?;
+    let styles = crate::style_projection::plan(source, filename, &semantic).map_err(|error| {
+        let (line, column) = crate::line_column(source, error.start);
+        FrontendError::new(format!("{} ({line}:{column})", error.message))
+    })?;
+    lower(allocator, source, &semantic, &styles)
+}
 
 fn direct_invariant(message: &str) -> FrontendError {
     FrontendError::transform(format!("TSRX direct lowering invariant failed: {message}"))
 }
 
 /// Fails unless semantic validation admitted only blocks the lowering supports.
-pub fn check_supported(semantic: &SolidTsrxModule<'_>) -> Result<(), FrontendError> {
+fn check_supported(semantic: &SolidTsrxModule<'_>) -> Result<(), FrontendError> {
     if is_supported(semantic) {
         Ok(())
     } else {
@@ -55,7 +76,7 @@ fn controls<'s, 't>(semantic: &'s SolidTsrxModule<'t>) -> Vec<&'s ControlFlow<'t
 }
 
 /// Fails unless the scaffold marks as many control-flow constructs as the IR holds.
-pub fn check_control_count(
+fn check_control_count(
     leaves: &LeafProgram<'_>,
     semantic: &SolidTsrxModule<'_>,
 ) -> Result<(), FrontendError> {
@@ -69,18 +90,18 @@ pub fn check_control_count(
 }
 
 /// What [`replace_controls`] leaves for the later steps.
-pub struct Replaced {
+struct Replaced {
     /// The code blocks replaced, by the start of their render: their origin's span.
-    pub code_blocks: HashMap<u32, Span>,
+    code_blocks: HashMap<u32, Span>,
     /// Every code block, by the start of its render: its origin's start.
-    pub function_style_owners: HashMap<u32, u32>,
+    function_style_owners: HashMap<u32, u32>,
     /// Authored parenthesized expressions, by outer start: the inner start.
-    pub parenthesized_starts: HashMap<u32, u32>,
+    parenthesized_starts: HashMap<u32, u32>,
 }
 
 /// Lowers every control-flow construct and code block, rebases the scaffold's spans to authored
 /// ones, and puts the lowered expressions in place of their scaffolds.
-pub fn replace_controls<'a>(
+fn replace_controls<'a>(
     allocator: &'a Allocator,
     leaves: &mut LeafProgram<'a>,
     semantic: &SolidTsrxModule<'_>,
@@ -180,7 +201,7 @@ pub fn replace_controls<'a>(
 
 /// Turns the last expression statement of each function whose body is a code block into its
 /// `return`.
-pub fn finalize_code_blocks<'a>(
+fn finalize_code_blocks<'a>(
     allocator: &'a Allocator,
     program: &mut oxc_ast::ast::Program<'a>,
     code_blocks: &mut HashMap<u32, Span>,
@@ -203,7 +224,7 @@ pub fn finalize_code_blocks<'a>(
 
 /// Replaces the template-site scaffolds: raw-script payloads become string literals, shorthand
 /// attribute markers their authored names, and dynamic-tag markers `Dynamic` with `component`.
-pub fn replace_template_sites<'a>(
+fn replace_template_sites<'a>(
     allocator: &'a Allocator,
     leaves: &mut LeafProgram<'a>,
     semantic: &SolidTsrxModule<'_>,
@@ -228,7 +249,7 @@ pub fn replace_template_sites<'a>(
 }
 
 /// Gives each generated `Dynamic` element its dynamic tag's generated span.
-pub fn anchor_dynamic_elements(
+fn anchor_dynamic_elements(
     program: &mut oxc_ast::ast::Program<'_>,
     semantic: &SolidTsrxModule<'_>,
 ) {
@@ -247,7 +268,7 @@ pub fn anchor_dynamic_elements(
 }
 
 /// Re-anchors every JSX text whose span does not read its text (see [`AuthoredJsxTextSanitizer`]).
-pub fn sanitize_text(program: &mut oxc_ast::ast::Program<'_>, source: &str) {
+fn sanitize_text(program: &mut oxc_ast::ast::Program<'_>, source: &str) {
     AuthoredJsxTextSanitizer { source }.visit_program(program);
 }
 
@@ -772,7 +793,7 @@ fn ast_span(span: AuthoredSpan) -> Span {
     Span::new(span.start, span.end)
 }
 
-pub fn generated_span(span: AuthoredSpan) -> Span {
+fn generated_span(span: AuthoredSpan) -> Span {
     Span::new(span.start, span.start)
 }
 
@@ -781,7 +802,7 @@ fn ast_span_of(node: Node<'_>) -> Span {
         .map_or(Span::default(), |(start, end)| Span::new(start, end))
 }
 
-pub fn identifier_name(node: Node<'_>) -> Option<&str> {
+fn identifier_name(node: Node<'_>) -> Option<&str> {
     (node.ty() == "Identifier")
         .then(|| node.str_field("name"))
         .flatten()
@@ -1059,7 +1080,7 @@ impl<'a> VisitMut<'a> for FunctionCodeBlockFinalizer<'a, '_> {
     }
 }
 
-pub fn jsx_element_start(element: &JSXElement<'_>) -> u32 {
+fn jsx_element_start(element: &JSXElement<'_>) -> u32 {
     if element.span != Span::default() {
         element.span.start
     } else {
@@ -1067,7 +1088,7 @@ pub fn jsx_element_start(element: &JSXElement<'_>) -> u32 {
     }
 }
 
-pub fn jsx_fragment_start(fragment: &oxc_ast::ast::JSXFragment<'_>) -> u32 {
+fn jsx_fragment_start(fragment: &oxc_ast::ast::JSXFragment<'_>) -> u32 {
     if fragment.span != Span::default() {
         fragment.span.start
     } else {
@@ -1075,7 +1096,7 @@ pub fn jsx_fragment_start(fragment: &oxc_ast::ast::JSXFragment<'_>) -> u32 {
     }
 }
 
-pub fn first_authored_start(expression: &Expression<'_>) -> Option<u32> {
+fn first_authored_start(expression: &Expression<'_>) -> Option<u32> {
     let mut finder = AuthoredStartFinder { start: None };
     finder.visit_expression(expression);
     finder.start
@@ -1248,7 +1269,7 @@ impl<'a> VisitMut<'a> for TemplateScaffoldReplacer<'a, '_, '_> {
     }
 }
 
-pub fn marker_index(name: &str, prefix: &str, tag: &str, suffix: bool) -> Option<usize> {
+fn marker_index(name: &str, prefix: &str, tag: &str, suffix: bool) -> Option<usize> {
     let digits = name.strip_prefix(prefix)?.strip_prefix(tag)?;
     let digits = if suffix {
         digits.strip_suffix('_')?
@@ -1260,7 +1281,7 @@ pub fn marker_index(name: &str, prefix: &str, tag: &str, suffix: bool) -> Option
         .flatten()
 }
 
-pub fn jsx_element_name<'a>(name: &'a JSXElementName<'_>) -> Option<&'a str> {
+fn jsx_element_name<'a>(name: &'a JSXElementName<'_>) -> Option<&'a str> {
     match name {
         JSXElementName::Identifier(identifier) => Some(identifier.name.as_str()),
         JSXElementName::IdentifierReference(identifier) => Some(identifier.name.as_str()),
@@ -1268,7 +1289,7 @@ pub fn jsx_element_name<'a>(name: &'a JSXElementName<'_>) -> Option<&'a str> {
     }
 }
 
-pub fn jsx_attribute_name<'a>(name: &'a JSXAttributeName<'_>) -> Option<&'a str> {
+fn jsx_attribute_name<'a>(name: &'a JSXAttributeName<'_>) -> Option<&'a str> {
     match name {
         JSXAttributeName::Identifier(identifier) => Some(identifier.name.as_str()),
         _ => None,
@@ -1314,5 +1335,601 @@ impl<'a> VisitMut<'a> for DynamicElementAnchorer<'_> {
             }
         }
         walk_mut::walk_jsx_element(self, element);
+    }
+}
+
+/// A lowered module: its tree and its scoped styles.
+pub struct DirectLowered<'a> {
+    pub program: Program<'a>,
+    pub css: String,
+    pub css_hash: Option<String>,
+}
+
+fn lower<'a>(
+    allocator: &'a Allocator,
+    source: &str,
+    semantic: &SolidTsrxModule<'_>,
+    styles: &StyleProjection<'_>,
+) -> Result<DirectLowered<'a>, FrontendError> {
+    check_supported(semantic)?;
+    let mut leaves = LeafProgram::parse(allocator, source)?;
+    let Some(style_owner_setups) =
+        build_style_owner_setups(allocator, Builder::new(allocator), &leaves, styles)
+    else {
+        return Err(direct_invariant(
+            "a scoped style ref target could not be loaded",
+        ));
+    };
+    check_control_count(&leaves, semantic)?;
+
+    replace_template_sites(allocator, &mut leaves, semantic, source)?;
+    let mut style_lowerer = StyleScaffoldLowerer::new(Builder::new(allocator), &leaves.map, styles);
+    style_lowerer.visit_program(&mut leaves.program);
+    if !style_lowerer.complete() {
+        return Err(direct_invariant(
+            "a scoped style action could not be applied",
+        ));
+    }
+
+    let Replaced {
+        mut code_blocks,
+        function_style_owners,
+        parenthesized_starts,
+    } = replace_controls(allocator, &mut leaves, semantic)?;
+    anchor_dynamic_elements(&mut leaves.program, semantic);
+
+    finalize_code_blocks(
+        allocator,
+        &mut leaves.program,
+        &mut code_blocks,
+        &parenthesized_starts,
+    )?;
+    let mut style_owners = StyleOwnerLowerer::new(
+        Builder::new(allocator),
+        style_owner_setups,
+        function_style_owners,
+    );
+    style_owners.visit_program(&mut leaves.program);
+    if !style_owners.complete() {
+        return Err(direct_invariant(&format!(
+            "scoped style owners could not be located; missing {:?}, observed {:?}",
+            style_owners.setups.keys().collect::<Vec<_>>(),
+            style_owners.observed
+        )));
+    }
+    sanitize_text(&mut leaves.program, source);
+    let authored = allocator.alloc_str(source);
+    Ok(DirectLowered {
+        program: leaves.finish(authored),
+        css: styles.css.clone(),
+        css_hash: styles.css_hash.clone(),
+    })
+}
+
+fn build_style_owner_setups<'a>(
+    allocator: &'a Allocator,
+    ast: Builder<'a>,
+    leaves: &LeafProgram<'a>,
+    styles: &StyleProjection<'_>,
+) -> Option<HashMap<u32, Vec<Statement<'a>>>> {
+    let mut owners = HashMap::new();
+    for (owner, setups) in &styles.owner_setups {
+        let mut statements = Vec::new();
+        for setup in setups {
+            statements.extend(build_ref_setup(allocator, ast, leaves, setup)?);
+        }
+        owners.insert(*owner, statements);
+    }
+    Some(owners)
+}
+
+fn build_ref_setup<'a>(
+    allocator: &'a Allocator,
+    ast: Builder<'a>,
+    leaves: &LeafProgram<'a>,
+    setup: &RefSetup<'_>,
+) -> Option<Vec<Statement<'a>>> {
+    let (start, end) = setup.target.span()?;
+    let target = leaves.expression(allocator, AuthoredSpan { start, end })?;
+    let span = Span::default();
+    if is_direct_ref_target(setup.target) {
+        let target = match target {
+            Expression::Identifier(target) => AssignmentTarget::AssignmentTargetIdentifier(target),
+            Expression::ComputedMemberExpression(target) => {
+                AssignmentTarget::ComputedMemberExpression(target)
+            }
+            Expression::StaticMemberExpression(target) => {
+                AssignmentTarget::StaticMemberExpression(target)
+            }
+            Expression::PrivateFieldExpression(target) => {
+                AssignmentTarget::PrivateFieldExpression(target)
+            }
+            _ => return None,
+        };
+        let value = style_class_map(ast, &setup.class_map);
+        return Some(vec![ast.statement_expression(
+            span,
+            ast.expression_assignment(span, AssignmentOperator::Assign, target, value),
+        )]);
+    }
+    if is_callback_ref(setup.target) {
+        let value = style_class_map(ast, &setup.class_map);
+        return Some(vec![ast.statement_expression(
+            span,
+            ast.expression_call(span, target, ast.vec1(Argument::from(value))),
+        )]);
+    }
+
+    let temp = setup.temp_name.as_deref()?;
+    let declaration = Statement::VariableDeclaration(ast.alloc_variable_declaration(
+        span,
+        VariableDeclarationKind::Let,
+        ast.vec1(ast.variable_declarator(
+            span,
+            VariableDeclarationKind::Let,
+            ast.binding_pattern_binding_identifier(span, ast.str(temp)),
+            None,
+            Some(target),
+            false,
+        )),
+        false,
+    ));
+    let function_test = ast.expression_binary(
+        span,
+        ast.expression_unary(
+            span,
+            UnaryOperator::Typeof,
+            ast.expression_identifier(span, ast.str(temp)),
+        ),
+        BinaryOperator::StrictEquality,
+        ast.expression_string_literal(span, "function", None),
+    );
+    let call = ast.statement_expression(
+        span,
+        ast.expression_call(
+            span,
+            ast.expression_identifier(span, ast.str(temp)),
+            ast.vec1(Argument::from(style_class_map(ast, &setup.class_map))),
+        ),
+    );
+    let object_test = ast.expression_logical(
+        span,
+        ast.expression_identifier(span, ast.str(temp)),
+        LogicalOperator::And,
+        ast.expression_binary(
+            span,
+            ast.expression_unary(
+                span,
+                UnaryOperator::Typeof,
+                ast.expression_identifier(span, ast.str(temp)),
+            ),
+            BinaryOperator::StrictEquality,
+            ast.expression_string_literal(span, "object", None),
+        ),
+    );
+    let current_test = ast.expression_binary(
+        span,
+        ast.expression_string_literal(span, "current", None),
+        BinaryOperator::In,
+        ast.expression_identifier(span, ast.str(temp)),
+    );
+    let current_assignment = style_ref_member_assignment(ast, span, temp, "current", setup);
+    let value_test = ast.expression_binary(
+        span,
+        ast.expression_string_literal(span, "value", None),
+        BinaryOperator::In,
+        ast.expression_identifier(span, ast.str(temp)),
+    );
+    let value_assignment = style_ref_member_assignment(ast, span, temp, "value", setup);
+    let object_body = ast.statement_block(
+        span,
+        ast.vec1(ast.statement_if(
+            span,
+            current_test,
+            current_assignment,
+            Some(ast.statement_if(span, value_test, value_assignment, None)),
+        )),
+    );
+    Some(vec![
+        declaration,
+        ast.statement_if(
+            span,
+            function_test,
+            ast.statement_block(span, ast.vec1(call)),
+            Some(ast.statement_if(span, object_test, object_body, None)),
+        ),
+    ])
+}
+
+fn style_ref_member_assignment<'a>(
+    ast: Builder<'a>,
+    span: Span,
+    temp: &str,
+    property: &str,
+    setup: &RefSetup<'_>,
+) -> Statement<'a> {
+    let target = AssignmentTarget::StaticMemberExpression(ast.alloc_static_member_expression(
+        span,
+        ast.expression_identifier(span, ast.str(temp)),
+        ast.identifier_name(span, ast.str(property)),
+        false,
+    ));
+    ast.statement_expression(
+        span,
+        ast.expression_assignment(
+            span,
+            AssignmentOperator::Assign,
+            target,
+            style_class_map(ast, &setup.class_map),
+        ),
+    )
+}
+
+fn style_class_map<'a>(ast: Builder<'a>, entries: &[ClassMapEntry]) -> Expression<'a> {
+    let properties = ast.vec_from_iter(entries.iter().map(|entry| {
+        let span = Span::default();
+        ast.object_property_kind_object_property(
+            span,
+            PropertyKind::Init,
+            PropertyKey::StringLiteral(ast.alloc_string_literal(
+                span,
+                ast.str(&entry.class_name),
+                None,
+            )),
+            ast.expression_string_literal(span, ast.str(&entry.value), None),
+            false,
+            false,
+            false,
+        )
+    }));
+    ast.expression_object(Span::default(), properties)
+}
+
+struct StyleOwnerLowerer<'a> {
+    ast: Builder<'a>,
+    setups: HashMap<u32, Vec<Statement<'a>>>,
+    function_owners: HashMap<u32, u32>,
+    observed: Vec<u32>,
+}
+
+impl<'a> StyleOwnerLowerer<'a> {
+    fn new(
+        ast: Builder<'a>,
+        setups: HashMap<u32, Vec<Statement<'a>>>,
+        function_owners: HashMap<u32, u32>,
+    ) -> Self {
+        Self {
+            ast,
+            setups,
+            function_owners,
+            observed: Vec::new(),
+        }
+    }
+
+    fn complete(&self) -> bool {
+        self.setups.is_empty()
+    }
+
+    fn take(&mut self, start: u32) -> Option<Vec<Statement<'a>>> {
+        if let Some(setups) = self.setups.remove(&start) {
+            return Some(setups);
+        }
+        let owner = self
+            .setups
+            .keys()
+            .copied()
+            .filter(|owner| owner.abs_diff(start) <= 2)
+            .min_by_key(|owner| owner.abs_diff(start))?;
+        self.setups.remove(&owner)
+    }
+
+    fn wrap(
+        &self,
+        span: Span,
+        expression: Expression<'a>,
+        setups: Vec<Statement<'a>>,
+    ) -> Expression<'a> {
+        let mut statements = self.ast.vec_from_iter(setups);
+        statements.push(self.ast.statement_return(span, Some(expression)));
+        let parameters = self.ast.formal_parameters(span, self.ast.vec());
+        let body = self.ast.function_body(span, statements);
+        let arrow = self
+            .ast
+            .expression_arrow_function(span, false, parameters, body);
+        self.ast.expression_call(span, arrow, self.ast.vec())
+    }
+}
+
+impl<'a> VisitMut<'a> for StyleOwnerLowerer<'a> {
+    fn visit_expression(&mut self, expression: &mut Expression<'a>) {
+        let start = match expression {
+            Expression::JSXElement(element) => Some(jsx_element_start(element)),
+            Expression::JSXFragment(fragment) => Some(jsx_fragment_start(fragment)),
+            _ => None,
+        };
+        self.observed.extend(start);
+        if let Some(setups) = start.and_then(|start| self.take(start)) {
+            let span = expression.span();
+            let owned = std::mem::replace(
+                expression,
+                self.ast.expression_null_literal(Span::default()),
+            );
+            *expression = self.wrap(span, owned, setups);
+        }
+        walk_mut::walk_expression(self, expression);
+    }
+
+    fn visit_jsx_children(&mut self, children: &mut oxc_allocator::Vec<'a, JSXChild<'a>>) {
+        let old = std::mem::replace(children, self.ast.vec());
+        for child in old {
+            let start = match &child {
+                JSXChild::Element(element) => Some(jsx_element_start(element)),
+                JSXChild::Fragment(fragment) => Some(jsx_fragment_start(fragment)),
+                _ => None,
+            };
+            self.observed.extend(start);
+            if let Some(setups) = start.and_then(|start| self.take(start)) {
+                let span = child.span();
+                let expression = match child {
+                    JSXChild::Element(element) => Expression::JSXElement(element),
+                    JSXChild::Fragment(fragment) => Expression::JSXFragment(fragment),
+                    _ => unreachable!("only JSX owners are wrapped"),
+                };
+                children.push(
+                    self.ast
+                        .jsx_child_expression(span, self.wrap(span, expression, setups)),
+                );
+            } else {
+                children.push(child);
+            }
+        }
+        walk_mut::walk_jsx_children(self, children);
+    }
+
+    fn visit_function_body(&mut self, body: &mut FunctionBody<'a>) {
+        self.observed.push(body.span.start);
+        let direct = self.take(body.span.start);
+        let function_owner = body
+            .statements
+            .last()
+            .and_then(|statement| match statement {
+                Statement::ReturnStatement(statement) => statement.argument.as_ref(),
+                _ => None,
+            })
+            .map(|expression| match expression {
+                Expression::JSXElement(element) => jsx_element_start(element),
+                Expression::JSXFragment(fragment) => jsx_fragment_start(fragment),
+                expression => first_authored_start(expression).unwrap_or(expression.span().start),
+            })
+            .and_then(|render| self.function_owners.get(&render).copied())
+            .and_then(|owner| self.setups.remove(&owner));
+        if let Some(setups) = direct.or(function_owner) {
+            let insert_at = body.statements.len().saturating_sub(1);
+            for (offset, setup) in setups.into_iter().enumerate() {
+                body.statements.insert(insert_at + offset, setup);
+            }
+        }
+        walk_mut::walk_function_body(self, body);
+    }
+}
+
+struct StyleScaffoldLowerer<'a, 'm> {
+    ast: Builder<'a>,
+    map: &'m LeafMap,
+    actions: HashMap<u32, StyleAction>,
+    hashes: HashMap<u32, Vec<String>>,
+}
+
+impl<'a, 'm> StyleScaffoldLowerer<'a, 'm> {
+    fn new(ast: Builder<'a>, map: &'m LeafMap, styles: &StyleProjection<'_>) -> Self {
+        Self {
+            ast,
+            map,
+            actions: styles
+                .actions
+                .iter()
+                .map(|(start, action)| (*start, action.clone()))
+                .collect(),
+            hashes: styles
+                .element_hashes
+                .iter()
+                .map(|(start, hashes)| (*start, hashes.clone()))
+                .collect(),
+        }
+    }
+
+    fn complete(&self) -> bool {
+        self.actions.is_empty() && self.hashes.is_empty()
+    }
+
+    fn action_for(&mut self, element: &JSXElement<'_>) -> Option<StyleAction> {
+        self.map
+            .authored_start(element.span)
+            .and_then(|start| self.actions.remove(&start))
+    }
+
+    fn empty_style(element: &mut JSXElement<'a>) {
+        element.children.clear();
+        element.closing_element = None;
+    }
+
+    fn class_map(&self, entries: &[ClassMapEntry]) -> Expression<'a> {
+        let properties = self.ast.vec_from_iter(entries.iter().map(|entry| {
+            let span = Span::default();
+            self.ast.object_property_kind_object_property(
+                span,
+                PropertyKind::Init,
+                PropertyKey::StringLiteral(self.ast.alloc_string_literal(
+                    span,
+                    self.ast.str(&entry.class_name),
+                    None,
+                )),
+                self.ast
+                    .expression_string_literal(span, self.ast.str(&entry.value), None),
+                false,
+                false,
+                false,
+            )
+        }));
+        self.ast.expression_object(Span::default(), properties)
+    }
+
+    fn inject_hash(&self, element: &mut JSXElement<'a>, hash: &str) {
+        let class = element
+            .opening_element
+            .attributes
+            .iter_mut()
+            .find_map(|attribute| match attribute {
+                JSXAttributeItem::Attribute(attribute)
+                    if matches!(
+                        jsx_attribute_name(&attribute.name),
+                        Some("class" | "className")
+                    ) =>
+                {
+                    Some(attribute)
+                }
+                _ => None,
+            });
+        let Some(class) = class else {
+            element
+                .opening_element
+                .attributes
+                .push(self.ast.jsx_attribute_item_string(
+                    Span::default(),
+                    "class",
+                    self.ast.str(hash),
+                ));
+            return;
+        };
+        match class.value.as_mut() {
+            None => {
+                class.value = Some(JSXAttributeValue::StringLiteral(
+                    self.ast
+                        .alloc_string_literal(Span::default(), self.ast.str(hash), None),
+                ));
+            }
+            Some(JSXAttributeValue::StringLiteral(value)) => {
+                value.value =
+                    self.ast
+                        .concat_js_str([value.value, JSStr::from(" "), JSStr::from(hash)]);
+                value.raw = None;
+            }
+            Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                let Some(expression) = container.expression.as_expression_mut() else {
+                    return;
+                };
+                let expression = std::mem::replace(
+                    expression,
+                    self.ast.expression_null_literal(Span::default()),
+                );
+                let empty = self.ast.str("");
+                let suffix = self.ast.str(&format!(" {hash}"));
+                let quasis = self.ast.vec_from_array([
+                    self.ast.template_element(
+                        Span::default(),
+                        TemplateElementValue {
+                            raw: empty,
+                            cooked: Some(empty.into()),
+                        },
+                        false,
+                    ),
+                    self.ast.template_element(
+                        Span::default(),
+                        TemplateElementValue {
+                            raw: suffix,
+                            cooked: Some(suffix.into()),
+                        },
+                        true,
+                    ),
+                ]);
+                container.expression = self
+                    .ast
+                    .expression_template_literal(Span::default(), quasis, self.ast.vec1(expression))
+                    .into();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl<'a> VisitMut<'a> for StyleScaffoldLowerer<'a, '_> {
+    fn visit_expression(&mut self, expression: &mut Expression<'a>) {
+        let action = match expression {
+            Expression::JSXElement(element) => self.action_for(element),
+            _ => None,
+        };
+        match action {
+            Some(StyleAction::Remove) => {
+                *expression = self.ast.expression_null_literal(Span::default());
+                return;
+            }
+            Some(StyleAction::ClassMap(entries)) => {
+                *expression = self.class_map(&entries);
+                return;
+            }
+            Some(StyleAction::EmptyElement) => {
+                let Expression::JSXElement(element) = expression else {
+                    unreachable!("style action was selected from a JSX element");
+                };
+                Self::empty_style(element);
+            }
+            None => {}
+        }
+        walk_mut::walk_expression(self, expression);
+    }
+
+    fn visit_jsx_children(&mut self, children: &mut oxc_allocator::Vec<'a, JSXChild<'a>>) {
+        let old = std::mem::replace(children, self.ast.vec());
+        for mut child in old {
+            let action = match &child {
+                JSXChild::Element(element) => self.action_for(element),
+                _ => None,
+            };
+            match action {
+                Some(StyleAction::Remove) => continue,
+                Some(StyleAction::ClassMap(entries)) => {
+                    let expression = self.class_map(&entries);
+                    children.push(self.ast.jsx_child_expression(Span::default(), expression));
+                }
+                Some(StyleAction::EmptyElement) => {
+                    let JSXChild::Element(element) = &mut child else {
+                        unreachable!("style action was selected from a JSX element");
+                    };
+                    Self::empty_style(element);
+                    children.push(child);
+                }
+                None => children.push(child),
+            }
+        }
+        walk_mut::walk_jsx_children(self, children);
+    }
+
+    fn visit_jsx_element(&mut self, element: &mut JSXElement<'a>) {
+        if let Some(start) = self.map.authored_start(element.span)
+            && let Some(hashes) = self.hashes.remove(&start)
+        {
+            self.inject_hash(element, &hashes.join(" "));
+        }
+        walk_mut::walk_jsx_element(self, element);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use oxc_codegen::Codegen;
+
+    use super::*;
+
+    #[test]
+    fn directly_lowers_expression_if_without_parser_scaffolds() {
+        let source =
+            "export const View = ({ ready }) => @if (ready) { <p>yes</p> } @else { <p>no</p> };";
+        let allocator = Allocator::default();
+        let lowered = frontend(&allocator, source, Some("view.tsrx")).expect("direct lowering");
+        let code = Codegen::new().build(&lowered.program).code;
+        assert!(code.contains("<Show"));
+        assert!(!code.contains("_tsrx"));
+        assert_eq!(lowered.css, "");
+        assert_eq!(lowered.css_hash, None);
     }
 }

@@ -24,8 +24,7 @@ pub struct Output {
     pub diagnostics: Vec<Diagnostic>,
     /// What `transformDirectives` extracted; empty for the other entry points.
     pub server_functions: ServerFunctions,
-    /// A TSRX module's scoped styles (empty: the rebuild refuses `<style>` for now); `None` for
-    /// every other input.
+    /// A TSRX module's scoped styles; `None` for every other input.
     pub css: Option<Stylesheet>,
 }
 
@@ -390,16 +389,25 @@ fn transform_tsrx(source: &str, options: &TransformOptions<'_>) -> Result<Transf
         return unsupported("TSRX without a source map");
     }
     let allocator = Allocator::default();
-    let module = match solid_syntax::tsrx::lower(&allocator, source, options.filename)? {
-        solid_syntax::tsrx::Lowered::Module(module) => module,
-        solid_syntax::tsrx::Lowered::Unsupported(reason) => return unsupported(reason),
-    };
+    let lowered = solid_syntax::tsrx::lower(&allocator, source, options.filename)?;
+    let module = lowered.module;
     // Legacy keys built-in shadowing by span start (see `shares_shadowed_start`).
     let built_ins: Vec<&str> = options.built_ins.iter().map(String::as_str).collect();
     if solid_syntax::tsrx::shares_shadowed_start(&module, &built_ins) {
         return unsupported("TSRX built-in shadowed at offset 0");
     }
-    transform_module(&allocator, module, options)
+    // TSRX reports its stylesheet, empty without a `<style>`, on every output (the
+    // `requireImportSource` skip included).
+    Ok(match transform_module(&allocator, module, options)? {
+        Transformed::Output(mut output) => {
+            output.css = Some(Stylesheet {
+                css: lowered.css,
+                hash: lowered.css_hash,
+            });
+            Transformed::Output(output)
+        }
+        unsupported => unsupported,
+    })
 }
 
 /// The JSX transform of a parsed module, whatever built its tree: nothing downstream reads a
@@ -412,9 +420,7 @@ pub fn transform_module<'a>(
     if let Some(required) = options.require_import_source
         && !module.has_jsx_import_source(required)
     {
-        let mut output = Output::source(module.source());
-        output.css = module.is_tsrx().then(Stylesheet::default);
-        return Ok(Transformed::Output(output));
+        return Ok(Transformed::Output(Output::source(module.source())));
     }
     // The mode's options the plan reads, and when the transform learns a statement's bindings:
     // the DOM and universal after the statement, SSR before it.
@@ -516,7 +522,6 @@ pub fn transform_module<'a>(
         map: printed.map,
         diagnostics: diagnostics.into_vec(),
         server_functions: ServerFunctions::default(),
-        // TSRX reports a stylesheet, empty without a `<style>`.
-        css: module.is_tsrx().then(Stylesheet::default),
+        css: None,
     }))
 }

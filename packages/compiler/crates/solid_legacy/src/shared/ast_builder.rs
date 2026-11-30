@@ -61,10 +61,6 @@ impl<'a> AstBuilder<'a> {
         Str::from_str_in(value, &self.inner())
     }
 
-    pub(crate) fn concat_js_str<const N: usize>(&self, parts: [JSStr<'_>; N]) -> JSStr<'a> {
-        JSStr::from_js_strs_array_in(parts, &self.inner())
-    }
-
     pub(crate) fn alloc<T>(&self, value: T) -> ArenaBox<'a, T> {
         ArenaBox::new_in(value, &self.inner())
     }
@@ -711,22 +707,6 @@ impl<'a> AstBuilder<'a> {
         expression: JSXExpression<'a>,
     ) -> JSXExpressionContainer<'a> {
         JSXExpressionContainer::new(span, expression, &self.inner())
-    }
-
-    pub(crate) fn jsx_attribute_item_string(
-        &self,
-        span: Span,
-        name: &str,
-        value: impl Into<JSStr<'a>>,
-    ) -> JSXAttributeItem<'a> {
-        JSXAttributeItem::Attribute(JSXAttribute::boxed(
-            span,
-            JSXAttributeName::Identifier(JSXIdentifier::boxed(span, self.str(name), &self.inner())),
-            Some(JSXAttributeValue::StringLiteral(
-                self.alloc_string_literal(span, value, None),
-            )),
-            &self.inner(),
-        ))
     }
 
     pub(crate) fn jsx_child_expression(

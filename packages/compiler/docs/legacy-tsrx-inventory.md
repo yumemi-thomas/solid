@@ -626,7 +626,20 @@ Option (ii) unlocks every dev task for the 21 inputs that differ, and `lexicalTr
 non-map tasks. Babel parity verdicts should not move (the harness normalizes comments), but that
 needs checking for `loc`.
 
+Decided: (i). TSRX without source maps stays refused until the cutover (DESIGN.md, step 6).
+
 **S6: scoped styles and raw scripts.** Covered by probes only, because the corpus has none.
+
+Done (raw scripts already in S4). `style_projection` moved into `solid_tsrx`, and with it the
+rest of legacy's lowering (the style scaffold pass, the ref setups and the style owners):
+`solid_tsrx::lower::frontend` runs the engine, the semantic IR, the style plan and the lowering,
+and legacy's `run_compiler_frontend` now only calls it, so the two cannot drift. Legacy's
+`tsrx/project.rs` (the typecheck projection) imports the style plan from there. The rebuild
+reports the frontend's stylesheet and scope hash as the output's `css` (on the
+`requireImportSource` skip too, as legacy does). Coverage with a source map: 56 inputs with
+templates in the DOM and dynamic map tasks (58 universal), 43 in the two SSR map tasks with
+`hoistProps`, 56 with it off; refused are the two shadowing probes, and in the SSR hoisting
+tasks 13 inputs for components sharing a span start (`tsrx-style-control` among them).
 
 **S7: typecheck projection moved; then universal and dynamic.** After step 5 ports universal and
 dynamic, the TSRX inputs follow automatically, because the tree is mode-neutral. This unlocks
