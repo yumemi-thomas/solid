@@ -1521,7 +1521,9 @@ impl Builder<'_, '_> {
     /// a literal folds to one, an object's confident property values fold (nested objects too).
     fn in_place_fold(&self, expression: &Expression<'_>) -> Result<Option<Fold>, Unsupported> {
         if let Expression::ObjectExpression(object) = expression {
-            let object = self.object_value(object)?;
+            let Some(object) = self.object_value(object)? else {
+                return Ok(None);
+            };
             let folds: Vec<(u32, Fold)> = object
                 .properties
                 .iter()
@@ -1544,15 +1546,7 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<AttrSlot, Unsupported> {
         let value = PlanExpr::Source(ExprRef(expression.node_id()));
-        let object = match expression {
-            Expression::ObjectExpression(object) => Some(Box::new(self.object_value(object)?)),
-            _ => None,
-        };
-        if object.as_ref().is_some_and(|object| object.folds())
-            && (name == "ref" || is_event_name(&name))
-        {
-            return Err(Unsupported::new(span, "folded object handler"));
-        }
+        // A ref or a handler is passed as written: an object handler's values are not folded.
         if name == "ref" {
             let kind = self.ref_kind(expression)?;
             // An assignable target is read twice (its value, then the assignment); a ref that is
@@ -1607,9 +1601,13 @@ impl Builder<'_, '_> {
                 dynamic: self.dynamic(expression)?.is_dynamic(false, true),
             });
         }
+        let object = match expression {
+            Expression::ObjectExpression(object) => self.object_value(object)?.map(Box::new),
+            _ => None,
+        };
         let class_array = match expression {
             Expression::ArrayExpression(array) if name == "class" => {
-                self.class_array(array, span)?.map(Box::new)
+                self.class_array(array)?.map(Box::new)
             }
             _ => None,
         };
@@ -1641,11 +1639,15 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// An object attribute value, property by property. Refused: JSX inside (its output place
-    /// depends on how the object is split), methods and accessors.
-    fn object_value(&self, object: &ObjectExpression<'_>) -> Result<ObjectValue, Unsupported> {
-        if contains_jsx(|find| find.visit_object_expression(object)) {
-            return Err(Unsupported::new(object.span, "JSX in an object attribute"));
+    /// An object attribute value, property by property; `None` for an object that is not split
+    /// (JSX inside, a method or an accessor, here or in a nested object), which is a value like
+    /// any other, written as it is.
+    fn object_value(
+        &self,
+        object: &ObjectExpression<'_>,
+    ) -> Result<Option<ObjectValue>, Unsupported> {
+        if !splittable(object) {
+            return Ok(None);
         }
         let mut properties = Vec::with_capacity(object.properties.len());
         for property in &object.properties {
@@ -1668,9 +1670,6 @@ impl Builder<'_, '_> {
                 }
                 ObjectPropertyKind::ObjectProperty(property) => property,
             };
-            if property.method || property.kind != PropertyKind::Init {
-                return Err(Unsupported::new(property.span, "object method attribute"));
-            }
             let value = &property.value;
             let key = match &property.key {
                 PropertyKey::StaticIdentifier(identifier) => ObjectKey::Static {
@@ -1715,6 +1714,7 @@ impl Builder<'_, '_> {
                 Expression::ObjectExpression(nested) => {
                     let folds: Vec<(u32, Fold)> = self
                         .object_value(nested)?
+                        .expect("a splittable object's nested objects are splittable")
                         .properties
                         .into_iter()
                         .enumerate()
@@ -1753,15 +1753,11 @@ impl Builder<'_, '_> {
                 called_function: is_called_function(value),
             });
         }
-        Ok(ObjectValue { properties })
+        Ok(Some(ObjectValue { properties }))
     }
 
     /// `class={["a", { b: c }]}`: string literals, then one object (Babel splits only that).
-    fn class_array(
-        &self,
-        array: &ArrayExpression<'_>,
-        span: Span,
-    ) -> Result<Option<ClassArray>, Unsupported> {
+    fn class_array(&self, array: &ArrayExpression<'_>) -> Result<Option<ClassArray>, Unsupported> {
         let mut strings = Vec::new();
         for element in &array.elements {
             match element {
@@ -1778,13 +1774,9 @@ impl Builder<'_, '_> {
         let Some(ArrayExpressionElement::ObjectExpression(object)) = array.elements.last() else {
             return Ok(None);
         };
-        if contains_jsx(|find| find.visit_array_expression(array)) {
-            return Err(Unsupported::new(span, "JSX in an object attribute"));
-        }
-        Ok(Some(ClassArray {
-            strings,
-            object: self.object_value(object)?,
-        }))
+        Ok(self
+            .object_value(object)?
+            .map(|object| ClassArray { strings, object }))
     }
 
     /// `evaluate_confident` with the bindings the transform sees.
@@ -2316,6 +2308,25 @@ pub(crate) fn is_plain_zero_arg_call(expression: &Expression<'_>) -> bool {
                 | Expression::ComputedMemberExpression(_)
                 | Expression::PrivateFieldExpression(_)
         )
+}
+
+/// Whether an object attribute value is split property by property: no JSX inside, and no
+/// method or accessor, in it or in a nested object.
+fn splittable(object: &ObjectExpression<'_>) -> bool {
+    fn plain(object: &ObjectExpression<'_>) -> bool {
+        object.properties.iter().all(|property| match property {
+            ObjectPropertyKind::SpreadProperty(_) => true,
+            ObjectPropertyKind::ObjectProperty(property) => {
+                !property.method
+                    && property.kind == PropertyKind::Init
+                    && match &property.value {
+                        Expression::ObjectExpression(nested) => plain(nested),
+                        _ => true,
+                    }
+            }
+        })
+    }
+    plain(object) && !contains_jsx(|find| find.visit_object_expression(object))
 }
 
 /// Statically a boolean: comparisons, `in`, `instanceof` and `!` (Babel's

@@ -140,10 +140,19 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     // and another as the value).
     let several_values =
         task.name.starts_with("jsx/ssr") && input.filename == "ssr-option-several-values.tsx";
+    // Objects: an object attribute with a method or an accessor is not split, and an object
+    // handler's values are not folded (legacy split the first, and folded the second in place).
+    let objects = [
+        "dom-attrs-object-method.tsx",
+        "dom-attrs-object-getter.tsx",
+        "dom-attrs-object-handler-fold.tsx",
+    ]
+    .contains(&input.filename.as_str());
     tsrx_spans
         || tsrx_shadowing
         || module_declaration
         || several_values
+        || objects
         || first_error
         || fragment_arrow
         || ssr_temps
@@ -604,6 +613,15 @@ fn rebuilt_transform_falls_back_per_module() {
     ] {
         assert_eq!(coverage(probe), Coverage::NoTemplates, "{probe}");
     }
+    // An object attribute that is not split, and an object handler, are values as written.
+    for probe in [
+        "dom-attrs-object-jsx.tsx",
+        "dom-attrs-object-handler-fold.tsx",
+        "dom-attrs-object-method.tsx",
+        "dom-attrs-object-getter.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
+    }
     // A coverage pragma leads the children getter it guards.
     assert_eq!(coverage("dom-components-pragma.tsx"), Coverage::Components);
     // A string `fallback` keeps the component.
@@ -646,9 +664,6 @@ fn rebuilt_transform_falls_back_per_module() {
         ("dom-nested-copied.tsx", "JSX in a copied expression"),
         ("dom-nested-ref-assignable.tsx", "JSX in a ref"),
         ("dom-nested-class.tsx", "JSX in a class inside a root"),
-        ("dom-attrs-object-jsx.tsx", "JSX in an object attribute"),
-        ("dom-attrs-object-handler-fold.tsx", "folded object handler"),
-        ("dom-attrs-object-method.tsx", "object method attribute"),
         (
             "dom-this-computed-key.tsx",
             "function in a computed method key",

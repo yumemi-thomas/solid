@@ -204,14 +204,14 @@ fn anything_dynamic_is_unsupported() {
         let plans = plans(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));
         assert_eq!(plans.this_capturers.len(), 1, "{source}");
     }
-    assert_eq!(
-        reason("const a = <p title={{ a: <b /> }} />;"),
-        "JSX in an object attribute"
-    );
-    assert_eq!(
-        reason("const a = <p style={{ a() {} }} />;"),
-        "object method attribute"
-    );
+    // An object with JSX, a method or an accessor inside is a value, not split.
+    for source in [
+        "const a = <p title={{ a: <b /> }} />;",
+        "const a = <p style={{ a() {} }} />;",
+        "const a = <p style={{ a: { get b() { return 1; } } }} />;",
+    ] {
+        plans(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));
+    }
     assert_eq!(
         reason("const a = <p {...x} title=<b /> />;"),
         "JSX attribute value"

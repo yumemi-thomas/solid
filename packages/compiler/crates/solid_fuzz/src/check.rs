@@ -133,6 +133,9 @@ fn check_counted(
 ) -> Result<Vec<Difference>, String> {
     catch_unwind(AssertUnwindSafe(|| match check {
         Check::Properties => crate::properties::violations(input, tasks, checked),
+        // An object attribute the rebuild does not split differs from legacy's split on
+        // purpose (JSX, a method or an accessor inside); the property check still covers it.
+        Check::Legacy if unsplit_object_attribute(input) => Vec::new(),
         Check::Legacy => unintended(
             compare(&Legacy, &Rebuilt, std::slice::from_ref(input), tasks, 1).differences,
         ),
@@ -199,6 +202,82 @@ fn unintended(differences: Vec<Difference>) -> Vec<Difference> {
                 || difference.field == "map" && explained.contains(&difference.task))
         })
         .collect()
+}
+
+/// Whether a JSX attribute's value is an object literal the rebuild passes as written: one with
+/// JSX, a method or an accessor inside, here or in a nested object.
+fn unsplit_object_attribute(input: &Input) -> bool {
+    use oxc_ast::ast::{
+        Expression, JSXAttribute, JSXAttributeValue, ObjectExpression, ObjectPropertyKind,
+        PropertyKind,
+    };
+    use oxc_ast_visit::Visit;
+    fn plain(object: &ObjectExpression<'_>) -> bool {
+        object.properties.iter().all(|property| match property {
+            ObjectPropertyKind::SpreadProperty(_) => true,
+            ObjectPropertyKind::ObjectProperty(property) => {
+                !property.method
+                    && property.kind == PropertyKind::Init
+                    && match &property.value {
+                        Expression::ObjectExpression(nested) => plain(nested),
+                        _ => true,
+                    }
+            }
+        })
+    }
+    #[derive(Default)]
+    struct HasJsx(bool);
+    impl<'a> Visit<'a> for HasJsx {
+        fn visit_jsx_element(&mut self, _: &oxc_ast::ast::JSXElement<'a>) {
+            self.0 = true;
+        }
+        fn visit_jsx_fragment(&mut self, _: &oxc_ast::ast::JSXFragment<'a>) {
+            self.0 = true;
+        }
+    }
+    #[derive(Default)]
+    struct Find(bool);
+    impl<'a> Visit<'a> for Find {
+        fn visit_jsx_attribute(&mut self, attribute: &JSXAttribute<'a>) {
+            if let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
+                && let Some(expression) = container.expression.as_expression()
+            {
+                let objects: Vec<&ObjectExpression<'a>> = match expression.get_inner_expression() {
+                    Expression::ObjectExpression(object) => vec![object],
+                    Expression::ArrayExpression(array) => array
+                        .elements
+                        .iter()
+                        .filter_map(|element| match element {
+                            oxc_ast::ast::ArrayExpressionElement::ObjectExpression(object) => {
+                                Some(&**object)
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                for object in objects {
+                    let mut jsx = HasJsx::default();
+                    jsx.visit_object_expression(object);
+                    if jsx.0 || !plain(object) {
+                        self.0 = true;
+                    }
+                }
+            }
+            oxc_ast_visit::walk::walk_jsx_attribute(self, attribute);
+        }
+    }
+    if input.kind == InputKind::Tsrx {
+        return false;
+    }
+    let allocator = oxc_allocator::Allocator::default();
+    let document = solid_kernel::Document::new(&input.source, &input.filename);
+    let Ok(module) = solid_syntax::parse(&allocator, &document) else {
+        return false;
+    };
+    let mut find = Find::default();
+    find.visit_program(&module.program);
+    find.0
 }
 
 /// Legacy's dynamic-mode code with `_$createElement2`, `_$createTextNode2`, `_$insertNode2` and
