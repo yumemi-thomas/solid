@@ -1827,15 +1827,10 @@ impl Builder<'_, '_> {
                     RefKind::Assignable
                 }
             }
-            Expression::StaticMemberExpression(member)
-                if !member.optional || matches!(member.object, Expression::Identifier(_)) =>
-            {
-                RefKind::Assignable
-            }
-            Expression::ComputedMemberExpression(member) if !member.optional => RefKind::Assignable,
-            // Legacy has no assignment for these and fails.
+            // oxc keeps `a?.b` in a chain, so a member outside one is never optional. A chain
+            // falls to the last arm: it cannot be assigned, and is applied when it is callable.
             Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_) => {
-                return Err(Unsupported::new(expression.span(), "optional member ref"));
+                RefKind::Assignable
             }
             // `this` among them: it cannot be assigned, and is applied when it is callable.
             _ => RefKind::Other,
