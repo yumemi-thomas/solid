@@ -450,7 +450,8 @@ the builder requests as it wraps (imports print in a fixed rank order, so when a
 does not matter). It leaves a native element as it is (Babel's `wontEscape`: the element is a
 root of its own, lowered later) and so a fragment of one native element; it records the elements
 it left, and a template of one part is built there as its name alone, `_tmpl$N`, with no `_$ssr`
-call. That answer is still the builder's, not the layout's: the template is registered either
+call and without its temps (a ref's: legacy writes the name before placing them, and a server
+render never calls a ref). That answer is still the builder's, not the layout's: the template is registered either
 way, so only the `ssr` import depends on it, and the builder requests that import as it writes a
 call.
 
@@ -509,9 +510,10 @@ A textarea's default value (its `defaultValue`, else its `value`, not `null`) re
 children (Babel's `transformSpecialCaseAttributes` replacement, which the SSR special case
 returns): a string as the JSX text Babel makes of it (escaped, then trimmed as JSX text), a value
 known at compile time as static text (escaped unless raw), any other a hole that never takes
-`_$scope`. Its children are dropped with the roots in them; a bare or boolean value is refused. Legacy reads the replacement for the content and the markers (one
-child, never boxed) and the authored children for `has_children`, which the replacement makes
-true anyway; nothing else reads either, so no plan flag is involved.
+`_$scope`. Its children are dropped with the roots in them; a bare or boolean value is refused.
+Legacy reads the replacement for the content and the markers (one child, never boxed) and the
+authored children for `has_children`, which the replacement makes true anyway; nothing else reads
+either, so no plan flag is involved.
 
 Child properties (`innerHTML`, `textContent`, `innerText`, `children`) follow Babel's SSR
 `transformAttributes` on the planned attributes (deduplicated, so each is its last occurrence):
@@ -631,10 +633,10 @@ declarator's root wraps its value in at module level (checked by the traversal),
 output of another root of the statement: anything a
 component, a fragment or a root lowered in place beside it writes (`jsx_beside`), and a function
 a bare element beside it writes in place (`elements_beside`, checked by the root that writes it).
-Also refused: a nested template of one part with temps (a ref) where escaping may leave it,
-which legacy writes as its name and drops the temps; one dynamic component child wrapped without
-a memo helper, whose getter takes the body of any call with a function first argument; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
-with a binding named `Array`; a `children` object literal (`ChildrenAttribute::object`, whose
+Also refused: such a nested template whose dropped temps hold a root (a select value's), which
+legacy never lowers; one dynamic component child wrapped without a memo helper, whose getter takes the
+body of any call with a function first argument; under `hoistProps`, a component ref (whose ref
+method reads `Array.isArray`) in a module with a binding named `Array`; a `children` object literal (`ChildrenAttribute::object`, whose
 confident values legacy folds in place). A hydratable `textContent` known to be `null` or
 `undefined` (`Write::nullish`) is the space Babel evaluates `value || " "` to. A lowered `<Show>`
 that is a root of its own is its wrapper fragment to the escaper (escaped), only one that is not
