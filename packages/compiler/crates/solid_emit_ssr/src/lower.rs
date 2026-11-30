@@ -337,10 +337,10 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         let tag = element.tag.as_str();
         // A bound `<select value>` reads its value once into a state its holes render under and
         // its options ask; its `value` attribute is not written.
-        let mut bound_value = None;
+        let mut bound_value: &[usize] = &[];
         let select = match element.selection.as_deref() {
-            Some(solid_plan::Selection::Select { slot, value }) if tag == "select" => {
-                bound_value = *slot;
+            Some(solid_plan::Selection::Select { slots, value }) if tag == "select" => {
+                bound_value = slots;
                 match value {
                     solid_plan::SelectionValue::Empty => Select::Unbound,
                     value @ (solid_plan::SelectionValue::Bare

@@ -138,8 +138,12 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     // Step 12: of several `value` (or `selected`) attributes on an `<option>`, or `value`s on a
     // `<select>`, SSR selection reads the last, as its markup does (legacy read one as written
     // and another as the value).
-    let several_values =
-        task.name.starts_with("jsx/ssr") && input.filename == "ssr-option-several-values.tsx";
+    let several_values = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
+        && [
+            "ssr-option-several-values.tsx",
+            "ssr-select-several-values-runtime.tsx",
+        ]
+        .contains(&input.filename.as_str());
     // Objects: an object attribute with a method or an accessor is not split, and an object
     // handler's values are not folded (legacy split the first, and folded the second in place).
     let objects = [

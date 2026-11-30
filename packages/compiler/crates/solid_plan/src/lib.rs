@@ -237,10 +237,11 @@ pub struct Element {
 /// server marks them in its markup.
 #[derive(Debug)]
 pub enum Selection {
-    /// A `<select>`'s first `value` attribute: its value, and the index in `Element::attrs` of
-    /// the slot planned from it (`None` when it planned none, as an empty container does).
+    /// A `<select>`'s last `value` attribute: its value, and the indexes in `Element::attrs` of
+    /// the slots planned from every `value` attribute (none from an empty container). SSR
+    /// leaves them all out of a bound select, as if the earlier duplicates were not written.
     Select {
-        slot: Option<usize>,
+        slots: Vec<usize>,
         value: SelectionValue,
     },
     /// An `<option>`: its value, and its last `selected` attribute with a value.
