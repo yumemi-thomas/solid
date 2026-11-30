@@ -5,7 +5,7 @@ import { ssrClassName as _$ssrClassName } from "r-server";
 import { ssrStyleProperties as _$ssrStyleProperties } from "r-server";
 import { ssrGroup as _$ssrGroup } from "r-server";
 import { ssrElement as _$ssrElement } from "r-server";
-var _v$16, _v$17;
+var _v$13, _v$15;
 var _tmpl$ = "<svg width=\"400\" height=\"180\"><rect stroke-width=\"2\" x=\"50\" y=\"20\" rx=\"20\" ry=\"20\" width=\"150\" height=\"150\" style=\"fill:red;stroke:black;stroke-width:5;opacity:0.5\"></rect><linearGradient gradientTransform=\"rotate(25)\"><stop offset=\"0%\"></stop></linearGradient></svg>";
 var _tmpl$2 = [
 	"<svg width=\"400\" height=\"180\"><rect",
@@ -27,10 +27,10 @@ var _tmpl$8 = [
 ];
 var _tmpl$9 = "<g><style>a &lt; b</style></g>";
 var _tmpl$10 = ["<svg>", "</svg>"];
-var _tmpl$11 = ["<svg><foreignObject><style>", "</style></foreignObject></svg>"];
-var _tmpl$12 = ["<math><annotation-xml encoding=\"text/html\"><style>", "</style></annotation-xml></math>"];
-var _tmpl$13 = "<style>a < b && c</style>";
-var _tmpl$14 = ["<style>", "</style>"];
+var _tmpl$11 = ["<style>", "</style>"];
+var _tmpl$12 = ["<svg><foreignObject><style>", "</style></foreignObject></svg>"];
+var _tmpl$13 = ["<math><annotation-xml encoding=\"text/html\"><style>", "</style></annotation-xml></math>"];
+var _tmpl$14 = "<style>a < b && c</style>";
 const template = _$ssr(_tmpl$);
 var _g$ = _$ssrGroup(() => {
 	return [
@@ -59,12 +59,12 @@ const foreignStyle = _$ssr(_tmpl$7, _v$9);
 var _v$10 = _$escape(css), _v$11 = css;
 const foreignMathStyle = _$ssr(_tmpl$8, _v$10, _v$11);
 const foreignPartial = _$ssr(_tmpl$9);
-var _v$12 = show && (_v$16 = _$escape(css), _$ssr(_tmpl$14, _v$16));
+var _v$12 = show && (_v$13 = _$escape(css), _$ssr(_tmpl$11, _v$13));
 const foreignThroughExpression = _$ssr(_tmpl$10, _v$12);
-var _v$13 = show ? (_v$17 = _$escape(css), _$ssr(_tmpl$14, _v$17)) : void 0;
-const foreignThroughComponent = _$ssr(_tmpl$10, _v$13);
-var _v$14 = css;
-const htmlInForeignObject = _$ssr(_tmpl$11, _v$14);
-var _v$15 = css;
-const htmlAnnotation = _$ssr(_tmpl$12, _v$15);
-const htmlStyle = _$ssr(_tmpl$13);
+var _v$14 = show ? (_v$15 = _$escape(css), _$ssr(_tmpl$11, _v$15)) : void 0;
+const foreignThroughComponent = _$ssr(_tmpl$10, _v$14);
+var _v$16 = css;
+const htmlInForeignObject = _$ssr(_tmpl$12, _v$16);
+var _v$17 = css;
+const htmlAnnotation = _$ssr(_tmpl$13, _v$17);
+const htmlStyle = _$ssr(_tmpl$14);

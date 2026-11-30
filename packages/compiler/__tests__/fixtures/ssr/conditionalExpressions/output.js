@@ -4,10 +4,10 @@ import { ssr as _$ssr } from "r-server";
 import { ssrAttribute as _$ssrAttribute } from "r-server";
 var _tmpl$ = ["<div>", "</div>"];
 var _tmpl$2 = "<div>Output</div>";
-var _tmpl$3 = ["<div", "></div>"];
-var _tmpl$4 = "<span>s</span>";
-var _tmpl$5 = "<span>a</span>";
-var _tmpl$6 = "<span>b</span>";
+var _tmpl$3 = "<span>s</span>";
+var _tmpl$4 = "<span>a</span>";
+var _tmpl$5 = "<span>b</span>";
+var _tmpl$6 = ["<div", "></div>"];
 var _v$ = _$escape(simple);
 const template1 = _$ssr(_tmpl$, _v$);
 var _v$2 = () => {
@@ -391,9 +391,9 @@ var _v$32 = cond ? _$escape(_$memo(() => {
 	return state.b;
 }));
 const template45 = _$ssr(_tmpl$, _v$32);
-var _v$33 = cond && _$ssr(_tmpl$4);
+var _v$33 = cond && _$ssr(_tmpl$3);
 const template46 = _$ssr(_tmpl$, _v$33);
-var _v$34 = cond ? _$ssr(_tmpl$5) : _$ssr(_tmpl$6);
+var _v$34 = cond ? _$ssr(_tmpl$4) : _$ssr(_tmpl$5);
 const template47 = _$ssr(_tmpl$, _v$34);
 var _v$35 = cond && _$escape(Comp({}));
 // component inside fragment must keep the outer _$escape wrap because a
@@ -444,11 +444,11 @@ const template82 = _$ssr(_tmpl$, _v$41);
 var _v$42 = () => {
 	return _$ssrAttribute("title", state.open ? "&quot;&lt;i>" : _$escape(undefined, true));
 };
-const template83 = _$ssr(_tmpl$3, _v$42);
+const template83 = _$ssr(_tmpl$6, _v$42);
 // `ssrAttribute` stringifies a function value's source, so the literals in its
 // branches stay as written
-const template84 = _$ssr(_tmpl$3, _$ssrAttribute("title", () => state.open ? "\"<" : "b"));
-const template85 = _$ssr(_tmpl$3, _$ssrAttribute("title", () => state.open && "\"<"));
+const template84 = _$ssr(_tmpl$6, _$ssrAttribute("title", () => state.open ? "\"<" : "b"));
+const template85 = _$ssr(_tmpl$6, _$ssrAttribute("title", () => state.open && "\"<"));
 var _v$43 = () => {
 	return (() => {
 		if (state.open) return "&lt;i>";

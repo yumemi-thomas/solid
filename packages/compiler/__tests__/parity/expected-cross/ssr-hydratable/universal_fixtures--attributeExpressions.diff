@@ -1,14 +1,14 @@
-@@ -30,25 +30,11 @@
+@@ -14,25 +14,11 @@
    href: "/"
  };
- var _g18$ = k => {
+ var _g2$ = k => {
 -  return k === "disabled" || k === "readonly" || k === "title" || k === "style";
 +  return k === "disabled" || k === "readonly" || k === "title" || k === "style" || k === "class";
  };
- var _g19$ = k => {
+ var _g3$ = k => {
    return k === "style";
  };
--var _g20$ = {
+-var _g4$ = {
 -  get() {
 -    return `base ${_$ssrClassName__r_server(["base", {
 -      dynamic: dynamic(),
@@ -18,23 +18,24 @@
 -  enumerable: true,
 -  configurable: true
 -};
--function _g21$() {
--  Object.defineProperty(this, "class", _g20$);
+-function _g5$() {
+-  Object.defineProperty(this, "class", _g4$);
 -}
--_g21$.prototype = Object.prototype;
+-_g5$.prototype = Object.prototype;
  import { binding } from "somewhere";
  function refFn() {}
  const refConst = null;
-@@ -57,13 +43,18 @@
+@@ -41,13 +27,18 @@
  const template = _$ssrElement__r_server("div", [{
    id: "main"
  }, results], () => {
--  return _$ssrElement__r_server("h1", [new _g21$(), results], () => {
+-  return _$ssrElement__r_server("h1", [new _g5$(), results], () => {
+-    return _g6$ = link, _$ssr__r_server(["<a href=\"/\"", "", ">Welcome</a>"], _$ssrAttribute__r_server("readonly", _$escape__r_server(value, true)), _$ssrLinkClaim__r_server(_g1$));
 +  return _$ssrElement__r_server("h1", [{
 +    class: "base"
 +  }, results], () => {
-     return _g1$ = link, _$ssr__r_server(_g4$, _$ssrAttribute__r_server("readonly", _$escape__r_server(value, true)), _$ssrLinkClaim__r_server(_g17$));
-   }, false, _g18$, () => {
++    return _g4$ = link, _$ssr__r_server(["<a href=\"/\"", "", ">Welcome</a>"], _$ssrAttribute__r_server("readonly", _$escape__r_server(value, true)), _$ssrLinkClaim__r_server(_g1$));
+   }, false, _g2$, () => {
      return " disabled readonly" + _$ssrElementAttribute__r_server("title", welcoming()) + _$ssrElementAttribute__r_server("style", {
        "background-color": color(),
        "margin-right": "40px"
@@ -44,168 +45,174 @@
 +      selected: selected
 +    }]);
    });
- }, true, _g19$, () => {
+ }, true, _g3$, () => {
    return _$ssrElementAttribute__r_server("style", {
-@@ -77,65 +68,65 @@
+@@ -57,69 +48,69 @@
+ const template2 = _$ssrElement__r_server("div", () => {
+   return getProps("test");
+ }, () => {
+-  return [(_g7$ = _$escape__r_server(rowId || " "), _$ssr__r_server(["<div>", "</div>"], _g7$)), (_g8$ = () => {
++  return [(_g5$ = _$escape__r_server(rowId || " "), _$ssr__r_server(["<div>", "</div>"], _g5$)), (_g6$ = () => {
      return _$escape__r_server(row.label || " ");
-   }, _$ssr__r_server(_g5$, _g3$)), _$ssr__r_server("<div><div/></div>")];
+-  }, _$ssr__r_server(["<div>", "</div>"], _g8$)), _$ssr__r_server("<div><div/></div>")];
++  }, _$ssr__r_server(["<div>", "</div>"], _g6$)), _$ssr__r_server("<div><div/></div>")];
  }, true);
--var _g22$ = _$ssrHydrationKey__r_server();
--var _g23$ = _$ssrGroup__r_server(() => {
-+var _g20$ = _$ssrHydrationKey__r_server();
-+var _g21$ = _$ssrGroup__r_server(() => {
+-var _g9$ = _$ssrHydrationKey__r_server();
+-var _g10$ = _$ssrGroup__r_server(() => {
++var _g7$ = _$ssrHydrationKey__r_server();
++var _g8$ = _$ssrGroup__r_server(() => {
    return [_$ssrAttribute__r_server("name", _$escape__r_server(state.name, true)), _$escape__r_server(state.content || " ")];
  }, 2);
--const template3 = _$ssr__r_server(_g6$, _g22$, _$ssrAttribute__r_server("id", _$escape__r_server(state.id, true)), _$ssrStyleProperty__r_server("background-color:", _$escape__r_server(state.color, true)), _g23$, _g23$);
--var _g24$ = _$ssrHydrationKey__r_server();
--var _g25$ = () => {
-+const template3 = _$ssr__r_server(_g6$, _g20$, _$ssrAttribute__r_server("id", _$escape__r_server(state.id, true)), _$ssrStyleProperty__r_server("background-color:", _$escape__r_server(state.color, true)), _g21$, _g21$);
-+var _g22$ = _$ssrHydrationKey__r_server();
-+var _g23$ = () => {
+-const template3 = _$ssr__r_server(["<div", "", " style=\"", "\"", ">", "</div>"], _g9$, _$ssrAttribute__r_server("id", _$escape__r_server(state.id, true)), _$ssrStyleProperty__r_server("background-color:", _$escape__r_server(state.color, true)), _g10$, _g10$);
+-var _g11$ = _$ssrHydrationKey__r_server();
+-var _g12$ = () => {
++const template3 = _$ssr__r_server(["<div", "", " style=\"", "\"", ">", "</div>"], _g7$, _$ssrAttribute__r_server("id", _$escape__r_server(state.id, true)), _$ssrStyleProperty__r_server("background-color:", _$escape__r_server(state.color, true)), _g8$, _g8$);
++var _g9$ = _$ssrHydrationKey__r_server();
++var _g10$ = () => {
    return _$ssrAttribute__r_server("className", _$escape__r_server(state.class, true));
  };
--const template4 = _$ssr__r_server(_g7$, _g24$, _g25$, "ccc:ddd");
--var _g26$ = _$ssrHydrationKey__r_server();
--const template5 = _$ssr__r_server(_g8$, _g26$);
--var _g27$ = _$ssrHydrationKey__r_server();
--var _g28$ = () => {
--  return (_g29$ => {
--    return _g29$ == null ? "" : _$ssrAttribute__r_server("style", _$ssrStyle__r_server(_g29$));
-+const template4 = _$ssr__r_server(_g7$, _g22$, _g23$, "ccc:ddd");
-+var _g24$ = _$ssrHydrationKey__r_server();
-+const template5 = _$ssr__r_server(_g8$, _g24$);
-+var _g25$ = _$ssrHydrationKey__r_server();
-+var _g26$ = () => {
-+  return (_g27$ => {
-+    return _g27$ == null ? "" : _$ssrAttribute__r_server("style", _$ssrStyle__r_server(_g27$));
+-const template4 = _$ssr__r_server(["<div", "", " class=\"", "\"></div>"], _g11$, _g12$, "ccc:ddd");
+-var _g13$ = _$ssrHydrationKey__r_server();
+-const template5 = _$ssr__r_server(["<div", " class=\"a\" className=\"b\"></div>"], _g13$);
+-var _g14$ = _$ssrHydrationKey__r_server();
+-var _g15$ = () => {
+-  return (_g16$ => {
+-    return _g16$ == null ? "" : _$ssrAttribute__r_server("style", _$ssrStyle__r_server(_g16$));
++const template4 = _$ssr__r_server(["<div", "", " class=\"", "\"></div>"], _g9$, _g10$, "ccc:ddd");
++var _g11$ = _$ssrHydrationKey__r_server();
++const template5 = _$ssr__r_server(["<div", " class=\"a\" className=\"b\"></div>"], _g11$);
++var _g12$ = _$ssrHydrationKey__r_server();
++var _g13$ = () => {
++  return (_g14$ => {
++    return _g14$ == null ? "" : _$ssrAttribute__r_server("style", _$ssrStyle__r_server(_g14$));
    })(someStyle());
  };
--const template6 = _$ssr__r_server(_g9$, _g27$, _g28$);
--var _g30$ = _$ssrHydrationKey__r_server();
--var _g31$ = () => {
-+const template6 = _$ssr__r_server(_g9$, _g25$, _g26$);
-+var _g28$ = _$ssrHydrationKey__r_server();
-+var _g29$ = () => {
+-const template6 = _$ssr__r_server(["<div", "", ">Hi</div>"], _g14$, _g15$);
+-var _g17$ = _$ssrHydrationKey__r_server();
+-var _g18$ = () => {
++const template6 = _$ssr__r_server(["<div", "", ">Hi</div>"], _g12$, _g13$);
++var _g15$ = _$ssrHydrationKey__r_server();
++var _g16$ = () => {
    return _$ssrStyle__r_server({
      "background-color": color(),
      "margin-right": "40px",
      ...props.style
    });
  };
--const template7 = _$ssr__r_server(_g10$, _g30$, _g31$);
-+const template7 = _$ssr__r_server(_g10$, _g28$, _g29$);
+-const template7 = _$ssr__r_server(["<div", " style=\"", "\"></div>"], _g17$, _g18$);
++const template7 = _$ssr__r_server(["<div", " style=\"", "\"></div>"], _g15$, _g16$);
  let refTarget;
-+var _g30$ = _$ssrHydrationKey__r_server();
-+var _g31$ = refTarget;
-+const template8 = _$ssr__r_server(_g11$, _g30$);
- var _g32$ = _$ssrHydrationKey__r_server();
--var _g33$ = refTarget;
--const template8 = _$ssr__r_server(_g11$, _g32$);
--var _g34$ = _$ssrHydrationKey__r_server();
--var _g35$ = e => {
-+var _g33$ = e => {
++var _g17$ = _$ssrHydrationKey__r_server();
++var _g18$ = refTarget;
++const template8 = _$ssr__r_server(["<div", "></div>"], _g17$);
+ var _g19$ = _$ssrHydrationKey__r_server();
+-var _g20$ = refTarget;
+-const template8 = _$ssr__r_server(["<div", "></div>"], _g19$);
+-var _g21$ = _$ssrHydrationKey__r_server();
+-var _g22$ = e => {
++var _g20$ = e => {
    return console.log(e);
  };
--const template9 = _$ssr__r_server(_g11$, _g34$);
-+const template9 = _$ssr__r_server(_g11$, _g32$);
-+var _g34$ = _$ssrHydrationKey__r_server();
-+var _g35$ = refFactory();
-+const template10 = _$ssr__r_server(_g11$, _g34$);
- var _g36$ = _$ssrHydrationKey__r_server();
--var _g37$ = refFactory();
--const template10 = _$ssr__r_server(_g11$, _g36$);
-+const template12 = _$ssr__r_server(_g11$, _g36$);
-+var _g37$ = _$ssrHydrationKey__r_server();
-+const template13 = _$ssr__r_server(_g12$, _g37$);
- var _g38$ = _$ssrHydrationKey__r_server();
--const template12 = _$ssr__r_server(_g11$, _g38$);
--var _g39$ = _$ssrHydrationKey__r_server();
--const template13 = _$ssr__r_server(_g12$, _g39$);
--var _g40$ = _$ssrHydrationKey__r_server();
--var _g41$ = () => {
-+var _g39$ = () => {
+-const template9 = _$ssr__r_server(["<div", "></div>"], _g21$);
++const template9 = _$ssr__r_server(["<div", "></div>"], _g19$);
++var _g21$ = _$ssrHydrationKey__r_server();
++var _g22$ = refFactory();
++const template10 = _$ssr__r_server(["<div", "></div>"], _g21$);
+ var _g23$ = _$ssrHydrationKey__r_server();
+-var _g24$ = refFactory();
+-const template10 = _$ssr__r_server(["<div", "></div>"], _g23$);
++const template12 = _$ssr__r_server(["<div", "></div>"], _g23$);
++var _g24$ = _$ssrHydrationKey__r_server();
++const template13 = _$ssr__r_server(["<input", " type=\"checkbox\" checked>"], _g24$);
+ var _g25$ = _$ssrHydrationKey__r_server();
+-const template12 = _$ssr__r_server(["<div", "></div>"], _g25$);
+-var _g26$ = _$ssrHydrationKey__r_server();
+-const template13 = _$ssr__r_server(["<input", " type=\"checkbox\" checked>"], _g26$);
+-var _g27$ = _$ssrHydrationKey__r_server();
+-var _g28$ = () => {
++var _g26$ = () => {
    return _$ssrAttribute__r_server("checked", _$escape__r_server(state.visible, true));
  };
--const template14 = _$ssr__r_server(_g13$, _g40$, _g41$);
--var _g42$ = _$ssrHydrationKey__r_server();
--const template15 = _$ssr__r_server(_g14$, _g42$);
--var _g43$ = _$ssrHydrationKey__r_server();
--const template16 = _$ssr__r_server(_g15$, _g43$, (_g44$ => {
--  return _g44$ == null ? "" : _$ssrAttribute__r_server("class", _$ssrClassName__r_server(_g44$));
-+const template14 = _$ssr__r_server(_g13$, _g38$, _g39$);
-+var _g40$ = _$ssrHydrationKey__r_server();
-+const template15 = _$ssr__r_server(_g14$, _g40$);
-+var _g41$ = _$ssrHydrationKey__r_server();
-+const template16 = _$ssr__r_server(_g15$, _g41$, (_g42$ => {
-+  return _g42$ == null ? "" : _$ssrAttribute__r_server("class", _$ssrClassName__r_server(_g42$));
+-const template14 = _$ssr__r_server(["<input", " type=\"checkbox\"", ">"], _g27$, _g28$);
+-var _g29$ = _$ssrHydrationKey__r_server();
+-const template15 = _$ssr__r_server(["<div", " class=\"`a\">`$`</div>"], _g29$);
+-var _g30$ = _$ssrHydrationKey__r_server();
+-const template16 = _$ssr__r_server(["<button", "", " type=\"button\">Write</button>"], _g30$, (_g31$ => {
+-  return _g31$ == null ? "" : _$ssrAttribute__r_server("class", _$ssrClassName__r_server(_g31$));
++const template14 = _$ssr__r_server(["<input", " type=\"checkbox\"", ">"], _g25$, _g26$);
++var _g27$ = _$ssrHydrationKey__r_server();
++const template15 = _$ssr__r_server(["<div", " class=\"`a\">`$`</div>"], _g27$);
++var _g28$ = _$ssrHydrationKey__r_server();
++const template16 = _$ssr__r_server(["<button", "", " type=\"button\">Write</button>"], _g28$, (_g29$ => {
++  return _g29$ == null ? "" : _$ssrAttribute__r_server("class", _$ssrClassName__r_server(_g29$));
  })(["static", {
    hi: "k"
  }]));
--var _g45$ = _$ssrHydrationKey__r_server();
--const template17 = _$ssr__r_server(_g16$, _g45$, "a  b  c");
-+var _g43$ = _$ssrHydrationKey__r_server();
-+const template17 = _$ssr__r_server(_g16$, _g43$, "a  b  c");
+-var _g32$ = _$ssrHydrationKey__r_server();
+-const template17 = _$ssr__r_server(["<button", " class=\"", "\">Hi</button>"], _g32$, "a  b  c");
++var _g30$ = _$ssrHydrationKey__r_server();
++const template17 = _$ssr__r_server(["<button", " class=\"", "\">Hi</button>"], _g30$, "a  b  c");
  const template18 = _$ssrElement__r_server("div", () => {
    return {
      get [key()]() {
-@@ -143,38 +134,38 @@
+@@ -127,38 +118,38 @@
      }
    };
  }, undefined, true);
--var _g46$ = _$ssrHydrationKey__r_server();
--var _g47$ = () => {
-+var _g44$ = _$ssrHydrationKey__r_server();
-+var _g45$ = () => {
+-var _g33$ = _$ssrHydrationKey__r_server();
+-var _g34$ = () => {
++var _g31$ = _$ssrHydrationKey__r_server();
++var _g32$ = () => {
    return _$ssrStyle__r_server({
      a: "static",
      ...rest
    });
  };
--const template19 = _$ssr__r_server(_g10$, _g46$, _g47$);
-+const template19 = _$ssr__r_server(_g10$, _g44$, _g45$);
-+var _g46$ = _$ssrHydrationKey__r_server();
-+var _g47$ = a().b.c;
-+const template21 = _$ssr__r_server(_g11$, _g46$);
- var _g48$ = _$ssrHydrationKey__r_server();
--var _g49$ = a().b.c;
--const template21 = _$ssr__r_server(_g11$, _g48$);
-+var _g49$ = a().b?.c;
-+const template22 = _$ssr__r_server(_g11$, _g48$);
- var _g50$ = _$ssrHydrationKey__r_server();
--var _g51$ = a().b?.c;
--const template22 = _$ssr__r_server(_g11$, _g50$);
-+var _g51$ = a() ? b : c;
-+const template23 = _$ssr__r_server(_g11$, _g50$);
- var _g52$ = _$ssrHydrationKey__r_server();
--var _g53$ = a() ? b : c;
--const template23 = _$ssr__r_server(_g11$, _g52$);
-+var _g53$ = a() ?? b;
-+const template24 = _$ssr__r_server(_g11$, _g52$);
- var _g54$ = _$ssrHydrationKey__r_server();
--var _g55$ = a() ?? b;
--const template24 = _$ssr__r_server(_g11$, _g54$);
-+var _g55$ = binding;
-+const template25 = _$ssr__r_server(_g11$, _g54$);
- var _g56$ = _$ssrHydrationKey__r_server();
--var _g57$ = binding;
--const template25 = _$ssr__r_server(_g11$, _g56$);
-+var _g57$ = binding.prop;
-+const template26 = _$ssr__r_server(_g11$, _g56$);
- var _g58$ = _$ssrHydrationKey__r_server();
--var _g59$ = binding.prop;
--const template26 = _$ssr__r_server(_g11$, _g58$);
-+var _g59$ = refFn;
-+const template27 = _$ssr__r_server(_g11$, _g58$);
- var _g60$ = _$ssrHydrationKey__r_server();
--var _g61$ = refFn;
--const template27 = _$ssr__r_server(_g11$, _g60$);
-+var _g61$ = refConst;
-+const template28 = _$ssr__r_server(_g11$, _g60$);
- var _g62$ = _$ssrHydrationKey__r_server();
--var _g63$ = refConst;
--const template28 = _$ssr__r_server(_g11$, _g62$);
--var _g64$ = _$ssrHydrationKey__r_server();
--var _g65$ = refUnknown;
--const template29 = _$ssr__r_server(_g11$, _g64$);
-+var _g63$ = refUnknown;
-+const template29 = _$ssr__r_server(_g11$, _g62$);
+-const template19 = _$ssr__r_server(["<div", " style=\"", "\"></div>"], _g33$, _g34$);
++const template19 = _$ssr__r_server(["<div", " style=\"", "\"></div>"], _g31$, _g32$);
++var _g33$ = _$ssrHydrationKey__r_server();
++var _g34$ = a().b.c;
++const template21 = _$ssr__r_server(["<div", "></div>"], _g33$);
+ var _g35$ = _$ssrHydrationKey__r_server();
+-var _g36$ = a().b.c;
+-const template21 = _$ssr__r_server(["<div", "></div>"], _g35$);
++var _g36$ = a().b?.c;
++const template22 = _$ssr__r_server(["<div", "></div>"], _g35$);
+ var _g37$ = _$ssrHydrationKey__r_server();
+-var _g38$ = a().b?.c;
+-const template22 = _$ssr__r_server(["<div", "></div>"], _g37$);
++var _g38$ = a() ? b : c;
++const template23 = _$ssr__r_server(["<div", "></div>"], _g37$);
+ var _g39$ = _$ssrHydrationKey__r_server();
+-var _g40$ = a() ? b : c;
+-const template23 = _$ssr__r_server(["<div", "></div>"], _g39$);
++var _g40$ = a() ?? b;
++const template24 = _$ssr__r_server(["<div", "></div>"], _g39$);
+ var _g41$ = _$ssrHydrationKey__r_server();
+-var _g42$ = a() ?? b;
+-const template24 = _$ssr__r_server(["<div", "></div>"], _g41$);
++var _g42$ = binding;
++const template25 = _$ssr__r_server(["<div", "></div>"], _g41$);
+ var _g43$ = _$ssrHydrationKey__r_server();
+-var _g44$ = binding;
+-const template25 = _$ssr__r_server(["<div", "></div>"], _g43$);
++var _g44$ = binding.prop;
++const template26 = _$ssr__r_server(["<div", "></div>"], _g43$);
+ var _g45$ = _$ssrHydrationKey__r_server();
+-var _g46$ = binding.prop;
+-const template26 = _$ssr__r_server(["<div", "></div>"], _g45$);
++var _g46$ = refFn;
++const template27 = _$ssr__r_server(["<div", "></div>"], _g45$);
+ var _g47$ = _$ssrHydrationKey__r_server();
+-var _g48$ = refFn;
+-const template27 = _$ssr__r_server(["<div", "></div>"], _g47$);
++var _g48$ = refConst;
++const template28 = _$ssr__r_server(["<div", "></div>"], _g47$);
+ var _g49$ = _$ssrHydrationKey__r_server();
+-var _g50$ = refConst;
+-const template28 = _$ssr__r_server(["<div", "></div>"], _g49$);
+-var _g51$ = _$ssrHydrationKey__r_server();
+-var _g52$ = refUnknown;
+-const template29 = _$ssr__r_server(["<div", "></div>"], _g51$);
++var _g50$ = refUnknown;
++const template29 = _$ssr__r_server(["<div", "></div>"], _g49$);

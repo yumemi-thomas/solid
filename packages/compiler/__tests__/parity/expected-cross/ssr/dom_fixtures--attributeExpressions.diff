@@ -1,9 +1,9 @@
-@@ -379,7 +379,7 @@
-     typeof _g96$ === "function" || Array.isArray(_g96$) ? _$applyRef__r_server(_g96$, r$) : !!o && (o.ref = r$);
+@@ -346,7 +346,7 @@
+     typeof _g68$ === "function" || Array.isArray(_g68$) ? _$applyRef__r_server(_g68$, r$) : !!o && (o.ref = r$);
    }
  });
 -const template89 = _$ssr__r_server("<div _hk=\"should warn _hk is present on template\"></div>");
 +const template89 = _$ssr__r_server("<div></div>");
  const template90 = _$ssr__r_server("<div></div>");
- const template91 = _$ssr__r_server(_g23$, _$ssrAttribute__r_server("something", _$escape__r_server({
+ const template91 = _$ssr__r_server(["<video", "></video>"], _$ssrAttribute__r_server("something", _$escape__r_server({
    value: {

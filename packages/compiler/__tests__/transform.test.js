@@ -855,12 +855,12 @@ describe("@solidjs/compiler transform", () => {
     expect(dom.match(/_\$scope\(/g)).toHaveLength(9);
 
     // Holes that can only yield a primitive stay unscoped on both sides.
-    expect(ssr).toContain('_v$13 = () => { return _$escape(props.title) + "!"; }');
-    expect(ssr).toContain("_v$14 = () => { return -props.count(); }");
-    expect(dom).toContain('_$insert(_el$23, () => { return props.title + "!"; }');
-    expect(dom).toContain("_$insert(_el$23, () => { return -props.count(); }");
-    expect(dom).toContain("_$insert(_el$23, () => { return \`n=\${props.n}\`; }");
-    expect(dom).toContain("_$insert(_el$23, () => { return props.a === props.b; }");
+    expect(ssr).toContain('_v$14 = () => { return _$escape(props.title) + "!"; }');
+    expect(ssr).toContain("_v$15 = () => { return -props.count(); }");
+    expect(dom).toContain('_$insert(_el$24, () => { return props.title + "!"; }');
+    expect(dom).toContain("_$insert(_el$24, () => { return -props.count(); }");
+    expect(dom).toContain("_$insert(_el$24, () => { return \`n=\${props.n}\`; }");
+    expect(dom).toContain("_$insert(_el$24, () => { return props.a === props.b; }");
 
     // `#x in obj` is a boolean; oxc parses it as its own node kind.
     const privateIn = flat(
