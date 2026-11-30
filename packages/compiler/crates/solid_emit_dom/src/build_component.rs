@@ -398,7 +398,7 @@ pub(crate) fn build_fragment<'a>(
                 elements.push(ArrayExpressionElement::from(value));
             }
             Built::value(
-                Expression::new_array_expression(layout.array_span, elements, ast),
+                Expression::new_array_expression(plan.span, elements, ast),
                 plan.span,
             )
         }

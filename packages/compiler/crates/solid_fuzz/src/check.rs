@@ -128,6 +128,9 @@ pub fn check(input: &Input, tasks: &[Task]) -> Result<Vec<Difference>, String> {
 ///
 /// - Step 18: in dynamic mode, the universal renderer's helpers the DOM has no helper of that
 ///   name for are `_$createElement`, not `_$createElement2` (and the map follows the code).
+/// - Step 4: the DOM spans a fragment's array like the fragment, not like its first child. Only
+///   the map moves: a map difference in `jsx/dom/source-map` or `vite/client-dev` whose code
+///   agrees.
 fn unintended(differences: Vec<Difference>) -> Vec<Difference> {
     let renamed = |difference: &Difference| {
         difference.task.starts_with("jsx/dynamic")
@@ -139,10 +142,23 @@ fn unintended(differences: Vec<Difference>) -> Vec<Difference> {
         .filter(|difference| renamed(difference))
         .map(|difference| difference.task.clone())
         .collect();
+    let code_moved: Vec<String> = differences
+        .iter()
+        .filter(|difference| difference.field != "map")
+        .map(|difference| difference.task.clone())
+        .collect();
+    let fragment_span = |difference: &Difference| {
+        matches!(
+            difference.task.as_str(),
+            "jsx/dom/source-map" | "vite/client-dev"
+        ) && difference.field == "map"
+            && !code_moved.contains(&difference.task)
+    };
     differences
         .into_iter()
         .filter(|difference| {
             !(renamed(difference)
+                || fragment_span(difference)
                 || difference.field == "map" && explained.contains(&difference.task))
         })
         .collect()
