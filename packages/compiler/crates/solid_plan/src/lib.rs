@@ -248,8 +248,12 @@ pub struct Element {
 /// server marks them in its markup.
 #[derive(Debug)]
 pub enum Selection {
-    /// A `<select>`'s first `value` attribute (`span` is the attribute's).
-    Select { span: Span, value: SelectionValue },
+    /// A `<select>`'s first `value` attribute: its value, and the index in `Element::attrs` of
+    /// the slot planned from it (`None` when it planned none, as an empty container does).
+    Select {
+        slot: Option<usize>,
+        value: SelectionValue,
+    },
     /// An `<option>`: its value, and its last `selected` attribute with a value.
     Option {
         value: OptionValue,

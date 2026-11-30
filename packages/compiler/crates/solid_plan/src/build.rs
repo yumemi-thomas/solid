@@ -494,7 +494,34 @@ impl Builder<'_, '_> {
             flags.expression_attrs = true;
             flags.claim_target = matches!(tag.as_str(), "a" | "form");
         }
+        // A `<select>`'s first `value` attribute (the one `selection` reads), and the slot planned
+        // from it: the attribute SSR leaves out of a bound select.
+        let select_value = (tag == "select" && spread.is_none())
+            .then(|| {
+                opening.attributes.iter().find_map(|item| match item {
+                    JSXAttributeItem::Attribute(attribute) => matches!(
+                        &attribute.name,
+                        JSXAttributeName::Identifier(name) if name.name == "value"
+                    )
+                    .then(|| attribute.node_id()),
+                    JSXAttributeItem::SpreadAttribute(_) => None,
+                })
+            })
+            .flatten();
+        let mut select_slot = None;
+        let mut select_start = None;
         for item in &opening.attributes {
+            // The value attribute planned a slot if the slots grew while it was planned.
+            if let Some(start) = select_start.take()
+                && attrs.len() > start
+            {
+                select_slot = Some(start);
+            }
+            if let JSXAttributeItem::Attribute(attribute) = item
+                && Some(attribute.node_id()) == select_value
+            {
+                select_start = Some(attrs.len());
+            }
             let attribute = match item {
                 JSXAttributeItem::Attribute(attribute) => attribute,
                 JSXAttributeItem::SpreadAttribute(item) => {
@@ -755,11 +782,18 @@ impl Builder<'_, '_> {
                 expression,
             });
         }
+        if let Some(start) = select_start
+            && attrs.len() > start
+        {
+            select_slot = Some(start);
+        }
         if tag == "input" {
             flags.maybe_checkable = input_may_be_checkable(&opening.attributes);
         }
         let selection = match tag.as_str() {
-            "select" | "option" if spread.is_none() => self.selection(element)?.map(Box::new),
+            "select" | "option" if spread.is_none() => {
+                self.selection(element, select_slot)?.map(Box::new)
+            }
             _ => None,
         };
         if tag.contains('-') {
@@ -862,8 +896,13 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// A `<select>`'s first `value` attribute, or an `<option>`'s value and `selected`.
-    fn selection(&self, element: &JSXElement<'_>) -> Result<Option<Selection>, Unsupported> {
+    /// A `<select>`'s first `value` attribute (`slot`, the index of the slot planned from it),
+    /// or an `<option>`'s value and `selected`.
+    fn selection(
+        &self,
+        element: &JSXElement<'_>,
+        slot: Option<usize>,
+    ) -> Result<Option<Selection>, Unsupported> {
         let attributes = element
             .opening_element
             .attributes
@@ -882,7 +921,7 @@ impl Builder<'_, '_> {
                 .find(|(name, _)| *name == "value")
                 .map(|(_, attribute)| {
                     Ok(Selection::Select {
-                        span: attribute.span,
+                        slot,
                         value: self.selection_value(attribute)?,
                     })
                 })

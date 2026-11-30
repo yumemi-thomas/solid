@@ -391,8 +391,8 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         // its options ask; its `value` attribute is not written.
         let mut bound_value = None;
         let select = match element.selection.as_deref() {
-            Some(solid_plan::Selection::Select { span, value }) if tag == "select" => {
-                bound_value = Some(*span);
+            Some(solid_plan::Selection::Select { slot, value }) if tag == "select" => {
+                bound_value = *slot;
                 match value {
                     solid_plan::SelectionValue::Empty => Select::Unbound,
                     value @ (solid_plan::SelectionValue::Bare

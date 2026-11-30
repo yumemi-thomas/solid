@@ -55,15 +55,15 @@ impl solid_html::NamedAttribute for Planned<'_> {
 /// The SSR attribute planning: `$key` becomes `_key` (server markup identity), the stateful
 /// properties' special case renames every default to its attribute (a textarea's default is
 /// its content, taken out), then the last attribute of a name wins. No style or class
-/// splitting. Also whether the element is a link-claim anchor. The attribute spanned `bound`
-/// (a bound select's `value`) is not planned at all.
+/// splitting. Also whether the element is a link-claim anchor. The slot at index `bound` (a
+/// bound select's `value`) is not planned at all.
 #[allow(clippy::type_complexity)]
 pub(crate) fn plan(
     element: &Element,
-    bound: Option<Span>,
+    bound: Option<usize>,
 ) -> Result<(Vec<Planned<'_>>, bool, Option<Planned<'_>>), Refusal> {
     let mut attributes = Vec::with_capacity(element.attrs.len());
-    for slot in &element.attrs {
+    for (index, slot) in element.attrs.iter().enumerate() {
         let (key, span, value) = match slot {
             AttrSlot::Inline {
                 name, value, span, ..
@@ -90,7 +90,7 @@ pub(crate) fn plan(
                 },
             ),
         };
-        if bound == Some(span) {
+        if bound == Some(index) {
             // Legacy folds an object's values into `_$ssrSelect`'s argument.
             if let AttrSlot::Write {
                 object: Some(object),
