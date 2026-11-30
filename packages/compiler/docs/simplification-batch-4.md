@@ -345,6 +345,23 @@ In SSR, `c`'s ref is assigned to `refs[0]`, as legacy did and batch 4 did not.
 **Outputs moved** (vs S4.1): `dom-nested-ref-assignable.tsx` only (69, with its header comment
 rewritten and its line count kept). Corpus 0.
 
+### Fix: a bound `<select>` leaves out every `value` attribute (3a71f764e, S4.3)
+
+The landing's long fuzz run (seed 0xb4, 100,000 iterations, property mode, every task) found 3
+panics, "every runtime value was taken from the root", on any `<select>` with two `value`
+attributes in SSR. They come from step 12, and this branch's head panics the same way. The plan
+left the first `value` slot out of a bound select's markup, while the selection read the last.
+The last one's expression was then taken twice. A bound select now leaves out every `value`
+slot and reads the last. That is "the output for the element with the earlier duplicates
+removed", as step 12 says. `ssr-option-several-values.tsx`'s `q` moves with it: its markup wrote
+the last value (`<select value="z">`), which a lone `value="z"` does not.
+
+**Outputs moved** (vs S4.2): `ssr-option-several-values.tsx` in its 11 SSR tasks, and 73 new on
+`ssr-select-several-values-runtime.tsx`. Corpus 0. The same run then has 0 findings.
+`KNOWN_LEGACY`, re-derived again: 781 (step 5); 397, 706, 1315, 1319, 1751, 1857 (step 16);
+340 (step 8); 840, 1152, 1218, 1338, 1392 (step 9); 187 (batch 3 step 2); 607, 1184, 1320,
+1372, 1626, 1704 (batch 3 step 3); 1819 (textarea). `KNOWN` is empty.
+
 ## Not in this batch
 
 - **Class D, cleared by batch 5** (batch 5 deletes `solid_plan::traverse`/`order.rs` and both

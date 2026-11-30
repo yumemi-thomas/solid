@@ -73,9 +73,11 @@ a component ref that is an optional chain Babel drops is the compile error
 `solid/ref-optional-target` (`S4.1`: the 5 new probes, `dom-components-refs.tsx`, and the two
 Babel `components` fixtures, whose rejected lines the vitest suites leave out), and a ref target
 holding JSX evaluates its object and key once and keeps its assignment (`S4.2`:
-`dom-nested-ref-assignable.tsx` only). `KNOWN_LEGACY` is re-derived once more (the follow-up
-probes re-index the mutations): 923 (step 5) replaces 1999, and 637 (batch 4's `<Show>`
-callback kept as the component) comes in. `KNOWN` stays empty.
+`dom-nested-ref-assignable.tsx` only). The landing's long fuzz run found that step 12 panicked
+on a `<select>` with two `value` attributes in SSR. A bound select now leaves out every `value`
+slot and reads the last (`S4.3`). After the fix, the same run (seed 0xb4, 100,000 iterations,
+every task) has 0 findings. `KNOWN_LEGACY` is re-derived with the new probes (listed in batch 4's
+doc), and `KNOWN` stays empty.
 
 **Step 5 findings.** The first long run (seed 0x1) found that SSR identified a bound
 `<select value>` attribute by span, so with spans cleared every attribute was dropped: fixed
