@@ -23,10 +23,10 @@ fn taken_names_are_bindings_and_references_only() {
 #[test]
 fn built_in_tags_are_shadowed_by_bindings_in_scope() {
     let allocator = Allocator::default();
-    let source = "const a = <Show />; function f(For) { return <For />; } function g() { return <For />; } const later = <Show />; enum Switch {} const s = <Switch />;";
+    let source = "const a = <Show />; function f(For) { return <For />; } function g() { return <For />; } const later = <Show />; enum Switch {} const s = <Switch />; import type { Match } from 'm'; const m = <Match />; interface Index {} const i = <Index />; namespace Dynamic { export const x = 1; } const d = <Dynamic />;";
     let module = solid_syntax::parse(&allocator, &Document::new(source, "t.tsx")).unwrap();
     let options = Options {
-        built_ins: &["For", "Show", "Switch"],
+        built_ins: &["For", "Show", "Switch", "Match", "Index", "Dynamic"],
         ..Options::default()
     };
     let facts = analyze(&module, Needs::BUILTIN_SHADOWING, &options);
@@ -41,8 +41,12 @@ fn built_in_tags_are_shadowed_by_bindings_in_scope() {
     let mut tags = Tags(facts.builtin_shadowing(), Vec::new());
     tags.visit_program(&module.program);
     use Shadowing::*;
+    // Values shadow (an enum and a namespace too); a type-only import or an interface does not.
     assert_eq!(
         tags.1,
-        [Unshadowed, Shadowed, Unshadowed, Unshadowed, Unknown]
+        [
+            Unshadowed, Shadowed, Unshadowed, Unshadowed, Shadowed, Unshadowed, Unshadowed,
+            Shadowed
+        ]
     );
 }

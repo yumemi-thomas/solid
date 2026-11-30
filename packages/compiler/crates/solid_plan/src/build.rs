@@ -153,18 +153,6 @@ impl Builder<'_, '_> {
         if !any_jsx {
             return;
         }
-        // The transform walks only the initializers; JSX in a pattern waits for the deferred
-        // walk, out of source order.
-        if declaration
-            .declarations
-            .iter()
-            .any(|declarator| contains_jsx(|find| find.visit_binding_pattern(&declarator.id)))
-        {
-            return self.fail(Unsupported::new(
-                declaration.span,
-                "JSX in a declaration pattern",
-            ));
-        }
         for (index, declarator) in declaration.declarations.iter().enumerate() {
             let node = match &declarator.init {
                 Some(Expression::JSXElement(element)) => element.node_id(),
@@ -240,7 +228,7 @@ impl Builder<'_, '_> {
             Some(lowering) if lowering.form == solid_semantic::ShowForm::Expression => {
                 self.show_wrapper(element, lowering).map(PlanNode::Fragment)
             }
-            Some(_) => Err(Unsupported::new(
+            Some(_) => Err(Unsupported::internal(
                 element.span,
                 "Show in an unexpected position",
             )),
@@ -525,10 +513,7 @@ impl Builder<'_, '_> {
                         }
                         Some(JSXAttributeValue::StringLiteral(literal)) => {
                             children_attribute = Some(attribute);
-                            let text = literal
-                                .value
-                                .as_str()
-                                .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                            let text = crate::build::jsx_string(literal)?;
                             let text = decode_jsx_attribute_entities(text);
                             (Some(InlineValue::Text(text)), None)
                         }
@@ -636,10 +621,7 @@ impl Builder<'_, '_> {
             let (value, expression) = match &attribute.value {
                 None => (InlineValue::Bare, None),
                 Some(JSXAttributeValue::StringLiteral(literal)) => {
-                    let text = literal
-                        .value
-                        .as_str()
-                        .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                    let text = crate::build::jsx_string(literal)?;
                     (InlineValue::Text(decode_jsx_attribute_entities(text)), None)
                 }
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
@@ -686,7 +668,7 @@ impl Builder<'_, '_> {
                 }
                 Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
                     // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
-                    return Err(Unsupported::new(
+                    return Err(Unsupported::internal(
                         attribute.span,
                         "JSX attribute value not normalized",
                     ));
@@ -746,7 +728,11 @@ impl Builder<'_, '_> {
         } else {
             ChildrenSource::Jsx
         };
+        // The raw sibling before the current child, skipping the children that render nothing.
+        let mut previous = None;
+        let mut empty_value_at = None;
         for (index, child) in element.children.iter().enumerate() {
+            let before = previous.replace(index);
             match child {
                 JSXChild::Text(text) => {
                     let span = text.span;
@@ -759,17 +745,22 @@ impl Builder<'_, '_> {
                     let Some(expression) = container.expression.as_expression() else {
                         continue;
                     };
-                    let follows_expression = self.follows_expression(&element.children, index);
-                    children.push(PlanNode::Insert(self.hole(
-                        container,
-                        expression,
-                        follows_expression,
-                        universal,
-                    )?));
+                    let follows_expression = self.follows_expression(&element.children, before);
+                    let insert = self.hole(container, expression, follows_expression, universal)?;
+                    // A value that folds to the empty string renders nothing: it is no child at
+                    // all (Babel's `transformNode` returns nothing for it), so the holes around it
+                    // are adjacent, in every mode.
+                    if matches!(&insert.folded, Some(StaticValue::String(text)) if text.is_empty())
+                    {
+                        previous = before;
+                        empty_value_at = Some(children.len());
+                        continue;
+                    }
+                    children.push(PlanNode::Insert(insert));
                 }
                 JSXChild::Element(child) => match self.lowered_show(child) {
                     Some(lowering) => {
-                        let follows = self.follows_expression(&element.children, index);
+                        let follows = self.follows_expression(&element.children, before);
                         children.push(PlanNode::Insert(
                             self.show_insert(child, lowering, follows, universal)?,
                         ));
@@ -810,6 +801,7 @@ impl Builder<'_, '_> {
             attrs,
             spread,
             children,
+            empty_value_at,
             children_source,
             flags,
             xmlns,
@@ -889,11 +881,7 @@ impl Builder<'_, '_> {
         Ok(match &attribute.value {
             None => SelectionValue::Bare,
             Some(JSXAttributeValue::StringLiteral(literal)) => SelectionValue::Text {
-                text: literal
-                    .value
-                    .as_str()
-                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?
-                    .to_owned(),
+                text: crate::build::jsx_string(literal)?.to_owned(),
                 span: literal.span,
             },
             Some(JSXAttributeValue::ExpressionContainer(container)) => {
@@ -915,7 +903,7 @@ impl Builder<'_, '_> {
             }
             Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
                 // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
-                return Err(Unsupported::new(
+                return Err(Unsupported::internal(
                     attribute.span,
                     "JSX attribute value not normalized",
                 ));
@@ -979,10 +967,7 @@ impl Builder<'_, '_> {
                 self.hole(container, expression, false, universal)
             }
             Some(JSXAttributeValue::StringLiteral(literal)) => {
-                let text = literal
-                    .value
-                    .as_str()
-                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                let text = crate::build::jsx_string(literal)?;
                 // The universal transform decodes it as any attribute string.
                 let text = if universal {
                     decode_jsx_attribute_entities(text)
@@ -1035,10 +1020,7 @@ impl Builder<'_, '_> {
                 _ => {
                     let (value, text_span) = match &attribute.value {
                         Some(JSXAttributeValue::StringLiteral(literal)) => {
-                            let text = literal
-                                .value
-                                .as_str()
-                                .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                            let text = crate::build::jsx_string(literal)?;
                             (
                                 SpreadValue::Text(decode_jsx_attribute_entities(text)),
                                 literal.span,
@@ -1063,15 +1045,15 @@ impl Builder<'_, '_> {
         let value = match &attribute.value {
             None => SpreadValue::Bare,
             Some(JSXAttributeValue::StringLiteral(literal)) => {
-                let text = literal
-                    .value
-                    .as_str()
-                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                let text = crate::build::jsx_string(literal)?;
                 SpreadValue::Text(decode_jsx_attribute_entities(text))
             }
             Some(JSXAttributeValue::ExpressionContainer(container)) => {
                 let Some(expression) = container.expression.as_expression() else {
-                    return Err(Unsupported::new(container.span, "empty spread prop"));
+                    return Err(Unsupported::internal(
+                        container.span,
+                        "empty attribute container",
+                    ));
                 };
                 let dynamic = self.dynamic(expression)?;
                 let literal = match &container.expression {
@@ -1112,7 +1094,10 @@ impl Builder<'_, '_> {
             }
             Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
                 // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
-                return Err(Unsupported::new(span, "JSX attribute value not normalized"));
+                return Err(Unsupported::internal(
+                    span,
+                    "JSX attribute value not normalized",
+                ));
             }
         };
         spread.entries.push(if name == "$key" {
@@ -1308,14 +1293,26 @@ impl Builder<'_, '_> {
     ) -> Result<bool, Unsupported> {
         let dynamic = self.dynamic(test)?;
         if branches == Branches::Lowered && dynamic.has_jsx {
-            if contains_fragment(test) {
-                return Err(Unsupported::new(
-                    test.span(),
-                    "fragment in a condition test",
-                ));
-            }
+            // An element lowers to a call.
             if contains_element(test) {
                 return Ok(true);
+            }
+            // A fragment lowers to the value its children decide. One anywhere but where a
+            // value is only passed on (a member's object, a call's argument) is read as a
+            // value of its own, as reactive as an element's call.
+            if let Expression::JSXFragment(fragment) = test.get_inner_expression() {
+                return self.lowered_fragment_dynamic(fragment, dynamic.marked);
+            }
+            if contains_fragment(test) && !dynamic.is_dynamic(false, false) {
+                let Some(fragments) = fragments(test) else {
+                    return Ok(true);
+                };
+                for fragment in fragments {
+                    if self.nested_fragment_dynamic(fragment)? {
+                        return Ok(true);
+                    }
+                }
+                return Ok(false);
             }
         }
         Ok(dynamic.is_dynamic(false, false))
@@ -1338,8 +1335,10 @@ impl Builder<'_, '_> {
                 self.lowered_fragment_dynamic(fragment, dynamic.marked)
             }
             // Elsewhere the tagless answer skips the JSX: an element inside lowers to a call, a
-            // fragment to its value, read with no marker (one only passes values on: a
-            // condition, a logical expression, an array, a sequence; anywhere else is refused).
+            // fragment to its value, read with no marker. A fragment where values are only passed
+            // on (a condition, a logical expression, an array, a sequence) is as reactive as its
+            // value; anywhere else (an object, a call's argument) it is a value of its own, as
+            // reactive as an element's call, as in a test.
             _ if contains_fragment(branch) => {
                 if dynamic.marked {
                     return Ok(false);
@@ -1348,10 +1347,7 @@ impl Builder<'_, '_> {
                     return Ok(true);
                 }
                 let Some(fragments) = fragments(branch) else {
-                    return Err(Unsupported::new(
-                        branch.span(),
-                        "fragment inside a condition branch",
-                    ));
+                    return Ok(true);
                 };
                 for fragment in fragments {
                     if self.nested_fragment_dynamic(fragment)? {
@@ -1450,34 +1446,21 @@ impl Builder<'_, '_> {
     ) -> Result<bool, Unsupported> {
         // JSX in the child stays raw for the deferred walk: a static child is its source
         // expression, JSX counted as a tag; a dynamic one is behind `memo`.
-        if contains_jsx(|find| find.visit_expression(expression)) {
-            return match (dynamic, self.options.memo_wrapper) {
-                (false, _) => Ok(self.dynamic(expression)?.is_dynamic(true, true)),
-                (true, true) => Ok(true),
-                (true, false) => Err(Unsupported::new(
-                    expression.span(),
-                    "JSX in a fragment of a condition branch",
-                )),
-            };
+        if !dynamic && contains_jsx(|find| find.visit_expression(expression)) {
+            return Ok(self.dynamic(expression)?.is_dynamic(true, true));
         }
         if !dynamic || self.options.memo_wrapper {
             return Ok(dynamic);
         }
-        // Without a memo helper the child is a thunk, or the callee of a plain zero-argument
-        // call (an identifier or a function here).
+        // Without a memo helper the child is a thunk (a function), or the callee of a plain
+        // zero-argument call (Babel's: not a call or a member), which is read as it is.
         match expression {
             Expression::CallExpression(call) if call.arguments.is_empty() => match &call.callee {
-                Expression::Identifier(_)
-                | Expression::ArrowFunctionExpression(_)
-                | Expression::FunctionExpression(_) => Ok(false),
                 Expression::CallExpression(_)
                 | Expression::StaticMemberExpression(_)
                 | Expression::ComputedMemberExpression(_)
                 | Expression::PrivateFieldExpression(_) => Ok(false),
-                callee => Err(Unsupported::new(
-                    callee.span(),
-                    "callee of a fragment child in a condition branch",
-                )),
+                callee => Ok(self.dynamic(callee)?.is_dynamic(true, true)),
             },
             _ => Ok(false),
         }
@@ -1486,7 +1469,7 @@ impl Builder<'_, '_> {
     pub(crate) fn dynamic(&self, expression: &Expression<'_>) -> Result<Dynamic, Unsupported> {
         self.jsx
             .get(expression.node_id())
-            .ok_or_else(|| Unsupported::new(expression.span(), "unclassified expression"))
+            .ok_or_else(|| Unsupported::internal(expression.span(), "unclassified expression"))
     }
 
     /// An attribute expression's compile-time value (Babel's `evaluateAndInline`), and whether
@@ -1494,11 +1477,11 @@ impl Builder<'_, '_> {
     fn fold(&self, expression: &Expression<'_>) -> Result<Option<(Confident, bool)>, Unsupported> {
         let span = expression.span();
         match expression {
-            Expression::StringLiteral(literal) => literal
+            // A string with a lone surrogate has no UTF-8 text to fold: written at runtime.
+            Expression::StringLiteral(literal) => Ok(literal
                 .value
                 .as_str()
-                .map(|text| Some((Confident::Str(text.to_owned()), true)))
-                .ok_or_else(|| Unsupported::new(span, "lone surrogate")),
+                .map(|text| (Confident::Str(text.to_owned()), true))),
             Expression::NumericLiteral(literal) => Ok(Some((Confident::Num(literal.value), true))),
             Expression::BooleanLiteral(literal) => Ok(Some((Confident::Bool(literal.value), true))),
             // Babel folds the property values of an object in place (`object_value`).
@@ -1840,9 +1823,9 @@ impl Builder<'_, '_> {
         identifier: &IdentifierReference<'_>,
     ) -> Result<Option<&solid_semantic::BindingFacts>, Unsupported> {
         match self.values.get(identifier.node_id()) {
-            Some(Visible::Unknown) | None => Err(Unsupported::new(
+            Some(Visible::Unknown) | None => Err(Unsupported::internal(
                 identifier.span,
-                "binding the transform may not see",
+                "identifier without a binding answer",
             )),
             Some(visible) => Ok(visible.binding()),
         }
@@ -1876,7 +1859,10 @@ impl<'f> Lookup<'f> {
 
     fn check(&self, span: oxc_span::Span) -> Result<(), Unsupported> {
         if self.unknown.get() {
-            Err(Unsupported::new(span, "binding the transform may not see"))
+            Err(Unsupported::internal(
+                span,
+                "identifier without a binding answer",
+            ))
         } else {
             Ok(())
         }
@@ -2216,18 +2202,26 @@ fn input_may_be_checkable(attributes: &[JSXAttributeItem<'_>]) -> bool {
 }
 
 impl Builder<'_, '_> {
-    /// Whether the raw sibling before `index` is a non-empty expression container (a lowered
-    /// `<Show>` is one by then).
-    fn follows_expression(&self, children: &[JSXChild<'_>], index: usize) -> bool {
-        index > 0
-            && match &children[index - 1] {
-                JSXChild::ExpressionContainer(container) => {
-                    !matches!(container.expression, JSXExpression::EmptyExpression(_))
-                }
-                JSXChild::Element(element) => self.lowered_show(element).is_some(),
-                _ => false,
+    /// Whether the raw sibling `before` the child (skipping the values that render nothing) is a
+    /// non-empty expression container (a lowered `<Show>` is one by then).
+    fn follows_expression(&self, children: &[JSXChild<'_>], before: Option<usize>) -> bool {
+        before.is_some_and(|before| match &children[before] {
+            JSXChild::ExpressionContainer(container) => {
+                !matches!(container.expression, JSXExpression::EmptyExpression(_))
             }
+            JSXChild::Element(element) => self.lowered_show(element).is_some(),
+            _ => false,
+        })
     }
+}
+
+/// A JSX attribute string's text. It is source text, so it holds no lone surrogate: only an
+/// escape in a JavaScript string makes one.
+pub(crate) fn jsx_string<'a>(literal: &StringLiteral<'a>) -> Result<&'a str, Unsupported> {
+    literal
+        .value
+        .as_str()
+        .ok_or_else(|| Unsupported::internal(literal.span, "lone surrogate in a JSX string"))
 }
 
 /// Babel's `filterChildren` + `checkLength` count: children that render content.
@@ -2388,41 +2382,20 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
     }
 
     fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {
-        // The transform lowers a class property's value on its own, and reaches JSX in its key
-        // or decorators only after the class statement, out of source order.
-        let elsewhere = contains_jsx(|find| {
-            find.visit_property_key(&property.key);
-            for decorator in &property.decorators {
-                find.visit_decorator(decorator);
-            }
-        });
-        if elsewhere {
-            self.fail(Unsupported::new(
-                property.span,
-                "JSX in a class property key",
-            ));
-            return;
-        }
-        let Some(value) = &property.value else {
-            return;
-        };
-        let site = match value {
-            Expression::JSXElement(element) => Some((element.node_id(), false)),
-            Expression::JSXFragment(fragment) => Some((fragment.node_id(), false)),
-            Expression::ArrowFunctionExpression(arrow) if !arrow.is_expression() => None,
-            Expression::ArrowFunctionExpression(arrow) => match arrow.get_expression() {
-                Some(Expression::JSXElement(element)) => Some((element.node_id(), true)),
+        // A root in a decorator or a computed key is an expression root like any other, laid
+        // out in source order before the value's.
+        let site = match property.value.as_ref() {
+            None => None,
+            Some(value) => match value {
+                Expression::JSXElement(element) => Some((element.node_id(), false)),
+                Expression::JSXFragment(fragment) => Some((fragment.node_id(), false)),
+                Expression::ArrowFunctionExpression(arrow) if !arrow.is_expression() => None,
+                Expression::ArrowFunctionExpression(arrow) => match arrow.get_expression() {
+                    Some(Expression::JSXElement(element)) => Some((element.node_id(), true)),
+                    _ => None,
+                },
                 _ => None,
-            }
-            .inspect(|_| {
-                if contains_jsx(|find| find.visit_formal_parameters(&arrow.params)) {
-                    self.fail(Unsupported::new(
-                        arrow.span,
-                        "JSX in a class property arrow",
-                    ));
-                }
-            }),
-            _ => None,
+            },
         };
         if let Some((node, arrow)) = site {
             let property = property.node_id();
@@ -2435,16 +2408,7 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
                 },
             );
         }
-        self.visit_expression(value);
-    }
-
-    fn visit_class(&mut self, class: &Class<'a>) {
-        // The transform reaches a class inside a root with the deferred walk, which lowers its
-        // property values out of source order.
-        if !self.stack.is_empty() && contains_jsx(|find| find.visit_class(class)) {
-            return self.fail(Unsupported::new(class.span, "JSX in a class inside a root"));
-        }
-        oxc_ast_visit::walk::walk_class(self, class);
+        oxc_ast_visit::walk::walk_property_definition(self, property);
     }
 
     fn visit_function(&mut self, function: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {

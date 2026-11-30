@@ -1036,7 +1036,7 @@ fn style_properties<'a>(
                 )
             }
             ObjectKey::Unnamed { .. } | ObjectKey::Spread => {
-                unreachable!("refused when laid out")
+                unreachable!("an object with one is written whole")
             }
         };
         let mut value = property.value;
@@ -1088,7 +1088,9 @@ fn class_object<'a>(
                 quoted: false,
             } => Some(name.clone()),
             ObjectKey::Computed { .. } => None,
-            ObjectKey::Unnamed { .. } | ObjectKey::Spread => unreachable!("refused when laid out"),
+            ObjectKey::Unnamed { .. } | ObjectKey::Spread => {
+                unreachable!("an object with one is written whole")
+            }
         };
         let runtime_key = |escaper: &mut Escaper<'_, 'a>, property_key: PropertyKey<'a>| {
             rewrap(escaper.call(property_key.into_expression(), true), pspan)

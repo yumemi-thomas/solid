@@ -49,6 +49,9 @@ pub enum Verdict {
     StaticMarker,
     /// The same error, at its position in the source.
     ErrorPosition,
+    /// A TSRX source: `passes` are a configuration error, where the chain's lazy and refresh
+    /// read it as TypeScript (simplification batch 6).
+    TsrxPasses,
     /// Unexplained: the field that differs.
     Differs(&'static str),
 }
@@ -81,6 +84,11 @@ fn verdict(input: &Input, chained: &Chained, single: &Outcome) -> Verdict {
     let expected = &chained.outcome;
     if (&expected.css, &expected.css_hash) != (&single.css, &single.css_hash) {
         return Verdict::Differs("css");
+    }
+    if input.kind == crate::InputKind::Tsrx
+        && single.error.as_deref() == Some("`passes` do not apply to TSRX sources")
+    {
+        return Verdict::TsrxPasses;
     }
     if expected.error != single.error {
         let moved = expected.error.as_deref().map(without_position)

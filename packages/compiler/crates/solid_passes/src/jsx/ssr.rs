@@ -113,16 +113,16 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
     };
     splicer.visit_program(&mut module.program);
     // A root the output drops is never laid out, and every root in it is: anything else is a
-    // mistake in what the layout drops, refused rather than printed.
+    // mistake in what the layout drops, an internal error rather than printed.
     if let Some(span) = splicer.unlaid {
-        cx.unsupported = Some(Unsupported::new(
+        cx.unsupported = Some(Unsupported::internal(
             span,
             "a root in the output with no layout",
         ));
         return;
     }
     if splicer.spliced != layout.roots.len() {
-        cx.unsupported = Some(Unsupported::new(
+        cx.unsupported = Some(Unsupported::internal(
             Span::default(),
             "a root laid out and not in the output",
         ));
@@ -813,8 +813,18 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
     /// walked.
     fn visit_property_definition(&mut self, property: &mut PropertyDefinition<'a>) {
         let span = property.span;
+        // The decorators and a computed key hold roots like any other expression, before the
+        // value.
+        for decorator in &mut property.decorators {
+            self.visit_decorator(decorator);
+        }
+        self.visit_property_key(&mut property.key);
+        let outer = std::mem::replace(&mut self.in_class_field, true);
         match &mut property.value {
             Some(Expression::ArrowFunctionExpression(arrow)) if arrow.is_expression() => {
+                self.enter(Scope::Params);
+                self.visit_formal_parameters(&mut arrow.params);
+                self.leave();
                 self.enter(Scope::Field);
                 let value = arrow.get_expression_mut().expect("an expression body");
                 self.visit_expression(value);
@@ -833,12 +843,9 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
                     value,
                 ));
             }
-            Some(value) => {
-                let outer = std::mem::replace(&mut self.in_class_field, true);
-                self.visit_expression(value);
-                self.in_class_field = outer;
-            }
+            Some(value) => self.visit_expression(value),
             None => {}
         }
+        self.in_class_field = outer;
     }
 }

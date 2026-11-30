@@ -4,7 +4,6 @@
 use oxc_span::{SPAN, Span};
 use solid_kernel::Diagnostic;
 use solid_plan::{Element, Hole, Insert, InsertKind, PlanNode, Unsupported};
-use solid_semantic::static_value::StaticValue;
 
 use crate::html::*;
 use crate::{
@@ -217,7 +216,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         // Every claimed marker is declared by the node it was claimed for (legacy left one
         // undeclared and gave its name to the next element walked, in another root).
         if self.pending_walk.is_some() {
-            return Err(Unsupported::new(element.span, "DOM marker never declared").into());
+            return Err(Unsupported::internal(element.span, "DOM marker never declared").into());
         }
         self.effect();
         if self.emitter.should_close(tag, &CloseContext::root()) {
@@ -258,7 +257,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
             | Operation::Effect(_)
             | Operation::Spread(_) => false,
         }) {
-            return Err(Unsupported::new(element.span, "DOM marker never declared").into());
+            return Err(Unsupported::internal(element.span, "DOM marker never declared").into());
         }
         let import_node = if replaced {
             element.flags.custom_element || element.flags.lazy_media
@@ -345,7 +344,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         let hydratable = emitter.options.hydratable;
         let children = &element.children;
         let child_context = emitter.child_close_context(&element.tag, context);
-        let last = find_last_element(children, hydratable);
+        let last = find_last_element(children, element.empty_value_at, hydratable);
         // Two or more holes: each gets its own truthy marker (solidjs/solid#2830). Hydratable
         // holes get a marker pair each instead.
         let per_slot = !hydratable && slot_count(children) > 1;
@@ -510,7 +509,9 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
                     )));
                 }
                 PlanNode::Foreign(_) => {
-                    return Err(Unsupported::new(element.span, "foreign child").into());
+                    return Err(
+                        Unsupported::internal(element.span, "foreign child of an element").into(),
+                    );
                 }
             }
             index += 1;
@@ -518,7 +519,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         if let Some(target) = self.pending_for
             && children.as_ptr_range().contains(&target)
         {
-            return Err(Unsupported::new(element.span, "DOM marker never declared").into());
+            return Err(Unsupported::internal(element.span, "DOM marker never declared").into());
         }
         Ok(())
     }
@@ -658,11 +659,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
             return self.hydration_marker(element, element_id, node_index, template);
         }
         if per_slot {
-            // A node inside the run (an empty value folded through a binding, which the run
-            // inserts) is a hole, not a template node: only the node after the run can declare a
-            // claimed walk.
             if !self.boxed_by_text(children, index)
-                && index + 1 >= following
                 && let Some(name) = self.claim_following_walk(children, index + 1)
             {
                 return Some(Marker::Node(name));
@@ -717,7 +714,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
             return Ok(None);
         }
         if self.pending_for != Some(std::ptr::from_ref(node)) {
-            return Err(Unsupported::new(SPAN, "DOM marker never declared").into());
+            return Err(Unsupported::internal(SPAN, "DOM marker never declared").into());
         }
         self.pending_for = None;
         Ok(self.pending_walk.take())
@@ -923,8 +920,18 @@ fn slot_count(children: &[PlanNode]) -> usize {
 
 /// The last child that ends the template content: text, a folded value or a native element. With
 /// two or more holes a trailing hole appends its own `<!>`, so nothing before it is last. In
-/// hydratable output every hole appends markup, so the last child is.
-fn find_last_element(children: &[PlanNode], hydratable: bool) -> Option<usize> {
+/// hydratable output every hole appends markup, so the last child is. A value that folds to the
+/// empty string (`empty_value_at`, no child) counts as content too, as in Babel.
+fn find_last_element(
+    children: &[PlanNode],
+    empty_value_at: Option<usize>,
+    hydratable: bool,
+) -> Option<usize> {
+    let last = find_last_child(children, hydratable)?;
+    empty_value_at.is_none_or(|at| at <= last).then_some(last)
+}
+
+fn find_last_child(children: &[PlanNode], hydratable: bool) -> Option<usize> {
     if hydratable {
         return children.len().checked_sub(1);
     }
@@ -946,18 +953,13 @@ fn find_last_element(children: &[PlanNode], hydratable: bool) -> Option<usize> {
 }
 
 /// The end of the run of adjacent holes starting at `start`: written next to each other, none a
-/// literal or a value that folds to text. A value that folds to text through a binding
-/// (`` {` ${unit}`} `` with a `const unit`) is a text node of the template like a literal, as in
-/// Babel, and the holes before it take it as their marker. An empty one folded through a binding
-/// stays in the run and is inserted (the run claims no node inside it as a marker).
+/// value that folds to text. A value that folds to text, as a literal or through a binding
+/// (`` {` ${unit}`} `` with a `const unit`), is a text node of the template, as in Babel, and the
+/// holes before it take it as their marker. (A value that folds to the empty string is no child.)
 fn run_end(children: &[PlanNode], start: usize) -> usize {
     let mut index = start + 1;
     while let Some(PlanNode::Insert(insert)) = children.get(index) {
-        let text = insert
-            .folded
-            .as_ref()
-            .is_some_and(|value| !matches!(value, StaticValue::String(text) if text.is_empty()));
-        if insert.spread || insert.literal || text || !insert.follows_expression {
+        if insert.spread || insert.folded.is_some() || !insert.follows_expression {
             break;
         }
         index += 1;
@@ -1116,7 +1118,7 @@ impl DomEmitter<'_> {
         } else if tag != "noscript" {
             let child_context = self.child_close_context(tag, context);
             let children = &element.children;
-            let last = find_last_element(children, self.options.hydratable);
+            let last = find_last_element(children, element.empty_value_at, self.options.hydratable);
             let dropped = leading_line_break(tag, children);
             if dropped > 0 {
                 template.push_both("\n");

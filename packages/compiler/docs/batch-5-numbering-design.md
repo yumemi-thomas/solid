@@ -1,7 +1,8 @@
 # Batch 5 design: source-order numbering (simplification step 26)
 
-Status: implemented on `rebuild-20-batch5` (C1-C4, C6; C5a-d not done), see **Implementation**
-at the end. Base `origin/rebuild-18-simplify3-landed` (e9939c399). It assumes batch 4
+Status: implemented on `rebuild-20-batch5` (C1-C4, C6), see **Implementation** at the end;
+C5a-d and `fragment inside a condition branch` on `rebuild-21-zero-refusals`
+(`legacy-removal.md`, Progress). Base `origin/rebuild-18-simplify3-landed` (e9939c399). It assumes batch 4
 (`rebuild-simplify-4`) lands first (§8). Line numbers are at e9939c399, under
 `packages/compiler/`.
 
@@ -473,8 +474,9 @@ C4's 13). No corpus outcome moves canonically.
   none the other way.
 - *`JSX in a copied expression`* (C4) is the plan's for an `<option>`'s value, `selected` or sole
   text; the `&&` left was already kept as written by the plan.
-- *Still refused*: `JSX in a class inside a root` (C5d, not done) and `fragment inside a condition
-  branch` (a plan decision about the branch's dynamic value, not a shape; universal and dynamic).
+- *Still refused* on this branch: `JSX in a class inside a root` (C5d) and `fragment inside a
+  condition branch` (a plan decision about the branch's dynamic value, not a shape; universal and
+  dynamic). Both compile on `rebuild-21-zero-refusals`.
 
 **Go / no-go** (before C4): 1. C3 against C2: 0 canonical moves outside the 50 first-error fields
 (§5.2(c), each read: the first in source order). 2. `control.rs` compares canonically with legacy

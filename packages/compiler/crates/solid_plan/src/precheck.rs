@@ -1,23 +1,18 @@
-//! A syntactic pass that finds, before any analysis, the constructs [`build`](crate::build)
-//! rejects whatever the facts say (JSX attribute values and the positions legacy reaches out of
-//! source order, in every root, nested ones included), and what an output mode refuses on
-//! syntax alone ([`Prechecked`]). A module that holds one costs a parse and this walk, not an
-//! analysis.
+//! A syntactic pass that runs before any analysis: it raises the compile errors that need no
+//! facts, and reports what an output mode may refuse on syntax alone ([`Prechecked`]). A module
+//! that fails costs a parse and this walk, not an analysis.
 //!
-//! It only ever refuses what the builder refuses too (the builder checks everything again), so
-//! a refusal changes no outcome, only how fast it comes. The errors it raises are syntactic: a
-//! member tag that does not start with a value (`<class.v>`), which no mode can write as an
-//! expression, an `import` or `export` outside the module top, which oxc parses but which is
-//! not JavaScript ([`MODULE_DECLARATION_POSITION`]), and a component `ref` that is an optional
-//! chain with no assignment ([`REF_OPTIONAL_TARGET`]). They are reported even where the module
-//! would be refused, so no fallback writes it; the builder never sees such a module.
+//! The errors are syntactic: a member tag that does not start with a value (`<class.v>`),
+//! which no mode can write as an expression, an `import` or `export` outside the module top,
+//! which oxc parses but which is not JavaScript ([`MODULE_DECLARATION_POSITION`]), and a
+//! component `ref` that is an optional chain with no assignment ([`REF_OPTIONAL_TARGET`]).
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use solid_kernel::Diagnostic;
 use solid_syntax::Module;
 
-use crate::{PlanOptions, Unsupported};
+use crate::PlanOptions;
 
 /// The code of the compile error for an `import` or `export` declaration in a block, a function
 /// body, a label's or a branch's body: anywhere but the program's list or a TypeScript module
@@ -36,32 +31,22 @@ pub const REF_OPTIONAL_TARGET: &str = "solid/ref-optional-target";
 #[derive(Debug, Default)]
 pub struct Prechecked {}
 
-/// Why the precheck stops a module.
-#[derive(Debug)]
-pub enum Rejected {
-    /// The first construct the builder will refuse on syntax alone.
-    Unsupported(Unsupported),
-    /// A compile error: the first member tag that does not start with a value, module
-    /// declaration outside the module top, or component ref with no assignment.
-    Error(Diagnostic),
-}
-
-/// The first construct the builder will reject on syntax alone, or what the walk saw.
-pub fn precheck(module: &Module<'_>, _options: &PlanOptions<'_>) -> Result<Prechecked, Rejected> {
+/// The first compile error the walk finds, or what it saw: the first member tag that does not
+/// start with a value, module declaration outside the module top, or component ref with no
+/// assignment.
+pub fn precheck(module: &Module<'_>, _options: &PlanOptions<'_>) -> Result<Prechecked, Diagnostic> {
     let mut check = Precheck {
         source: module.source(),
         lists: 0,
         module_block: false,
         module_item: false,
-        found: None,
         error: None,
         seen: Prechecked::default(),
     };
     check.visit_program(&module.program);
-    match (check.error, check.found) {
-        (Some(error), _) => Err(Rejected::Error(error)),
-        (None, Some(unsupported)) => Err(Rejected::Unsupported(unsupported)),
-        (None, None) => Ok(check.seen),
+    match check.error {
+        Some(error) => Err(error),
+        None => Ok(check.seen),
     }
 }
 
@@ -82,7 +67,6 @@ pub fn member_tag_error(module: &Module<'_>) -> Option<Diagnostic> {
         lists: 0,
         module_block: false,
         module_item: false,
-        found: None,
         error: None,
         seen: Prechecked::default(),
     });
@@ -98,18 +82,11 @@ struct Precheck<'s> {
     module_block: bool,
     /// The next statement walked is an item of the program's or a module block's list.
     module_item: bool,
-    found: Option<Unsupported>,
     error: Option<Diagnostic>,
     seen: Prechecked,
 }
 
 impl Precheck<'_> {
-    fn fail(&mut self, span: oxc_span::Span, reason: &'static str) {
-        if self.found.is_none() {
-            self.found = Some(Unsupported::new(span, reason));
-        }
-    }
-
     /// A member tag whose object is a reserved word or not an identifier (`<class.v>`,
     /// `<a-b.c>`): no output can read it as a value. Oxc rejects a dashed property itself.
     fn member_tag(&mut self, name: &JSXElementName<'_>) {
@@ -288,17 +265,5 @@ impl<'a> Visit<'a> for Precheck<'_> {
         if self.error.is_none() {
             self.children(&fragment.children);
         }
-    }
-
-    fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {
-        let mut find = Find::default();
-        find.visit_property_key(&property.key);
-        for decorator in &property.decorators {
-            find.visit_decorator(decorator);
-        }
-        if find.jsx {
-            return self.fail(property.span, "JSX in a class property key");
-        }
-        oxc_ast_visit::walk::walk_property_definition(self, property);
     }
 }
