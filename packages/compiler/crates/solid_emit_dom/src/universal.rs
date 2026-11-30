@@ -116,8 +116,8 @@ pub(crate) fn helper_rank(name: &str) -> u32 {
 pub struct NativeLayout<'p> {
     /// The root element's span.
     pub span: Span,
-    /// What the renderer's helper locals end in: `2` in dynamic mode, where the DOM's take the
-    /// plain names.
+    /// What the locals of the renderer's helpers the DOM's share a name with (`insert`,
+    /// `spread`, `ref`) end in: `2` in dynamic mode, where the DOM's take the plain names.
     pub suffix: &'static str,
     /// The root element's `_el$`.
     pub element: String,
@@ -997,12 +997,12 @@ pub(crate) fn build<'a>(
     let span = layout.span;
     let suffix = layout.suffix;
     if !layout.has_setup() {
-        let value = created(ast, &layout.creations[0], suffix, sources);
+        let value = created(ast, &layout.creations[0], sources);
         return Built::value(value, span);
     }
     let mut setup = Vec::with_capacity(layout.creations.len() + layout.calls.len() + 1);
     for creation in &layout.creations {
-        let init = created(ast, creation, suffix, sources);
+        let init = created(ast, creation, sources);
         setup.push(var_statement(ast, creation.span, &creation.name, init));
     }
     for call in &layout.calls {
@@ -1017,18 +1017,20 @@ pub(crate) fn build<'a>(
                 let span = *span;
                 let child = match child {
                     Child::Named(name) => identifier(ast, span, name),
-                    Child::Text(text) => text_node(ast, span, text, suffix),
+                    Child::Text(text) => text_node(ast, span, text),
                 };
                 let arguments = vec![identifier(ast, span, parent), child];
-                let local = format!("_$insertNode{suffix}");
-                setup.push(statement(span, call_named(ast, span, &local, arguments)));
+                setup.push(statement(
+                    span,
+                    call_named(ast, span, "_$insertNode", arguments),
+                ));
             }
             Call::Ref(reference) => setup.extend(crate::build::ref_statements(
                 ast, reference, suffix, sources,
             )),
             Call::SetProp { element, prop } => {
                 let value = prop_value(ast, prop, sources);
-                let call = set_prop(ast, prop.span, element, &prop.key, value, None, suffix);
+                let call = set_prop(ast, prop.span, element, &prop.key, value, None);
                 setup.push(statement(prop.span, call));
             }
             Call::Spread(spread) => {
@@ -1043,7 +1045,7 @@ pub(crate) fn build<'a>(
         }
     }
     if let Some(effect) = &layout.effect {
-        setup.push(effect_statement(ast, effect, suffix, sources));
+        setup.push(effect_statement(ast, effect, sources));
     }
     Built {
         value: identifier(ast, span, &layout.element),
@@ -1074,7 +1076,6 @@ fn set_prop<'a>(
     key: &str,
     value: Expression<'a>,
     previous: Option<Expression<'a>>,
-    suffix: &str,
 ) -> Expression<'a> {
     let mut arguments = vec![
         identifier(ast, span, element),
@@ -1082,7 +1083,7 @@ fn set_prop<'a>(
         value,
     ];
     arguments.extend(previous);
-    call_named(ast, span, &format!("_$setProp{suffix}"), arguments)
+    call_named(ast, span, "_$setProp", arguments)
 }
 
 /// `_$spread(element, props, hasChildren)`: one source as it is, several as an array.
@@ -1163,7 +1164,6 @@ fn spread_statement<'a>(
 fn effect_statement<'a>(
     ast: &AstBuilder<'a>,
     effect: &Effect,
-    suffix: &str,
     sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
     let (span, getter, setter) = if let [slot] = effect.slots.as_slice() {
@@ -1177,7 +1177,6 @@ fn effect_statement<'a>(
             &slot.key,
             identifier(ast, span, "_v$"),
             Some(identifier(ast, span, "_$p")),
-            suffix,
         );
         let params = vec![
             parameter(ast, span, named_pattern(ast, span, "_v$")),
@@ -1213,7 +1212,6 @@ fn effect_statement<'a>(
                 &slot.key,
                 identifier(ast, slot_span, &name),
                 Some(crate::build::previous(ast, slot_span, &name)),
-                suffix,
             );
             let guarded = Expression::new_logical_expression(
                 slot_span,
@@ -1256,12 +1254,11 @@ fn effect_statement<'a>(
 fn created<'a>(
     ast: &AstBuilder<'a>,
     declaration: &Creation,
-    suffix: &str,
     sources: &mut Sources<'a, '_>,
 ) -> Expression<'a> {
     let span = declaration.span;
     match &declaration.init {
-        Created::Text(text) => text_node(ast, span, text, suffix),
+        Created::Text(text) => text_node(ast, span, text),
         Created::Element { tag, props } => {
             let mut arguments = vec![string(ast, span, tag)];
             if !props.is_empty() {
@@ -1278,13 +1275,12 @@ fn created<'a>(
                 }
                 arguments.push(Expression::new_object_expression(span, properties, ast));
             }
-            call_named(ast, span, &format!("_$createElement{suffix}"), arguments)
+            call_named(ast, span, "_$createElement", arguments)
         }
     }
 }
 
 /// `_$createTextNode("text")`, spanned `span`.
-fn text_node<'a>(ast: &AstBuilder<'a>, span: Span, text: &str, suffix: &str) -> Expression<'a> {
-    let local = format!("_$createTextNode{suffix}");
-    call_named(ast, span, &local, vec![string(ast, span, text)])
+fn text_node<'a>(ast: &AstBuilder<'a>, span: Span, text: &str) -> Expression<'a> {
+    call_named(ast, span, "_$createTextNode", vec![string(ast, span, text)])
 }

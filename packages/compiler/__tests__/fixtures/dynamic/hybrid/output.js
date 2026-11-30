@@ -1,8 +1,8 @@
 import { spread as _$spread2 } from "r-custom";
 import { insert as _$insert2 } from "r-custom";
-import { insertNode as _$insertNode2 } from "r-custom";
-import { setProp as _$setProp2 } from "r-custom";
-import { createElement as _$createElement2 } from "r-custom";
+import { insertNode as _$insertNode } from "r-custom";
+import { setProp as _$setProp } from "r-custom";
+import { createElement as _$createElement } from "r-custom";
 import { template as _$template } from "r-dom";
 import { insert as _$insert } from "r-dom";
 import { memo as _$memo } from "r-custom";
@@ -50,31 +50,31 @@ const Child = (props) => {
 		_$insert(_el$3, _$createComponent(Canvas, { get children() {
 			return [
 				(() => {
-					var _el$9 = _$createElement2("mesh", {
+					var _el$9 = _$createElement("mesh", {
 						scale: 2,
 						position: [
 							0,
 							0,
 							0
 						],
-						geometry: _$createElement2("boxBufferGeometry", { args: [
+						geometry: _$createElement("boxBufferGeometry", { args: [
 							0,
 							1,
 							2
 						] })
 					});
 					_$effect(() => (() => {
-						var _el$13 = _$createElement2("basicMaterial", { alpha: 0 });
+						var _el$13 = _$createElement("basicMaterial", { alpha: 0 });
 						_$effect(() => s() ? "red" : "green", (_v$, _$p) => {
-							_$setProp2(_el$13, "color", _v$, _$p);
+							_$setProp(_el$13, "color", _v$, _$p);
 						});
 						return _el$13;
 					})(), (_v$, _$p) => {
-						_$setProp2(_el$9, "material", _v$, _$p);
+						_$setProp(_el$9, "material", _v$, _$p);
 					});
 					return _el$9;
 				})(),
-				_$createElement2("pointLight"),
+				_$createElement("pointLight"),
 				_$createComponent(HTML, { get children() {
 					return [(() => {
 						var _el$5 = _tmpl$();
@@ -110,29 +110,29 @@ const Component = (props) => {
 		});
 		return () => {
 			return _c$() ? (() => {
-				var _el$15 = _$createElement2("mesh", {
+				var _el$15 = _$createElement("mesh", {
 					scale: 2,
 					position: [
 						0,
 						0,
 						0
 					],
-					geometry: _$createElement2("boxBufferGeometry", { args: [
+					geometry: _$createElement("boxBufferGeometry", { args: [
 						0,
 						1,
 						2
 					] })
 				});
-				var _el$17 = _$createElement2("pointLight");
-				_$insertNode2(_el$15, _el$17);
+				var _el$17 = _$createElement("pointLight");
+				_$insertNode(_el$15, _el$17);
 				_$effect(() => (() => {
-					var _el$19 = _$createElement2("basicMaterial", { alpha: 0 });
+					var _el$19 = _$createElement("basicMaterial", { alpha: 0 });
 					_$effect(() => s() ? "red" : "green", (_v$, _$p) => {
-						_$setProp2(_el$19, "color", _v$, _$p);
+						_$setProp(_el$19, "color", _v$, _$p);
 					});
 					return _el$19;
 				})(), (_v$, _$p) => {
-					_$setProp2(_el$15, "material", _v$, _$p);
+					_$setProp(_el$15, "material", _v$, _$p);
 				});
 				return _el$15;
 			})() : _tmpl$5();
@@ -141,11 +141,11 @@ const Component = (props) => {
 	return _el$14;
 };
 const Mesh = (props) => {
-	var _el$20 = _$createElement2("group");
+	var _el$20 = _$createElement("group");
 	_$spread2(_el$20, props, true);
 	_$insert2(_el$20, [(() => {
-		var _el$21 = _$createElement2("group");
-		_$insert2(_el$21, a ? _$createElement2("mesh") : _$createElement2("instancedMesh"));
+		var _el$21 = _$createElement("group");
+		_$insert2(_el$21, a ? _$createElement("mesh") : _$createElement("instancedMesh"));
 		return _el$21;
 	})(), _$createComponent(HTML, { get children() {
 		var _el$24 = _tmpl$4();

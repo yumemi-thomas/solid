@@ -831,8 +831,10 @@ the traversal lowers where its parent's output holds it (`Out::Root`) and the bu
 there from the parent's expressions, as a `<Show>` body is. `Lowering::universal` says which
 transform's components and fragments are being laid out (a template root starts a DOM
 context): the dropped-ref quirk and the fragment array span follow it, and so do imports
-(`DomEmitter::helper_import`: the universal renderer's own helpers first, as `_$name2`, then the
-DOM's order with the wrappers and built-ins from the top module). A native child of the other
+(`DomEmitter::helper_import`: the universal renderer's own helpers first, as `_$name2` where the
+DOM has a helper of that name (`insert`, `spread`, `ref`) and as `_$name` otherwise, then the
+DOM's order with the wrappers and built-ins from the top module; legacy suffixed all of them,
+until `simplification.md` step 18). A native child of the other
 renderer directly in an element is legacy's compile error, raised by the emitter with each
 transform's indentation. Hydratable output (dev or not) is the DOM emitter's, matched by the
 `jsx/dynamic-hydratable` tasks; dev output without hydration is refused, since legacy's dynamic DOM
