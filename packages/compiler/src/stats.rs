@@ -14,7 +14,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
-use solid_legacy::TransformOptions;
+use crate::options::TransformOptions;
 
 enum Sink {
     Stderr,

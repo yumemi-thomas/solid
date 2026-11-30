@@ -29,11 +29,11 @@ const modes = {
     moduleName: "./renderer",
     renderers: [{ name: "dom", moduleName: "@solidjs/web", elements: ["ul"] }]
   },
-  // Hydratable dynamic output is not ported: legacy compiles it.
-  "dynamic-hydratable": {
+  // Dev dynamic output without hydration is not ported: legacy compiles it.
+  "dynamic-dev": {
     generate: "dynamic",
     moduleName: "./renderer",
-    hydratable: true,
+    dev: true,
     renderers: [{ name: "dom", elements: ["ul"] }]
   },
   "parse error": { generate: "dom", code: "export const x = <div>;" }

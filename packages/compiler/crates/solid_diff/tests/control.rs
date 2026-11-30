@@ -284,7 +284,7 @@ fn rebuilt_directives_honor_a_custom_directive() {
             ("client", None),
             ("client", Some("development")),
         ] {
-            let options = || solid_legacy::TransformDirectivesOptions {
+            let options = || solidjs_compiler::TransformDirectivesOptions {
                 filename: Some(input.filename.clone()),
                 root: Some("/".into()),
                 mode: Some(mode.into()),
@@ -292,7 +292,7 @@ fn rebuilt_directives_honor_a_custom_directive() {
                 directive: Some("use action".into()),
                 ..Default::default()
             };
-            let summary = |result: napi::Result<solid_legacy::TransformDirectivesResult>| {
+            let summary = |result: napi::Result<solidjs_compiler::TransformDirectivesResult>| {
                 result
                     .map(|out| {
                         let functions: Vec<_> = out
@@ -304,7 +304,7 @@ fn rebuilt_directives_honor_a_custom_directive() {
                     })
                     .map_err(|error| error.reason.clone())
             };
-            let legacy = summary(solid_legacy::transform_directives(
+            let legacy = summary(solidjs_compiler::legacy::transform_directives(
                 source.clone(),
                 Some(options()),
             ));
@@ -597,7 +597,7 @@ fn precheck_refuses_only_what_the_builder_refuses() {
 
 /// The DOM precheck only refuses what the DOM emitter refuses: every module it rejects either
 /// has no plan or plans a native textarea whose default value is an attribute known at compile
-/// time, which the emitter refuses wherever it is laid out.
+/// time (bare or a boolean as written), which the emitter refuses wherever it is laid out.
 #[test]
 fn dom_precheck_refuses_only_what_the_emitter_refuses() {
     use solid_plan::{AttrSlot, ComponentChild, FragmentChild, PlanNode};
@@ -662,12 +662,13 @@ fn dom_precheck_refuses_only_what_the_emitter_refuses() {
         if let Ok(plans) = solid_plan::build(&module, &facts, &options) {
             assert!(
                 plans.roots.values().any(|root| textarea(&root.node)),
-                "the DOM precheck refused {:?}, which plans no literal textarea value",
+                "the DOM precheck refused {:?}, which plans no boolean textarea value",
                 input.path
             );
         }
     }
-    assert!(refused > 2, "only {refused} refused");
+    // `dom-textarea-boolean.tsx`.
+    assert!(refused > 0, "only {refused} refused");
 }
 
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their

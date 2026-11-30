@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use napi::Either;
-use solid_legacy::{RendererOption, SourceNamesOption};
+use solidjs_compiler::{RendererOption, SourceNamesOption};
 
 pub mod errors;
 pub mod facts;

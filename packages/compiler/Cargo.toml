@@ -40,19 +40,19 @@ publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]
-# The host re-exports; its behavior is tested through tests/ and the legacy crate.
+# The host re-exports; its behavior is tested through tests/, solid_diff and the legacy crate.
 test = false
 doctest = false
 
 [features]
 default = ["node", "tsrx"]
 # `napi-derive` here is what tells the napi CLI to generate index.d.ts and the WASI loaders.
-node = ["solid_legacy/node", "dep:napi", "dep:napi-derive"]
-tsrx = ["solid_legacy/tsrx", "solid_compile/tsrx", "dep:solid_tsrx_typecheck"]
+node = ["dep:napi", "dep:napi-derive", "dep:solid_compile"]
+tsrx = ["solid_legacy/tsrx", "solid_compile?/tsrx", "dep:solid_tsrx_typecheck"]
 
 [dependencies]
 solid_legacy = { path = "crates/solid_legacy", default-features = false }
-solid_compile.workspace = true
+solid_compile = { workspace = true, optional = true }
 solid_tsrx_typecheck = { workspace = true, optional = true }
 napi = { version = "3.12", default-features = false, features = ["napi4"], optional = true }
 napi-derive = { version = "3.6", optional = true }
@@ -76,4 +76,4 @@ name = "compile"
 harness = false
 
 [build-dependencies]
-napi-build = "2.4"
+napi-build = "2.7"

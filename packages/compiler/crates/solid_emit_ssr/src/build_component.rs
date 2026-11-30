@@ -151,14 +151,14 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
             if property.kind == PropertyKind::Get);
         running.push(children);
     }
+    flush(&mut running, &mut objects);
     if let Some(props) = cx.props.as_deref_mut() {
         let call_refs = call_refs
             .into_iter()
             .map(|id| Ident::from_str_in(id, ast).as_str())
             .collect();
-        props.site(span, cx.root, call_refs, getters);
+        props.site(span, cx.root, call_refs, getters, &objects);
     }
-    flush(&mut running, &mut objects);
     let props = if !layout.merge && objects.len() == 1 {
         objects.pop().expect("one object")
     } else if objects.is_empty() {

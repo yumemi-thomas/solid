@@ -20,8 +20,6 @@
 //! placeholder is the second argument.
 
 use crate::shared::ast_builder::AstBuilder;
-use napi::bindgen_prelude::*;
-use napi_derive::napi;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, CallExpression, Expression, ImportDeclarationSpecifier, Program, Statement,
@@ -32,32 +30,21 @@ use oxc_parser::{ParseOptions, Parser};
 use oxc_semantic::SemanticBuilder;
 use oxc_span::{GetSpan, Span};
 
-use crate::config::{TransformResult, secondary_source_type};
+use crate::config::{PassOutput, secondary_source_type};
 
 pub const LAZY_PLACEHOLDER_PREFIX: &str = "__SOLID_LAZY_MODULE__:";
 
-#[napi(object)]
+/// `transformLazy`'s options, as the napi host received them.
 #[derive(Default)]
-pub struct TransformLazyOptions {
-    /// Mirrors the Babel plugin: without a filename the pass is a no-op
-    /// (the placeholder is only useful to a bundler resolving relative to a
-    /// module id).
+pub struct LazyOptions {
+    /// Without a filename the pass is a no-op.
     pub filename: Option<String>,
     pub source_map: Option<bool>,
 }
 
-pub fn transform_lazy(
-    code: String,
-    options: Option<TransformLazyOptions>,
-) -> Result<TransformResult> {
-    let options = options.unwrap_or_default();
+pub fn transform_lazy(code: String, options: LazyOptions) -> Result<PassOutput, String> {
     let Some(filename) = options.filename.as_deref() else {
-        return Ok(TransformResult {
-            code,
-            map: None,
-            css: None,
-            css_hash: None,
-        });
+        return Ok(PassOutput { code, map: None });
     };
 
     let source_type = secondary_source_type(Some(filename));
@@ -69,7 +56,7 @@ pub fn transform_lazy(
         })
         .parse();
     if let Some(error) = crate::shared::parser::first_parser_error(parsed.diagnostics) {
-        return Err(Error::from_reason(error));
+        return Err(error);
     }
 
     let mut program = parsed.program;
@@ -78,12 +65,7 @@ pub fn transform_lazy(
         // Nothing matched: hand back the input untouched instead of a
         // reprint (the Babel support pass reprints regardless, but callers
         // only care about the placeholder injection).
-        return Ok(TransformResult {
-            code,
-            map: None,
-            css: None,
-            css_hash: None,
-        });
+        return Ok(PassOutput { code, map: None });
     }
 
     let mut rewriter = Rewriter {
@@ -102,11 +84,9 @@ pub fn transform_lazy(
         })
         .build(&program);
 
-    Ok(TransformResult {
+    Ok(PassOutput {
         code: build.code,
         map: build.map.map(|map| map.to_json_string()),
-        css: None,
-        css_hash: None,
     })
 }
 

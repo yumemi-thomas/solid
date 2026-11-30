@@ -60,8 +60,11 @@ pub struct ShowCallback {
     pub container: NodeId,
     /// Each `u()` call, read as a copy of `when`.
     pub calls: Vec<NodeId>,
-    /// How many times the parameter is read bare (each becomes `() => { return when; }`).
-    pub bare: usize,
+    /// Each bare read of the parameter, which becomes `() => { return when; }`.
+    pub bare: Vec<NodeId>,
+    /// Every bare read is the whole value of a component's prop (not `ref` or `children`, not
+    /// on a lowered `<Show>`), where the arrow is a static prop as the identifier is.
+    pub bare_props: bool,
     /// Every `u()` sits where its shape decides nothing: the object of a member, an argument,
     /// an operand of a binary operator, a template literal's expression.
     pub neutral: bool,
@@ -113,6 +116,13 @@ impl ShowFacts {
             let when = self.lowered[show].when;
             callback.calls.iter().map(move |&call| (call, when))
         })
+    }
+
+    /// Each bare read of a lowered callback's parameter.
+    pub fn bare_reads(&self) -> impl Iterator<Item = NodeId> + '_ {
+        self.callbacks
+            .values()
+            .flat_map(|callback| callback.bare.iter().copied())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -522,14 +532,18 @@ impl Collector<'_, '_> {
         let mut reads = ParamReads {
             scoping: self.scoping,
             symbol,
+            lowered: &self.facts.lowered,
             calls: Vec::new(),
-            bare: 0,
+            bare: Vec::new(),
+            bare_props: true,
             neutral: true,
             bad: false,
             parents: Vec::new(),
+            prop_read: None,
+            components: Vec::new(),
         };
         reads.visit_arrow_function_expression(arrow);
-        let found = reads.calls.len() + reads.bare;
+        let found = reads.calls.len() + reads.bare.len();
         if reads.bad || found != self.scoping.get_resolved_reference_ids(symbol).len() {
             return None;
         }
@@ -539,6 +553,7 @@ impl Collector<'_, '_> {
             container: body,
             calls: reads.calls,
             bare: reads.bare,
+            bare_props: reads.bare_props,
             neutral: reads.neutral,
         })
     }
@@ -661,12 +676,19 @@ impl<'a> Visit<'a> for Bindings<'a> {
 struct ParamReads<'s> {
     scoping: &'s Scoping,
     symbol: SymbolId,
+    /// The `<Show>` elements lowered so far (every one inside the callback).
+    lowered: &'s FxHashMap<NodeId, ShowLowering>,
     calls: Vec<NodeId>,
-    bare: usize,
+    bare: Vec<NodeId>,
+    bare_props: bool,
     neutral: bool,
     bad: bool,
     /// Whether the expression being visited is in a neutral position, innermost last.
     parents: Vec<bool>,
+    /// The expression that is a component prop's whole value, while it is visited.
+    prop_read: Option<NodeId>,
+    /// Whether each element being visited is a component, innermost last.
+    components: Vec<bool>,
 }
 
 impl ParamReads<'_> {
@@ -696,9 +718,35 @@ impl<'a> Visit<'a> for ParamReads<'_> {
         self.parents.pop();
     }
 
+    fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
+        self.components.push(
+            !is_intrinsic(&element.opening_element.name)
+                && !self.lowered.contains_key(&element.node_id()),
+        );
+        walk::walk_jsx_element(self, element);
+        self.components.pop();
+    }
+
+    fn visit_jsx_attribute(&mut self, attribute: &JSXAttribute<'a>) {
+        if self.components.last() == Some(&true)
+            && let JSXAttributeName::Identifier(name) = &attribute.name
+            && !matches!(name.name.as_str(), "ref" | "children")
+            && let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
+            && let Some(value) = container.expression.as_expression()
+            && self.is_param(value)
+        {
+            self.prop_read = Some(value.node_id());
+        }
+        walk::walk_jsx_attribute(self, attribute);
+        self.prop_read = None;
+    }
+
     fn visit_expression(&mut self, expression: &Expression<'a>) {
         if self.is_param(expression) {
-            self.bare += 1;
+            if self.prop_read != Some(expression.node_id()) {
+                self.bare_props = false;
+            }
+            self.bare.push(expression.node_id());
             return;
         }
         if let Expression::CallExpression(call) = expression

@@ -373,6 +373,7 @@ pub fn traverse<L: Lower>(
         lowered: FxHashMap::default(),
         arrow_bodies: FxHashMap::default(),
         marked: FxHashSet::default(),
+        deferred_bodies: FxHashSet::default(),
         order: Vec::with_capacity(plans.roots.len()),
         frames: Vec::new(),
         pending: None,
@@ -396,16 +397,9 @@ pub fn traverse<L: Lower>(
     if state.pending.is_some() {
         return Err(Unsupported::new(Span::default(), "this capture left unplaced").into());
     }
-    if state.order.len() != plans.roots.len() {
-        // A root whose source the output drops (an extra element of a `[handler, data]` array):
-        // legacy never lowers it.
-        let span = plans
-            .roots
-            .iter()
-            .filter(|(key, _)| !state.lowered.contains_key(key))
-            .map(|(_, root)| root.span)
-            .min_by_key(|span| span.start)
-            .unwrap_or_default();
+    if state.order.len() != plans.roots.len()
+        && let Some(span) = state.unreached_root()
+    {
         return Err(Unsupported::new(span, "JSX dropped from the output").into());
     }
     Ok(EmitOrder {
@@ -644,6 +638,9 @@ struct State<'p, L: Lower> {
     /// Class property arrows whose JSX body was lowered with its setup into the arrow's body.
     arrow_bodies: FxHashMap<NodeId, RootKey>,
     marked: FxHashSet<FunctionKey>,
+    /// SSR: the `this` capture arrows that took a module-level statement root's setup, which
+    /// legacy's deferred walk walks as it meets them, never processing their statements.
+    deferred_bodies: FxHashSet<usize>,
     order: Vec<RootKey>,
     /// The functions the transform walk is inside, innermost last.
     frames: Vec<Frame>,
@@ -684,6 +681,65 @@ impl<'p, L: Lower> State<'p, L> {
         self.pending_within
             .get(&key)
             .is_some_and(|&pending| pending > 0)
+    }
+
+    /// The first root left unlowered whose parent's output still holds it (a part of an
+    /// expression the output keeps, such as an extra element of a `[handler, data]` array, or
+    /// one the traversal does not reach in legacy's order). A root in a source expression its
+    /// parent's output leaves out entirely (an SSR handler) is one legacy never lowers either.
+    fn unreached_root(&self) -> Option<Span> {
+        self.plans
+            .roots
+            .iter()
+            .filter(|(key, _)| !self.lowered.contains_key(key))
+            .filter(|(_, root)| {
+                // The outermost root left unlowered decides for the ones it holds.
+                let mut root = *root;
+                loop {
+                    let Some(parent) = root.parent else {
+                        return true;
+                    };
+                    match self.lowered.get(&parent) {
+                        Some(lowered) => {
+                            return lowered
+                                .setup
+                                .iter()
+                                .any(|statement| self.stmt_holds(statement, root.jsx))
+                                || self.out_holds(&lowered.value, root.jsx);
+                        }
+                        None => root = self.plans.root(parent),
+                    }
+                }
+            })
+            .map(|(_, root)| root.span)
+            .min_by_key(|span| span.start)
+    }
+
+    /// Whether a source expression `out` moves or copies holds the JSX node `jsx`.
+    fn out_holds(&self, out: &Out, jsx: NodeId) -> bool {
+        let holds = |expression: ExprRef| {
+            expression.0 == jsx
+                || self
+                    .extents
+                    .of(expression.0)
+                    .is_some_and(|last| expression.0 <= jsx && jsx <= last)
+        };
+        match out {
+            Out::Source(expression, _) | Out::Clone(expression, _) => holds(*expression),
+            Out::Function(Body::Expression(value)) => self.out_holds(value, jsx),
+            Out::Function(Body::Statements(statements)) => statements
+                .iter()
+                .any(|statement| self.stmt_holds(statement, jsx)),
+            Out::Function(Body::Inlined(call)) => holds(*call),
+            Out::Seq(items) => items.iter().any(|item| self.out_holds(item, jsx)),
+            Out::Root(_) => false,
+        }
+    }
+
+    fn stmt_holds(&self, statement: &Stmt, jsx: NodeId) -> bool {
+        match statement {
+            Stmt::Return(out) | Stmt::Var(out) | Stmt::Expression(out) => self.out_holds(out, jsx),
+        }
     }
 
     /// Whether a root still to lower lies within `node`'s subtree (not a JSX node's).
@@ -865,21 +921,6 @@ impl<'p, L: Lower> State<'p, L> {
             && self.frames.is_empty()
             && !inline
             && matches!(placement, Placement::InPlace | Placement::Hoisted);
-        // SSR: legacy's walk of the capture's arrow around a module-level root meets a lowered
-        // `<Show>`'s body and its fallback in an order the traversal does not replay (a
-        // module-level `this` is `undefined` in a module anyway).
-        if wrapped
-            && self.mode == Mode::Ssr
-            && self.plans.root(key).nested.iter().any(|nested| {
-                matches!(
-                    nested,
-                    RootKey::ShowBody { .. } | RootKey::ShowCallbackBody { .. }
-                )
-            })
-        {
-            self.unsupported(span, "SSR this capture around a Show");
-            return None;
-        }
         // SSR: the capture's arrow around a declarator's root at module level is a function body
         // legacy's walk enters before the statement's setup is placed, which then takes the
         // setup of the statement's other declarators, before or after it.
@@ -913,10 +954,14 @@ impl<'p, L: Lower> State<'p, L> {
             }
             Placement::InPlace | Placement::Hoisted => {}
         }
+        let took_setup = matches!(placement, Placement::Hoisted)
+            && wrapped
+            && self.mode == Mode::Ssr
+            && !shape.setup.is_empty();
         let lowered = Rc::new(match placement {
             // SSR: the capture's arrow is the first function body the deferred walk enters
             // after the statement, which takes the setup (lowering its JSX in place there).
-            Placement::Hoisted if wrapped && self.mode == Mode::Ssr && !shape.setup.is_empty() => {
+            Placement::Hoisted if took_setup => {
                 let mut statements = shape.setup;
                 statements.push(Stmt::Return(shape.value));
                 Lowered {
@@ -968,6 +1013,10 @@ impl<'p, L: Lower> State<'p, L> {
                 self.unsupported(span, "a root whose value is a root as written");
                 return None;
             }
+        }
+        if took_setup && let Out::Function(body) = &lowered.value {
+            self.deferred_bodies
+                .insert(std::ptr::from_ref(body) as usize);
         }
         self.lowered.insert(key, lowered.clone());
         Some(lowered)
@@ -1035,7 +1084,20 @@ impl<'p, L: Lower> State<'p, L> {
                 let key = FunctionKey::Generated(std::ptr::from_ref(body) as usize);
                 if !self.marked.contains(&key) {
                     let entry = self.enter_function(Frame::Generated);
-                    self.function_body(lower, body, containers);
+                    match body {
+                        Body::Statements(statements)
+                            if self
+                                .deferred_bodies
+                                .contains(&(std::ptr::from_ref(body) as usize)) =>
+                        {
+                            for statement in statements {
+                                self.walk_stmt(lower, statement, containers, true);
+                            }
+                        }
+                        Body::Statements(_) | Body::Expression(_) | Body::Inlined(_) => {
+                            self.function_body(lower, body, containers);
+                        }
+                    }
                     self.leave_function(entry, None, Span::default());
                     self.marked.insert(key);
                 }
@@ -1223,7 +1285,21 @@ impl<'p, L: Lower> State<'p, L> {
                             list.push(Item::Setup(jsx));
                         }
                     }
-                    None => self.walk_expression(lower, init, false),
+                    None => {
+                        self.walk_expression(lower, init, false);
+                        // A root in any other initializer fails the same way.
+                        if self.error.is_some() {
+                            if self.mode != Mode::Ssr {
+                                let rest = declaration.declarations[index + 1..]
+                                    .iter()
+                                    .filter_map(|declarator| declarator.init.as_ref())
+                                    .filter_map(Jsx::of)
+                                    .map(|jsx| (jsx, Placement::Hoisted));
+                                self.lower_after_error(lower, rest);
+                            }
+                            return;
+                        }
+                    }
                 }
             }
             self.deferred_statement(lower, statement, first);

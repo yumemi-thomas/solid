@@ -9,34 +9,25 @@
 //! `@solidjs/babel-plugin/src/tsrx/desugar.ts` and its fixture corpus; both
 //! frontends must lower identically.
 
-mod project;
-mod tooling;
-
-// The engine call, the tape walker and the semantic IR live in `solid_tsrx`, which the rebuild
-// shares.
-use solid_tsrx::{line_column, lower_recovered_semantic, lower_semantic, parse_tooling_tape};
-pub(crate) use solid_tsrx::{semantic, tape};
-
-pub use project::Projection;
-pub use tooling::{
+pub use solid_tsrx_typecheck::{
     TsrxEmbeddedRegion, TsrxEmbeddedRegionKind, TsrxTypecheckMapping, TsrxTypecheckProjection,
-    TsrxTypecheckProjectionOptions, project_tsrx_for_typecheck,
+    TsrxTypecheckProjectionOptions,
 };
 
 use crate::error::CompileError;
 
-pub(crate) fn run_tooling_frontend(
+/// Project authored TSRX into valid TSX for typechecking tools.
+///
+/// This unstable API shares the compiler-owned semantic IR with [`crate::compile`], then
+/// deliberately emits and parses an independently typecheckable TSX projection for
+/// TypeScript-based tooling. The projection lives in `solid_tsrx_typecheck`.
+pub fn project_tsrx_for_typecheck(
     source: &str,
-    filename: &str,
-    source_maps: bool,
-) -> Result<Projection, CompileError> {
-    let (tape, recovered) = parse_tooling_tape(source, filename)?;
-    let semantic = if recovered {
-        lower_recovered_semantic(source, &tape)?
-    } else {
-        lower_semantic(source, &tape)?
-    };
-    project_semantic(source, filename, &semantic, source_maps)
+    options: &TsrxTypecheckProjectionOptions,
+) -> Result<TsrxTypecheckProjection, CompileError> {
+    Ok(solid_tsrx_typecheck::project_tsrx_for_typecheck(
+        source, options,
+    )?)
 }
 
 pub(crate) fn run_compiler_frontend<'a>(
@@ -47,21 +38,6 @@ pub(crate) fn run_compiler_frontend<'a>(
     // The lowering, from the engine to the scoped styles, lives in `solid_tsrx`, which the
     // rebuild shares.
     Ok(solid_tsrx::lower::frontend(allocator, source, filename)?)
-}
-
-fn project_semantic(
-    source: &str,
-    filename: &str,
-    semantic: &semantic::SolidTsrxModule<'_>,
-    source_maps: bool,
-) -> Result<Projection, CompileError> {
-    project::project(source, filename, semantic, source_maps)
-        .map_err(|error| project_error(source, error))
-}
-
-fn project_error(source: &str, error: project::ProjectError) -> CompileError {
-    let (line, column) = line_column(source, error.start);
-    CompileError::parse(format!("{} ({line}:{column})", error.message))
 }
 
 pub use solid_tsrx::spans::clear_generated_spans;

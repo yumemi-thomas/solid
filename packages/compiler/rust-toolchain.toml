@@ -1,5 +1,4 @@
-# The compiler's Rust toolchain: the latest stable. The WASI build overrides it
-# with RUSTUP_TOOLCHAIN (see .github/workflows/compiler-binaries.yml).
+# The compiler's Rust toolchain, for every target: the latest stable.
 [toolchain]
 channel = "1.100.1"
 components = ["clippy", "rustfmt"]

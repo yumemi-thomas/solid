@@ -9,6 +9,7 @@
 //! [`utf16::to_utf16`] converts the offsets for a host whose strings are UTF-16.
 
 mod names;
+mod project;
 mod source_map;
 pub mod utf16;
 
@@ -28,6 +29,7 @@ use oxc_str::{Ident, Str};
 use solid_kernel::{Diagnostic, Document};
 
 use names::Names;
+use solid_tsrx::{FrontendError, semantic::EmbeddedKind};
 pub use source_map::ProjectionMap;
 
 const TYPECHECK_HELPERS: [(&str, &str, &str); 7] = [
@@ -107,6 +109,55 @@ pub struct ProjectedTsx<'p> {
     pub css_hash: Option<String>,
     /// The embedded CSS and raw-text script bodies, in authored order.
     pub embedded: &'p [EmbeddedSpan],
+}
+
+/// Projects authored TSRX into valid TSX for typechecking tools: the engine (recovering from
+/// what tooling tolerates), the semantic IR and the style plan of `solid_tsrx`, the projection to
+/// TSX ([`project`]), then [`typecheck_tsx`]. Moved from legacy, which calls it; errors are
+/// legacy's (a frontend or projection error is a parse error with its `(line:column)`).
+pub fn project_tsrx_for_typecheck(
+    source: &str,
+    options: &TsrxTypecheckProjectionOptions,
+) -> Result<TsrxTypecheckProjection, FrontendError> {
+    let filename = options.filename.as_deref().unwrap_or("input.tsrx");
+    let (tape, recovered) = solid_tsrx::parse_tooling_tape(source, filename)?;
+    let semantic = if recovered {
+        solid_tsrx::lower_recovered_semantic(source, &tape)?
+    } else {
+        solid_tsrx::lower_semantic(source, &tape)?
+    };
+    let project::Projection {
+        text,
+        css,
+        css_hash,
+        embedded_regions,
+        source_map,
+    } = project::project(source, filename, &semantic, true).map_err(|error| {
+        let (line, column) = solid_tsrx::line_column(source, error.start);
+        FrontendError::new(format!("{} ({line}:{column})", error.message))
+    })?;
+    let embedded = embedded_regions
+        .iter()
+        .map(|region| EmbeddedSpan {
+            kind: match region.kind {
+                EmbeddedKind::Css => TsrxEmbeddedRegionKind::Css,
+                EmbeddedKind::Script => TsrxEmbeddedRegionKind::Script,
+            },
+            start: region.span.start,
+            end: region.span.end,
+        })
+        .collect::<Vec<_>>();
+    let projected = ProjectedTsx {
+        text: &text,
+        map: &source_map,
+        css,
+        css_hash,
+        embedded: &embedded,
+    };
+    typecheck_tsx(source, filename, projected).map_err(|diagnostic| match diagnostic.code {
+        "solid/parse" => FrontendError::new(diagnostic.message),
+        _ => FrontendError::transform(diagnostic.message),
+    })
 }
 
 /// Turns a projection of `source` (named `filename` in the source map) into typecheckable TSX.

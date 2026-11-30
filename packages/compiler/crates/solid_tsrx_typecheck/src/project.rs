@@ -2,7 +2,7 @@
 //!
 //! Mirrors `@solidjs/babel-plugin`'s `src/tsrx/desugar.ts` (the frozen
 //! contract) construct-for-construct, but in the text domain: typed nodes from
-//! [`super::semantic`] identify Solid semantics and each construct extent is
+//! [`solid_tsrx::semantic`] identify Solid semantics and each construct extent is
 //! replaced with the desugared Solid-JSX source form. Authored bytes outside
 //! constructs are copied verbatim. The projected text reparses with the
 //! crate's own oxc and produces the same AST the Babel frontend hands its
@@ -15,18 +15,17 @@
 //! attribute), blocks are validated in the Babel frontend's order first and
 //! re-analyzed cheaply during emission.
 
-use solid_tsrx_typecheck::ProjectionMap;
-
-use super::{
+use crate::ProjectionMap;
+use solid_tsrx::style_projection::{
+    self, RefSetup, StyleAction, StyleProjection, class_attribute, decode_json_string,
+    is_callback_ref, is_class_attribute, is_direct_ref_target, push_class_map, push_js_string,
+};
+use solid_tsrx::{
     semantic::{
         self, CodeBlock, ControlFlow, ForLoop, IfChain, RenderShape as Shape,
         Switch as SemanticSwitch, SwitchArm, TemplateSite, Try as SemanticTry,
     },
     tape::Node,
-};
-use solid_tsrx::style_projection::{
-    self, RefSetup, StyleAction, StyleProjection, class_attribute, decode_json_string,
-    is_callback_ref, is_class_attribute, is_direct_ref_target, push_class_map, push_js_string,
 };
 
 /// Result of projecting one TSRX module to plain TSX.
@@ -37,9 +36,9 @@ pub struct Projection {
     /// Space-separated scope hashes, or `None` when no styles were present.
     pub css_hash: Option<String>,
     /// Parser-authored embedded CSS and raw-text script bodies.
-    pub(super) embedded_regions: Vec<semantic::EmbeddedRegion>,
+    pub(crate) embedded_regions: Vec<semantic::EmbeddedRegion>,
     /// Exact authored ranges copied into `text`, used to compose codegen maps.
-    pub(super) source_map: ProjectionMap,
+    pub(crate) source_map: ProjectionMap,
 }
 
 pub use solid_tsrx::style_projection::ProjectError;

@@ -1,5 +1,5 @@
-//! The `projectTsrxForTypecheck` export: legacy's frontend projects the TSRX, and
-//! `solid_tsrx_typecheck` builds the typecheckable TSX and converts its offsets to UTF-16.
+//! The `projectTsrxForTypecheck` export: `solid_tsrx_typecheck` projects the TSRX, builds the
+//! typecheckable TSX and converts its offsets to UTF-16.
 
 use napi::{Error, Result};
 use napi_derive::napi;
@@ -47,7 +47,7 @@ pub fn project_tsrx_for_typecheck(
     options: Option<ProjectTsrxForTypecheckOptions>,
 ) -> Result<TsrxTypecheckProjectionResult> {
     let options = options.unwrap_or_default();
-    let output = solid_legacy::project_tsrx_for_typecheck(
+    let output = solid_tsrx_typecheck::project_tsrx_for_typecheck(
         &code,
         &solid_tsrx_typecheck::TsrxTypecheckProjectionOptions {
             filename: options.filename,
