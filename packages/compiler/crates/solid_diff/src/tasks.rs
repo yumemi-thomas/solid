@@ -683,6 +683,53 @@ pub(crate) fn run(exports: &Exports, task: &Task, input: &Input) -> Outcome {
 }
 
 fn vite_chain(exports: &Exports, input: &Input, ssr: bool) -> Outcome {
+    let (code, mut maps) = match vite_passes(exports, input, ssr) {
+        Ok(passed) => passed,
+        Err(error) => {
+            return Outcome {
+                error: Some(error),
+                ..Outcome::default()
+            };
+        }
+    };
+    let jsx = (exports.transform)(code, Some(vite_transform_options(input, ssr)));
+    let mut outcome = outcome_of(jsx);
+    if let Some(map) = outcome.map.take() {
+        maps.push(map);
+    }
+    outcome.map = Some(maps.join("\n"));
+    outcome
+}
+
+/// Whether the rebuild refuses the module the Vite chain hands `transform` (the host then
+/// compiles it with legacy). `false` when an earlier pass fails.
+pub fn vite_chain_refused(input: &Input, ssr: bool) -> bool {
+    let Ok((code, _)) = vite_passes(&REBUILT, input, ssr) else {
+        return false;
+    };
+    solidjs_compiler::rebuilt::transform_or_reason(&code, Some(&vite_transform_options(input, ssr)))
+        .is_err()
+}
+
+/// `transform`'s options in the Vite chain.
+fn vite_transform_options(input: &Input, ssr: bool) -> TransformOptions {
+    TransformOptions {
+        filename: filename(input),
+        generate: Some(if ssr { "ssr" } else { "dom" }.into()),
+        hydratable: Some(true),
+        dev: Some(!ssr),
+        source_map: Some(true),
+        ..Default::default()
+    }
+}
+
+/// The chain's passes before `transform`: lazy, then refresh on the client. The code they leave
+/// and their maps, or the first error.
+fn vite_passes(
+    exports: &Exports,
+    input: &Input,
+    ssr: bool,
+) -> Result<(String, Vec<String>), String> {
     let mut maps = Vec::new();
     let lazy = (exports.lazy)(
         input.source.clone(),
@@ -690,16 +737,8 @@ fn vite_chain(exports: &Exports, input: &Input, ssr: bool) -> Outcome {
             filename: filename(input),
             source_map: Some(true),
         }),
-    );
-    let lazy = match lazy {
-        Ok(out) => out,
-        Err(error) => {
-            return Outcome {
-                error: Some(format!("lazy: {}", error.reason)),
-                ..Outcome::default()
-            };
-        }
-    };
+    )
+    .map_err(|error| format!("lazy: {}", error.reason))?;
     maps.push(lazy.map.unwrap_or_default());
     let mut code = lazy.code;
     if !ssr {
@@ -714,34 +753,10 @@ fn vite_chain(exports: &Exports, input: &Input, ssr: bool) -> Outcome {
                 source_map: Some(true),
                 ..Default::default()
             }),
-        );
-        let refresh = match refresh {
-            Ok(out) => out,
-            Err(error) => {
-                return Outcome {
-                    error: Some(format!("refresh: {}", error.reason)),
-                    ..Outcome::default()
-                };
-            }
-        };
+        )
+        .map_err(|error| format!("refresh: {}", error.reason))?;
         maps.push(refresh.map.unwrap_or_default());
         code = refresh.code;
     }
-    let jsx = (exports.transform)(
-        code,
-        Some(TransformOptions {
-            filename: filename(input),
-            generate: Some(if ssr { "ssr" } else { "dom" }.into()),
-            hydratable: Some(true),
-            dev: Some(!ssr),
-            source_map: Some(true),
-            ..Default::default()
-        }),
-    );
-    let mut outcome = outcome_of(jsx);
-    if let Some(map) = outcome.map.take() {
-        maps.push(map);
-    }
-    outcome.map = Some(maps.join("\n"));
-    outcome
+    Ok((code, maps))
 }

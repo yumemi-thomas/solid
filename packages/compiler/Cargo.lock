@@ -1592,7 +1592,16 @@ dependencies = [
 name = "solid_fuzz"
 version = "0.0.0"
 dependencies = [
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_semantic 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_syntax 0.160.0",
+ "solid_compile",
  "solid_diff",
+ "solid_kernel",
+ "solid_syntax",
 ]
 
 [[package]]
