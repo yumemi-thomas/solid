@@ -813,7 +813,10 @@ context): the dropped-ref quirk and the fragment array span follow it, and so do
 (`DomEmitter::helper_import`: the universal renderer's own helpers first, as `_$name2`, then the
 DOM's order with the wrappers and built-ins from the top module). A native child of the other
 renderer directly in an element is legacy's compile error, raised by the emitter with each
-transform's indentation. Hydratable and dev output are refused.
+transform's indentation. Hydratable output (dev or not) is the DOM emitter's, matched by the
+`jsx/dynamic-hydratable` tasks; dev output without hydration is refused, since legacy's dynamic DOM
+transform writes no stateful-property checks there (a compatibility flag the DOM emitter does not
+grow).
 
 Legacy reports the last error it records, and it records some and goes on: its universal
 transform after a root lowered inline failed (laying out the parent, whose own error replaces
@@ -863,7 +866,7 @@ stay, each as a pipeline with one pass:
 
 Until `transform` is fully ported, `SOLID_COMPILER_PIPELINE` picks its route: unset or `legacy`
 compiles on legacy; `new` compiles every `dom`, `ssr` (hydratable or not), `universal` or
-`dynamic` (not hydratable, not dev) module the rebuild implements on the rebuild and the rest
+`dynamic` (not dev without hydration) module the rebuild implements on the rebuild and the rest
 (refusals) on legacy; `both` does the
 same and fails when a module the rebuild compiles differs from legacy in code, map, `css` or
 `cssHash`. The fully ported exports default to the rebuild. With `SOLID_COMPILER_STATS` also

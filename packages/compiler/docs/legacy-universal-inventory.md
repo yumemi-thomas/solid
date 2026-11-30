@@ -817,7 +817,8 @@ static-value checks to `--facts` (§6).
   universal output. With one, `Generate::Dynamic` (`DynamicOptions`: the DOM renderer's
   `DomOptions`, its module the renderer's `moduleName` or the top one, source names off; the top
   module; the renderer's tags) drives `DomEmitter::dynamic` under `Mode::Universal`, one lowering
-  state for both layouts. Hydratable and dev output are refused (`dynamic option`).
+  state for both layouts. Dev output without hydration is refused (`dynamic option`);
+  hydratable output is ported.
   - The plan routes each native element by its tag as written (`PlanOptions::dom_elements`,
     `PlanOptions::universal_tag`) and plans it as its renderer reads it (`Element::universal`:
     the attribute rules, `children`, folds, and a hole's branches as lowered or as written all
