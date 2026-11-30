@@ -600,7 +600,7 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
     fn lower(
         &mut self,
         key: RootKey,
-        placement: solid_plan::Placement,
+        _placement: solid_plan::Placement,
         shape: bool,
         _inline: &mut dyn solid_plan::Inline<Self>,
     ) -> Result<solid_plan::Shape, Refusal> {
@@ -620,7 +620,7 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
                 NodeLayout::Spread(lowering.spread_element(element, true)?)
             }
             PlanNode::Element(element) => {
-                let template = lowering.root(element, root.site, placement)?;
+                let template = lowering.template(element)?;
                 // Where escaping leaves a nested element as it is, legacy writes a template of one
                 // part as its name before placing its temps, dropping them unlowered: the roots in
                 // them (a select value's) were lowered already.

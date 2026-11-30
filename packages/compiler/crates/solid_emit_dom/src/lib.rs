@@ -560,13 +560,14 @@ pub(crate) enum Output<'o> {
     Universal,
     /// Each element by the renderer the plan routes it to (`Element::universal`), under the
     /// universal transform's walk: the DOM's helpers come from `options.module_name`, the
-    /// universal renderer's (their locals suffixed `2`), the wrappers and the built-ins from
-    /// `module_name`.
+    /// universal renderer's (suffixed `2` where the DOM has a helper of that name), the
+    /// wrappers and the built-ins from `module_name`.
     Dynamic { module_name: &'o str },
 }
 
-/// The universal renderer's own helpers: in dynamic mode their locals take a `2` suffix, the
-/// DOM's keeping the plain names.
+/// The universal renderer's own helpers, imported from the top module in dynamic mode. Those
+/// the DOM has a helper of the same name for (`insert`, `spread`, `ref`) take a `2` suffix
+/// there, the DOM's keeping the plain names; the others keep theirs.
 const RENDERER_HELPERS: &[&str] = &[
     "createTextNode",
     "spread",
@@ -593,7 +594,7 @@ const WRAPPERS: &[&str] = &[
 pub(crate) struct HelperImport<'o> {
     pub(crate) rank: u32,
     pub(crate) module: &'o str,
-    /// The local is `_$name2`.
+    /// The local is `_$name2`: a universal renderer's helper the DOM's shares a name with.
     pub(crate) suffixed: bool,
 }
 
@@ -650,7 +651,7 @@ impl<'o> DomEmitter<'o> {
                 HelperImport {
                     rank: universal::helper_rank(helper),
                     module: module_name,
-                    suffixed: true,
+                    suffixed: HELPERS.contains(&helper),
                 }
             }
             Output::Dynamic { module_name } => HelperImport {
@@ -665,7 +666,7 @@ impl<'o> DomEmitter<'o> {
         }
     }
 
-    /// What the universal renderer's helper locals end in.
+    /// What the locals of the universal renderer's helpers the DOM shares a name with end in.
     pub(crate) fn renderer_suffix(&self) -> &'static str {
         match self.output {
             Output::Dom | Output::Universal => "",
@@ -705,7 +706,6 @@ impl<'o> DomEmitter<'o> {
             imports,
             source,
             layout: Layout::default(),
-            recorded: None,
             lines: std::cell::OnceCell::new(),
         };
         let mode = if self.is_universal() {
@@ -760,10 +760,6 @@ pub(crate) struct RootLowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) imports: &'n mut Imports,
     pub(crate) source: &'e str,
     pub(crate) layout: Layout<'p>,
-    /// The compile error a root lowered inline raised: legacy's universal transform records it
-    /// and goes on laying out the parent, whose own error replaces it; its walk does nothing
-    /// more (no further root is lowered inline).
-    pub(crate) recorded: Option<Diagnostic>,
     /// The source's line starts, read when the first dev `loc` is written.
     pub(crate) lines: std::cell::OnceCell<solid_kernel::location::Lines>,
 }
@@ -787,12 +783,7 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
         // Universal output lowers some of a root's nested roots while it lays the root out.
         let inline = (self.emitter.is_universal() && !root.nested.is_empty())
             .then(|| lower::reborrow(inline));
-        let laid_out = Lowering::new(self, inline).node(&root.node);
-        let recorded = self.recorded.take();
-        let laid_out = laid_out?;
-        if let Some(error) = recorded {
-            return Err(Refusal::Error(error));
-        }
+        let laid_out = Lowering::new(self, inline).node(&root.node)?;
         let shape = if shape {
             shape::node(&laid_out)
         } else {

@@ -25,6 +25,18 @@ Branch `rebuild-14-legacy-removal`, from `rebuild-13-cutover` (afcfaa98d) with
 | 6. Legacy out of the host | blocked on step 3. Every piece left either is the fallback for refused modules (routing, `src/legacy.rs`, `src/stats.rs`, the refusal API, the unknown-`generate` error, which legacy still raises) or would route the Rust API's `compile` through a pipeline that refuses modules legacy compiles. None of it can go with output byte-identical while refusals remain. |
 | 7. Delete `crates/solid_legacy` | blocked on step 6. |
 
+**Simplification batch 1 landed** on `rebuild-15-simplify-landed`, with
+`docs/simplification-batch-1.md` (steps 1, 2, 5, 6, 16 and 18) merged in. Against `S0` it moves
+what that document lists, step by step, plus step 18's rename on two probes that lane 3 now
+compiles and the base refused (`universal-conditions-deep.tsx`,
+`universal-conditions-deep-cases.tsx`: 12 fields). The batch's probe header edits move legacy too
+(966 outcomes on 18 probes; 3 probes are new). The snapshots are re-recorded as `S1`, and the
+ledger's one moved file (solid-primitives `packages/date/dev/lib.tsx`) is updated. The batch's
+harness checks against legacy stay until step 7: `intended_change` in `tests/control.rs`,
+`unintended` in the fuzzer's legacy check, and the legacy gate's own known list (`KNOWN_LEGACY`;
+the probes both branches added re-index the mutations, so it holds 67, 706, 907, 995 for step 16
+and 903 for step 6). The property gate's list stays empty.
+
 **Step 5 findings.** The first long run (seed 0x1) found that SSR identified a bound
 `<select value>` attribute by span, so with spans cleared every attribute was dropped: fixed
 (5c9cc2c3b), output unchanged. The other findings are output defects legacy and the rebuild

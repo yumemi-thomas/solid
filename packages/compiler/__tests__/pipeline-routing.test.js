@@ -78,8 +78,36 @@ describe("SOLID_COMPILER_PIPELINE routing of transform", () => {
     }
   });
 
+  // Legacy differs from the rebuild where `docs/simplification.md` changes the output on
+  // purpose. Here that is only step 18: in dynamic mode legacy suffixes the universal
+  // renderer's helpers the DOM has no helper of that name for (`_$createElement2`).
+  const unsuffixed = results =>
+    Object.fromEntries(
+      Object.entries(results).map(([name, result]) => [
+        name,
+        result.code
+          ? {
+              ...result,
+              code: result.code.replace(
+                /_\$(createElement|createTextNode|insertNode|setProp)2\b/g,
+                "_$$$1"
+              )
+            }
+          : result
+      ])
+    );
+
   it.each(["legacy", "new", "both"])("%s returns the default's results", pipeline => {
-    expect(run(pipeline)).toEqual(unset);
+    const results = run(pipeline);
+    if (pipeline === "new") return expect(results).toEqual(unset);
+    // `both` fails a module the two compile differently, as it is meant to until it is retired
+    // (`docs/legacy-removal.md` step 2).
+    if (pipeline === "both") {
+      expect(results.dynamic.error).toMatch(/output differs from legacy/);
+      results.dynamic = unset.dynamic;
+    }
+    // A mode the rebuild still refuses (`dynamic-dev`) is legacy's in every pipeline.
+    expect(unsuffixed(results)).toEqual(unsuffixed(unset));
   });
 });
 

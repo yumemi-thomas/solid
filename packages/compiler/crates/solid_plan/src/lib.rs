@@ -112,10 +112,6 @@ pub struct Plans {
     /// wrappers (the latter's span): the universal transform lowers the wrapped one after the
     /// statement's bare ones, out of document order (the traversal replays it).
     pub wrapped_beside_bare: Option<Span>,
-    /// A declaration holds several bare roots, or a class several property roots: legacy's DOM
-    /// and universal transforms go on lowering those after one of them raised an error (the
-    /// last error is the one reported), which the traversal replays only on its full walk.
-    pub lowered_after_error: bool,
     /// Dynamic mode: the universal elements a component or fragment holds under a DOM element
     /// ([`PlanNode::Foreign`]). Each is a root of its own (`RootKey::Jsx`), built where its
     /// parent's output holds it, from its parent's expressions.
@@ -180,16 +176,6 @@ pub enum RootSite {
     VarInit {
         statement: NodeId,
         declarator: usize,
-        /// A later declarator holds a function whose body has statements, which the SSR
-        /// transform walks (placing the setup it holds) before this root's setup is placed.
-        function_follows: bool,
-        /// Another declarator of the statement holds JSX other than as its bare element
-        /// initializer: a root whose output the SSR transform walks before this root's setup
-        /// is placed.
-        jsx_beside: bool,
-        /// Another declarator's initializer is a bare JSX element (a statement root itself,
-        /// whose value the SSR transform walks before this root's setup is placed).
-        elements_beside: bool,
     },
     /// The argument of a `return` that sits directly in a statement list: setup goes before it.
     Return { statement: NodeId },
@@ -425,11 +411,6 @@ pub enum AttrSlot {
         nullish: bool,
         /// The value is a template literal whose every part has text (no lone surrogate).
         template: bool,
-        /// The value holds a function whose body has statements (outside nested JSX).
-        function_body: bool,
-        /// The value is or holds JSX, inside functions too: roots lowered where this
-        /// attribute's value is written.
-        jsx: bool,
         /// The value is a zero-argument call of a function expression (`(() => v)()`): what
         /// reads it can run the function itself.
         called_function: bool,
