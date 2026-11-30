@@ -230,10 +230,13 @@ by a copy of the moved `when` (keeping the call's node id) before its nested roo
 A bare read of the parameter that is a component prop's whole value (not `ref` or `children`,
 not on a lowered `<Show>`) is written as legacy writes it, `() => { return when; }` spanned like
 the read: a static prop, as the identifier is, so nothing the plan decides changes.
-Refused: a `when` that folds or reads a binding static evaluation reaches, a marked `when` or
-body (legacy reads the marker before the body as the consequent's), a bare read of the parameter
-anywhere else, and a `u()` whose shape the plan reads unless `when`
-is a getter call too.
+A `u()` that is a component prop's whole value is a static prop or a getter as its copy
+classifies, whatever `when`'s shape. Refused: a `when` that folds, or reads a binding static
+evaluation could fold (a constant value or flag, an unbound name a module constant may answer)
+or one the callback declares again (its copies would fold, or read another binding, where the
+body is lowered); a marked `when` or body (legacy reads the marker before the body as the
+consequent's); a bare read of the parameter anywhere else; and a `u()` whose shape the plan
+reads unless `when` is a getter call too.
 
 ## The render plan
 

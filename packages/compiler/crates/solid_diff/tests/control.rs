@@ -471,6 +471,10 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-show-forms.tsx",
         "dom-show-nested.tsx",
         "dom-show-callbacks.tsx",
+        // A `when` reading bindings that fold to nothing; `u()` as a component prop's value.
+        "dom-show-callback-identifier.tsx",
+        "dom-show-callback-inert-when.tsx",
+        "dom-show-callback-prop-call.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
@@ -483,10 +487,6 @@ fn rebuilt_transform_falls_back_per_module() {
         ),
         (
             "dom-show-callback-static.tsx",
-            "Show callback with a static when",
-        ),
-        (
-            "dom-show-callback-identifier.tsx",
             "Show callback with a static when",
         ),
         (
