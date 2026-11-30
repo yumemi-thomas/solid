@@ -45,6 +45,7 @@ const KNOWN_LEGACY: &[(u64, &str)] = &[
     // Batch 5: roots are laid out in source order, so the first error is the first in source
     // order.
     (852, "5eed-852-first-error.tsx"),
+    (1419, "5eed-1419-first-error.tsx"),
 ];
 
 #[test]
