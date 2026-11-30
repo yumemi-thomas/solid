@@ -256,7 +256,10 @@ fn coverage_pragmas_lead_the_children_getter_they_guard() {
         pragma("const a = <A>{/* c8 ignore next */}<B>{x.y}</B></A>;"),
         None
     );
-    assert_eq!(pragma("const a = <A><b />{/* c8 ignore next */}</A>;"), None);
+    assert_eq!(
+        pragma("const a = <A><b />{/* c8 ignore next */}</A>;"),
+        None
+    );
     assert_eq!(pragma("const a = <A>{/* c8 ignored */}<b /></A>;"), None);
 }
 

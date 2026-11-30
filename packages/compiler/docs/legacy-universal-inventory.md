@@ -708,8 +708,8 @@ static-value checks to `--facts` (§6).
   static, 1 its child, more an array dynamic if a child is and no marker precedes the fragment); a
   fragment's dynamic expression or spread child is a `memo` call (dynamic) or, without a memo
   helper (`PlanOptions::memo_wrapper`), a thunk or a plain callee (static). Refused: a fragment
-  deeper inside a branch, JSX inside a fragment's child, another kind of callee without a memo
-  helper. The probe `universal-conditions-fragments.tsx` confirms §7 (unmemoized in universal,
+  deeper inside a branch under anything but a condition, a logical expression, an array or a
+  sequence, JSX inside a fragment's child, another kind of callee without a memo helper. The probe `universal-conditions-fragments.tsx` confirms §7 (unmemoized in universal,
   memoized in the DOM).
 - **Quirks found while porting:** a component ref written without an expression (`ref`,
   `ref="x"`) also names a `_ref$` and imports `applyRef` in universal; a class property's root is
@@ -790,9 +790,10 @@ static-value checks to `--facts` (§6).
     only. A later or dynamic one with a spread is a running prop, as before.
   - Fragments in condition branches (§7): a fragment child holding JSX is raw for the deferred
     walk, so its lowered value is its source (with tags) when static and the `memo` call when
-    dynamic. Still refused: a dynamic one without a memo helper, and a fragment deeper inside a
-    branch (`a ? (b ? <>x</> : null) : null`, `[<>x</>]`), whose lowered value the source facts
-    do not describe.
+    dynamic. Still refused: a dynamic one without a memo helper. A fragment deeper inside a
+    branch (`a ? (b ? <>x</> : null) : null`, `[<>x</>]`) is matched since: legacy reads its
+    lowered value with no marker, its one child's included (a marked child left raw counts as
+    written), beside the branch's own reads; one under any other expression stays refused.
   - The TS-wrapped declarator beside a bare one (§1 item 3, now verified): the traversal's
     universal mode skips it in the transform walk; the statement's deferred walk lowers it
     after the bare ones, or the list's when it was split off before a bare root's setup. The

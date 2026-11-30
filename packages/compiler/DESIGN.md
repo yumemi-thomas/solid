@@ -774,8 +774,10 @@ call, a fragment its value (`[]`, its one child's value, or an array of them, wh
 legacy reads with no static marker; a dynamic child is a `memo` call, a thunk without a memo
 helper, `PlanOptions::memo_wrapper`; a child holding JSX,
 left raw for the deferred walk, is its source with tags when static, the `memo` call when dynamic).
-A fragment deeper in a branch, or a dynamic fragment child holding JSX without a memo helper, is
-refused. A `children` attribute is never a universal prop: without a spread the last one, and with
+A fragment deeper in a branch, under a condition, a logical expression, an array or a sequence,
+is its value read with no marker (its one child's marker included), beside the branch's tagless
+reads and any element in it; under anything else, and a dynamic fragment child holding JSX without
+a memo helper, it is refused. A `children` attribute is never a universal prop: without a spread the last one, and with
 one the last static one before the first spread, is the element's only child when it has no JSX
 children (no `textContent` reset, no void-element rule, strings decoded), and a spread's
 `hasChildren` reads the JSX children only.
