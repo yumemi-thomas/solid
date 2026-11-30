@@ -13,18 +13,19 @@ const ITERATIONS: u64 = 2_000;
 /// Until the gate checks properties instead of legacy (`docs/legacy-removal.md` §4.4), the
 /// intended output changes of `docs/simplification.md` are listed here too.
 const KNOWN: &[(u64, &str)] = &[
-    // Step 16: an SSR statement root's temps are declared before its statement.
-    (311, "5eed-311-ssr-temps.tsx"),
     // Step 8: a hole claims no node inside its run as its marker.
+    (279, "5eed-279-claimed-marker.tsx"),
     (340, "5eed-340-claimed-marker.tsx"),
-    // Step 6: a fragment class arrow's `this` capture goes in the arrow.
-    (361, "5eed-361-fragment-arrow.tsx"),
-    // Step 16, as 311.
-    (706, "5eed-706-ssr-temps.tsx"),
-    // Step 8, as 340.
     (1366, "5eed-1366-claimed-marker.tsx"),
-    // Step 5: the first of several compile errors is reported, not the last.
-    (1499, "5eed-1499-first-error.tsx"),
+    // Step 9: a nested one-part SSR template keeps its ref temp.
+    (700, "5eed-700-nested-ref.tsx"),
+    (1152, "5eed-1152-nested-ref.tsx"),
+    (1218, "5eed-1218-nested-ref.tsx"),
+    (1338, "5eed-1338-nested-ref.tsx"),
+    (1392, "5eed-1392-nested-ref.tsx"),
+    // Step 16: an SSR statement root's temps are declared before its statement.
+    (659, "5eed-659-ssr-temps.tsx"),
+    (706, "5eed-706-ssr-temps.tsx"),
 ];
 
 #[test]

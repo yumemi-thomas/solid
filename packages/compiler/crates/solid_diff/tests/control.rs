@@ -105,6 +105,13 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         "dom-static-child-marker-reused.tsx",
     ]
     .contains(&input.filename.as_str());
+    // Step 9: a nested SSR template of one part keeps its ref temps, assigned before its name
+    // (legacy wrote the name alone and dropped them).
+    let nested_ref = task.name.starts_with("jsx/ssr")
+        && (input
+            .path
+            .ends_with("web/test/hydration/ref-snapshot-read-5232.spec.tsx")
+            || input.filename == "ssr-nested-ref-one-part.tsx");
     tsrx_spans
         || tsrx_shadowing
         || first_error
@@ -112,6 +119,7 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         || ssr_temps
         || this_ref
         || claimed_marker
+        || nested_ref
 }
 
 /// Step 4: legacy's DOM spans a fragment's array like its first child, the rebuild like the
