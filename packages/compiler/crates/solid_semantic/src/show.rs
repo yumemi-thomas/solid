@@ -68,7 +68,8 @@ pub struct ShowCallback {
     /// on a lowered `<Show>`), where the arrow is a static prop as the identifier is.
     pub bare_props: bool,
     /// Every `u()` sits where its shape decides nothing: the object of a member, an argument,
-    /// an operand of a binary operator, a template literal's expression.
+    /// an operand of a binary operator, a template literal's expression, a component prop's
+    /// whole value (not `ref` or `children`, not on a lowered `<Show>`).
     pub neutral: bool,
 }
 
@@ -542,6 +543,7 @@ impl Collector<'_, '_> {
             bad: false,
             parents: Vec::new(),
             prop_read: None,
+            prop_call: None,
             components: Vec::new(),
         };
         reads.visit_arrow_function_expression(arrow);
@@ -689,6 +691,9 @@ struct ParamReads<'s> {
     parents: Vec<bool>,
     /// The expression that is a component prop's whole value, while it is visited.
     prop_read: Option<NodeId>,
+    /// The `u()` call that is a component prop's whole value, while it is visited: a static prop
+    /// or a getter as its copy of `when` classifies, whatever `when`'s shape.
+    prop_call: Option<NodeId>,
     /// Whether each element being visited is a component, innermost last.
     components: Vec<bool>,
 }
@@ -739,8 +744,20 @@ impl<'a> Visit<'a> for ParamReads<'_> {
         {
             self.prop_read = Some(value.node_id());
         }
+        if self.components.last() == Some(&true)
+            && let JSXAttributeName::Identifier(name) = &attribute.name
+            && !matches!(name.name.as_str(), "ref" | "children")
+            && let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
+            && let Some(Expression::CallExpression(call)) = container.expression.as_expression()
+            && call.arguments.is_empty()
+            && !call.optional
+            && self.is_param(&call.callee)
+        {
+            self.prop_call = Some(call.node_id());
+        }
         walk::walk_jsx_attribute(self, attribute);
         self.prop_read = None;
+        self.prop_call = None;
     }
 
     fn visit_expression(&mut self, expression: &Expression<'a>) {
@@ -758,7 +775,9 @@ impl<'a> Visit<'a> for ParamReads<'_> {
         {
             // Legacy counts the callee as a read of its own.
             self.calls.push(call.node_id());
-            if !self.parents.last().copied().unwrap_or(false) {
+            if !self.parents.last().copied().unwrap_or(false)
+                && self.prop_call != Some(call.node_id())
+            {
                 self.neutral = false;
             }
             return;

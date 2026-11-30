@@ -1,17 +1,19 @@
-//! `solid-fuzz`: generate and mutate JSX modules, and compare the rebuild with legacy on each.
+//! `solid-fuzz`: generate and mutate JSX modules, and check the properties of every outcome on
+//! each (`--legacy`: compare the rebuild with legacy instead, while legacy is in the tree).
 //!
 //! ```sh
 //! solid-fuzz [--seed <n>] [--iterations <n>] [--start <n>] [--threads <n>]
-//!            [--mode gen|mutate|both] [--all-tasks] [--out <dir>] [--no-minimize]
+//!            [--mode gen|mutate|both] [--all-tasks] [--legacy] [--out <dir>] [--no-minimize]
 //! solid-fuzz --seed <n> --start <i> --iterations 1 --print    # replay one input
 //! ```
 //!
-//! Each finding (a difference, or a panic in either compiler) is shrunk and written to
-//! `--out` (default `target/solid-fuzz`) as `<seed>-<index>.<ext>`. Exits 1 on any finding.
+//! Each finding (a violated property or a difference, or a panic) is shrunk and written to
+//! `--out` (default `target/solid-fuzz`) as `<seed>-<index>.<ext>`, with the first difference's
+//! two sides in full as `<seed>-<index>.<ext>.expected` and `.actual`. Exits 1 on any finding.
 
 use std::process::ExitCode;
 
-use solid_fuzz::{Config, Mode, all_tasks_or_gate, input, minimize, run, seeds};
+use solid_fuzz::{Check, Config, Mode, all_tasks_or_gate, input, minimize, run, seeds};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -45,6 +47,11 @@ fn main() -> ExitCode {
         Into::into,
     );
     let tasks = all_tasks_or_gate(flag("--all-tasks"));
+    let check = if flag("--legacy") {
+        Check::Legacy
+    } else {
+        Check::Properties
+    };
     let seeds = seeds();
 
     if flag("--print") {
@@ -60,6 +67,7 @@ fn main() -> ExitCode {
     let started = std::time::Instant::now();
     let config = Config {
         seed,
+        check,
         start,
         iterations,
         threads,
@@ -69,7 +77,7 @@ fn main() -> ExitCode {
     };
     let (stats, findings) = run(&config);
     println!(
-        "seed {seed:#x}, iterations {start}..{}: {} generated, {} mutated, {} task comparisons; the rebuild compiled {} to templates or components under jsx/dom and {} under jsx/ssr; legacy rejected {} under jsx/dom; {} findings in {:.1}s",
+        "seed {seed:#x}, iterations {start}..{}, {check:?}: {} generated, {} mutated, {} task runs; the rebuild compiled {} to templates or components under jsx/dom and {} under jsx/ssr; {} rejected under jsx/dom; {} outputs checked, {} span comparisons; {} findings in {:.1}s",
         start + iterations,
         stats.generated,
         stats.mutated,
@@ -77,6 +85,8 @@ fn main() -> ExitCode {
         stats.rebuilt_dom,
         stats.rebuilt_ssr,
         stats.errors_dom,
+        stats.outputs_checked,
+        stats.spans_compared,
         findings.len(),
         started.elapsed().as_secs_f64()
     );
@@ -88,7 +98,7 @@ fn main() -> ExitCode {
         let small = if flag("--no-minimize") {
             finding.input.clone()
         } else {
-            minimize(finding, &tasks)
+            minimize(check, finding, &tasks)
         };
         let extension = small.filename.rsplit('.').next().unwrap_or("tsx");
         let path = out.join(format!("{seed:x}-{}.{extension}", finding.index));
@@ -101,6 +111,11 @@ fn main() -> ExitCode {
             ),
             Ok(differences) => {
                 let first = &differences[0];
+                // The whole of the first difference, beside the input.
+                for (side, text) in [("expected", &first.expected), ("actual", &first.actual)] {
+                    std::fs::write(path.with_extension(format!("{extension}.{side}")), text)
+                        .expect("write the finding");
+                }
                 println!(
                     "\n#{} {} [{}] ({} differences)\n  {}\n  expected: {}\n  actual:   {}",
                     finding.index,

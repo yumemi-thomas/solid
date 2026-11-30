@@ -1,4 +1,4 @@
-//! Running the comparison on fuzzed inputs, and shrinking what it finds.
+//! Running the checks on fuzzed inputs, and shrinking what they find.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -6,11 +6,12 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use solid_diff::{
-    Coverage, Difference, Input, InputKind, Legacy, Rebuilt, Task, all_tasks, compare,
+    Compiler, Coverage, Difference, Input, InputKind, Legacy, Rebuilt, Task, all_tasks, compare,
     rebuild_coverage,
 };
 
 use crate::generate::{self, Rng};
+use crate::properties::Checked;
 
 /// What an iteration starts from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,8 +22,18 @@ pub enum Mode {
     Both,
 }
 
+/// What an input is checked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Check {
+    /// The properties of every outcome ([`crate::properties`]).
+    Properties,
+    /// The rebuild's outcome equals legacy's, byte for byte. Goes with legacy.
+    Legacy,
+}
+
 pub struct Config<'a> {
     pub seed: u64,
+    pub check: Check,
     /// The first iteration index, and how many to run.
     pub start: u64,
     pub iterations: u64,
@@ -108,10 +119,23 @@ pub fn input(seed: u64, index: u64, mode: Mode, seeds: &[Input]) -> Input {
     }
 }
 
-/// The differences on one input, or the panic message if a compiler panicked.
-pub fn check(input: &Input, tasks: &[Task]) -> Result<Vec<Difference>, String> {
-    catch_unwind(AssertUnwindSafe(|| {
-        compare(&Legacy, &Rebuilt, std::slice::from_ref(input), tasks, 1).differences
+/// The violations (or differences from legacy) on one input, or the panic message if a
+/// compiler panicked.
+pub fn check(check: Check, input: &Input, tasks: &[Task]) -> Result<Vec<Difference>, String> {
+    check_counted(check, input, tasks, &mut Checked::default())
+}
+
+fn check_counted(
+    check: Check,
+    input: &Input,
+    tasks: &[Task],
+    checked: &mut Checked,
+) -> Result<Vec<Difference>, String> {
+    catch_unwind(AssertUnwindSafe(|| match check {
+        Check::Properties => crate::properties::violations(input, tasks, checked),
+        Check::Legacy => {
+            compare(&Legacy, &Rebuilt, std::slice::from_ref(input), tasks, 1).differences
+        }
     }))
     .map_err(|payload| {
         payload
@@ -137,9 +161,12 @@ pub struct Stats {
     /// `jsx/ssr` (the rest it refused, or they hold no JSX or are compile errors).
     pub rebuilt_dom: u64,
     pub rebuilt_ssr: u64,
-    /// Inputs legacy rejects under `jsx/dom`.
+    /// Inputs rejected under `jsx/dom` (by the rebuild, or legacy for the modules it refuses).
     pub errors_dom: u64,
     pub comparisons: u64,
+    /// Under [`Check::Properties`]: outputs whose code was checked, and span comparisons.
+    pub outputs_checked: u64,
+    pub spans_compared: u64,
 }
 
 /// Runs `config.iterations` iterations; the findings come back in iteration order.
@@ -182,10 +209,13 @@ pub fn run(config: &Config<'_>) -> (Stats, Vec<Finding>) {
                         .iter()
                         .filter(|task| task.applies_to(&input))
                         .count() as u64;
-                    let outcome = check(&input, config.tasks);
+                    let mut checked = Checked::default();
+                    let outcome = check_counted(config.check, &input, config.tasks, &mut checked);
+                    stats.outputs_checked += checked.outputs;
+                    stats.spans_compared += checked.spans;
                     if outcome.as_ref().is_ok_and(Vec::is_empty) {
-                        let legacy = solid_diff::Compiler::run(&Legacy, dom, &input);
-                        stats.errors_dom += u64::from(legacy.error.is_some());
+                        let compiled = Rebuilt.run(dom, &input);
+                        stats.errors_dom += u64::from(compiled.error.is_some());
                         continue;
                     }
                     findings.lock().unwrap().push(Finding {
@@ -202,6 +232,8 @@ pub fn run(config: &Config<'_>) -> (Stats, Vec<Finding>) {
                 totals.rebuilt_ssr += stats.rebuilt_ssr;
                 totals.errors_dom += stats.errors_dom;
                 totals.comparisons += stats.comparisons;
+                totals.outputs_checked += stats.outputs_checked;
+                totals.spans_compared += stats.spans_compared;
             });
         }
     });
@@ -221,13 +253,19 @@ fn signature(outcome: &Result<Vec<Difference>, String>) -> Option<(String, &'sta
 /// A smaller input with the same finding: whole lines first, then ever smaller character
 /// chunks, kept while the first difference stays in the same task and field (or the panic
 /// stays). Only the finding's task is rerun.
-pub fn minimize(finding: &Finding, tasks: &[Task]) -> Input {
+pub fn minimize(kind: Check, finding: &Finding, tasks: &[Task]) -> Input {
     let Some(want) = signature(&finding.outcome) else {
         return finding.input.clone();
     };
+    // A span finding (`spans/<mode>`) is checked alongside `jsx/dom`.
+    let task_name = if want.0.starts_with("spans/") {
+        "jsx/dom"
+    } else {
+        want.0.as_str()
+    };
     let narrowed: Vec<Task> = all_tasks()
         .into_iter()
-        .filter(|task| want.0 == "panic" || task.name == want.0)
+        .filter(|task| want.0 == "panic" || task.name == task_name)
         .collect();
     let tasks: &[Task] = if narrowed.is_empty() {
         tasks
@@ -239,7 +277,7 @@ pub fn minimize(finding: &Finding, tasks: &[Task]) -> Input {
             source: source.to_owned(),
             ..finding.input.clone()
         };
-        signature(&check(&candidate, tasks)).is_some_and(|got| got == want)
+        signature(&check(kind, &candidate, tasks)).is_some_and(|got| got == want)
     };
     let mut source = finding.input.source.clone();
     // Lines, then characters, in chunks halved down to one.

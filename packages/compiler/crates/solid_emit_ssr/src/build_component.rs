@@ -204,6 +204,8 @@ fn children<'a>(
     let ast = cx.ast;
     let plan = layout.plan;
     let span = plan.span;
+    // Coverage pragmas print ahead of the getter that takes their span.
+    let getter_span = plan.children_pragma.unwrap_or(span);
     let wrap = plan.several_children;
     let mut nodes = layout.children.iter();
     let value = match plan.children.as_slice() {
@@ -219,7 +221,12 @@ fn children<'a>(
                 Some(value),
                 ast,
             ));
-            return Some(getter_with_statements(ast, span, "children", statements));
+            return Some(getter_with_statements(
+                ast,
+                getter_span,
+                "children",
+                statements,
+            ));
         }
         [only] => child_value(cx, only, wrap),
         children => {
@@ -239,7 +246,12 @@ fn children<'a>(
         }
     };
     Some(if children_getter(plan) {
-        getter_with_statements(ast, span, "children", getter_statements(ast, span, value))
+        getter_with_statements(
+            ast,
+            getter_span,
+            "children",
+            getter_statements(ast, span, value),
+        )
     } else {
         init_property(ast, span, "children", value)
     })

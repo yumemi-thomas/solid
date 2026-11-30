@@ -63,3 +63,18 @@ impl Pass for Jsx<'_> {
         }
     }
 }
+
+/// Re-attaches each coverage pragma to the start of its run, which the `children` getter it
+/// guards takes as its span (`solid_plan::Coverage`); a run no getter takes prints nowhere.
+fn anchor_coverage_pragmas(module: &mut Module<'_>, plans: &solid_plan::Plans) {
+    let anchors = &plans.coverage.anchors;
+    if anchors.is_empty() {
+        return;
+    }
+    for comment in module.program.comments.iter_mut() {
+        if let Some(&anchor) = anchors.get(&comment.span.start) {
+            comment.attached_to = anchor;
+            comment.position = oxc_ast::ast::CommentPosition::Leading;
+        }
+    }
+}

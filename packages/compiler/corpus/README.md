@@ -28,10 +28,9 @@ cargo bench --bench compile                   # wall time locally; CodSpeed coun
 ```
 
 By default (and with `SOLID_COMPILER_PIPELINE=new`), `run` takes the rebuilt `transform` for
-every module it implements and legacy for the rest; with `legacy`, legacy for every module; with
-`both`, it also compiles each of those on legacy and throws on any difference,
-which moves the cell. The ledger must hold under every pipeline. `SOLID_CORPUS_BOTH=1` adds the
-`both` run to `__tests__/corpus.test.js` (one child process per source).
+every module it implements and legacy for the rest; with `legacy`, legacy for every module. The
+ledger is the contract under the default pipeline only: once an intended output change lands, it
+moves under `legacy`, which is a rollback switch, not a contract (`docs/legacy-removal.md`).
 
 `run` needs a built binding (`pnpm run build`) and, for the Babel verdicts, a built
 `@solidjs/babel-plugin`.

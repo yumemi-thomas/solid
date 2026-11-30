@@ -20,32 +20,60 @@ use crate::{
     ShowCallbackBody, ShowTernary, Unsupported,
 };
 
-/// An identifier static evaluation reaches: through operators, template literals,
+/// The identifiers static evaluation reaches: through operators, template literals,
 /// conditionals and literals, never into calls or members.
-fn has_evaluable_identifier(expression: &Expression<'_>) -> bool {
+fn evaluable_identifiers<'b, 'a>(
+    expression: &'b Expression<'a>,
+    found: &mut Vec<&'b IdentifierReference<'a>>,
+) {
     match expression {
-        Expression::Identifier(_) => true,
-        Expression::UnaryExpression(unary) => has_evaluable_identifier(&unary.argument),
+        Expression::Identifier(identifier) => found.push(identifier),
+        Expression::UnaryExpression(unary) => evaluable_identifiers(&unary.argument, found),
         Expression::BinaryExpression(binary) => {
-            has_evaluable_identifier(&binary.left) || has_evaluable_identifier(&binary.right)
+            evaluable_identifiers(&binary.left, found);
+            evaluable_identifiers(&binary.right, found);
         }
         Expression::LogicalExpression(logical) => {
-            has_evaluable_identifier(&logical.left) || has_evaluable_identifier(&logical.right)
+            evaluable_identifiers(&logical.left, found);
+            evaluable_identifiers(&logical.right, found);
         }
         Expression::ConditionalExpression(conditional) => {
-            has_evaluable_identifier(&conditional.test)
-                || has_evaluable_identifier(&conditional.consequent)
-                || has_evaluable_identifier(&conditional.alternate)
+            evaluable_identifiers(&conditional.test, found);
+            evaluable_identifiers(&conditional.consequent, found);
+            evaluable_identifiers(&conditional.alternate, found);
         }
         Expression::TemplateLiteral(template) => {
-            template.expressions.iter().any(has_evaluable_identifier)
+            for expression in &template.expressions {
+                evaluable_identifiers(expression, found);
+            }
         }
-        Expression::ParenthesizedExpression(inner) => has_evaluable_identifier(&inner.expression),
-        Expression::TSAsExpression(inner) => has_evaluable_identifier(&inner.expression),
-        Expression::TSSatisfiesExpression(inner) => has_evaluable_identifier(&inner.expression),
-        Expression::TSNonNullExpression(inner) => has_evaluable_identifier(&inner.expression),
-        _ => false,
+        Expression::ParenthesizedExpression(inner) => {
+            evaluable_identifiers(&inner.expression, found)
+        }
+        Expression::TSAsExpression(inner) => evaluable_identifiers(&inner.expression, found),
+        Expression::TSSatisfiesExpression(inner) => evaluable_identifiers(&inner.expression, found),
+        Expression::TSNonNullExpression(inner) => evaluable_identifiers(&inner.expression, found),
+        _ => {}
     }
+}
+
+/// Whether anything in `node` declares a binding named `name` (a parameter, a declaration, a
+/// catch clause), which a copy of `when` written there would read instead.
+fn declares(callback: &Expression<'_>, name: &str) -> bool {
+    struct Find<'n> {
+        name: &'n str,
+        found: bool,
+    }
+    impl<'a> oxc_ast_visit::Visit<'a> for Find<'_> {
+        fn visit_binding_identifier(&mut self, identifier: &BindingIdentifier<'a>) {
+            if identifier.name == self.name {
+                self.found = true;
+            }
+        }
+    }
+    let mut find = Find { name, found: false };
+    oxc_ast_visit::Visit::visit_expression(&mut find, callback);
+    find.found
 }
 
 /// The expression of attribute `name`.
@@ -116,8 +144,50 @@ impl Builder<'_, '_> {
         ))
     }
 
+    /// Whether every identifier static evaluation reaches in `when` reads a binding that folds
+    /// to nothing (no constant value, no boolean flag) and that the callback does not shadow:
+    /// its copies in the body then fold nowhere, wherever legacy evaluates them.
+    fn inert_when(
+        &self,
+        element: &JSXElement<'_>,
+        when: &Expression<'_>,
+    ) -> Result<bool, Unsupported> {
+        let mut identifiers = Vec::new();
+        evaluable_identifiers(when, &mut identifiers);
+        if identifiers.is_empty() {
+            return Ok(true);
+        }
+        let Some(callback) = element.children.iter().find_map(|child| match child {
+            JSXChild::ExpressionContainer(container) => {
+                container.expression.as_expression().filter(|expression| {
+                    matches!(
+                        expression.without_parentheses(),
+                        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+                    )
+                })
+            }
+            _ => None,
+        }) else {
+            return Ok(false);
+        };
+        for identifier in identifiers {
+            // An unbound name may be a module constant legacy folds.
+            let Some(binding) = self.binding(identifier)? else {
+                return Ok(false);
+            };
+            if binding.value.is_some()
+                || binding.flag.is_some()
+                || declares(callback, &identifier.name)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// A callback child lowered to its body. Refused: a `when` that folds or reads a binding
-    /// static evaluation could see (its copies would fold where the body is lowered), a static
+    /// static evaluation could fold or the callback shadows (its copies would fold where the
+    /// body is lowered), a static
     /// marker before `when` or the body, a bare read of the parameter anywhere but as a component prop's
     /// value, and a `u()` whose shape decides
     /// something unless `when` has the same shape (a getter call).
@@ -138,7 +208,7 @@ impl Builder<'_, '_> {
                 "Show callback reading its parameter bare",
             ));
         }
-        if has_evaluable_identifier(when) || self.evaluate(when, when.span())?.is_some() {
+        if self.evaluate(when, when.span())?.is_some() || !self.inert_when(element, when)? {
             return Err(Unsupported::new(span, "Show callback with a static when"));
         }
         if self
