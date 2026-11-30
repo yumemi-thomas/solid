@@ -242,13 +242,6 @@ impl Builder<'_, '_> {
         expression: &Expression<'_>,
         span: Span,
     ) -> Result<Option<PropEntry>, Unsupported> {
-        if matches!(
-            expression.get_inner_expression(),
-            Expression::ThisExpression(_)
-        ) {
-            // Legacy reads the `_self$` its pre-pass writes as a binding.
-            return Err(Unsupported::new(span, "this as a ref or handler"));
-        }
         let mut target = expression;
         loop {
             target = match target {
@@ -272,7 +265,8 @@ impl Builder<'_, '_> {
             Expression::ArrowFunctionExpression(_)
             | Expression::FunctionExpression(_)
             | Expression::ArrayExpression(_) => ComponentRef::Direct,
-            Expression::CallExpression(_) => ComponentRef::Call,
+            // `this` cannot be assigned, and may not be callable: applied when it is.
+            Expression::CallExpression(_) | Expression::ThisExpression(_) => ComponentRef::Call,
             // oxc keeps `a?.b` in a chain, so a member outside one is never optional.
             Expression::StaticMemberExpression(_) => ComponentRef::Assignable,
             Expression::ComputedMemberExpression(member) if !member.optional => {
@@ -435,11 +429,7 @@ impl Builder<'_, '_> {
                 }
             }
         }
-        Ok(Fragment {
-            span,
-            array_span: source.first().map_or(Span::new(0, 0), GetSpan::span),
-            children,
-        })
+        Ok(Fragment { span, children })
     }
 }
 

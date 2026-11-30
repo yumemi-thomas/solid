@@ -53,25 +53,6 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
         }
     };
 
-    // A component ref's method reads `Array.isArray`, and a spread element's call or an option's
-    // `undefined`, which `hoistProps` takes for the globals: a binding of that name anywhere in
-    // the module could be what legacy reads there.
-    let shadowed = |global: &str| cx.facts.scoping.symbol_names().any(|name| name == global);
-    if options.hoist_props && imports.contains("applyRef") && shadowed("Array") {
-        cx.unsupported = Some(solid_plan::Unsupported::new(
-            Default::default(),
-            "SSR hoisted ref with a shadowed Array",
-        ));
-        return;
-    }
-    if options.hoist_props && shadowed("undefined") {
-        cx.unsupported = Some(solid_plan::Unsupported::new(
-            Default::default(),
-            "SSR hoisted props with a shadowed undefined",
-        ));
-        return;
-    }
-
     super::anchor_coverage_pragmas(module, plans);
     let memo = options.memo_wrapper.map(|memo| format!("_${memo}"));
     let mut wont_escape = rustc_hash::FxHashSet::default();
@@ -160,17 +141,7 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
             commented,
             dev: options.dev,
         };
-        let Some(shapes) = hoist::hoist_props(&cx.ast, &mut module.program, &registry, &hoist_cx)
-        else {
-            // Legacy finds props objects by span start; generated TSRX components share
-            // offset 0, and an object there that is not a component's props has no single site.
-            cx.unsupported = Some(solid_plan::Unsupported::new(
-                Default::default(),
-                "SSR hoisted props of an unregistered object at a shared span start",
-            ));
-            return;
-        };
-        shapes
+        hoist::hoist_props(&cx.ast, &mut module.program, &registry, &hoist_cx)
     } else {
         Vec::new()
     };

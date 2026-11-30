@@ -619,20 +619,7 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
             PlanNode::Element(element) if element.spread.is_some() => {
                 NodeLayout::Spread(lowering.spread_element(element, true)?)
             }
-            PlanNode::Element(element) => {
-                let template = lowering.template(element)?;
-                // Where escaping leaves a nested element as it is, legacy writes a template of one
-                // part as its name before placing its temps, dropping them unlowered: the roots in
-                // them (a select value's) were lowered already.
-                if root.parent.is_some()
-                    && template.parts == 1
-                    && !template.temps.is_empty()
-                    && !root.nested.is_empty()
-                {
-                    return Err(Unsupported::new(element.span, "SSR nested temps dropped").into());
-                }
-                NodeLayout::Template(template)
-            }
+            PlanNode::Element(element) => NodeLayout::Template(lowering.template(element)?),
             PlanNode::Component(component) => NodeLayout::Component(lowering.component(component)?),
             PlanNode::Fragment(fragment) => NodeLayout::Fragment(lowering.fragment(fragment)?),
             PlanNode::Text { .. } | PlanNode::Insert(_) | PlanNode::Foreign(_) => {

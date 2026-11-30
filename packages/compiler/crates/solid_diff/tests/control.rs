@@ -93,6 +93,38 @@ fn intended_change(task: &Task, input: &Input) -> bool {
                 "universal-this.tsx",
             ]
             .contains(&input.filename.as_str()));
+    // Step 7: a bare `this` as a ref or handler is the captured value, a callable ref (legacy
+    // read its `_self$` as an assignable binding, and assigned the `const`).
+    let this_ref =
+        ["dom-this-ref.tsx", "dom-this-ref-forms.tsx"].contains(&input.filename.as_str());
+    // Step 8: a hole claims no node inside its run as its marker (legacy claimed a folded value
+    // the run inserts, and never declared it).
+    let claimed_marker = [
+        "dom-marker-claim-component.tsx",
+        "dom-marker-claim-run.tsx",
+        "dom-static-child-marker-reused.tsx",
+    ]
+    .contains(&input.filename.as_str());
+    // Step 9: a nested SSR template of one part keeps its ref temps, assigned before its name
+    // (legacy wrote the name alone and dropped them).
+    let nested_ref = task.name.starts_with("jsx/ssr")
+        && (input
+            .path
+            .ends_with("web/test/hydration/ref-snapshot-read-5232.spec.tsx")
+            || [
+                "ssr-nested-ref-one-part.tsx",
+                "ssr-nested-ref-dropped.tsx",
+                "ssr-nested-temps-dropped-root.tsx",
+            ]
+            .contains(&input.filename.as_str()));
+    // Step 10: `hoistProps` never captures the `Array` and `undefined` the builder generates
+    // (legacy captured a binding of that name, or kept the literal for it).
+    let generated_globals = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
+        && [
+            "ssr-hoist-props-array.tsx",
+            "ssr-hoist-props-shadowed-undefined.tsx",
+        ]
+        .contains(&input.filename.as_str());
     // Batch 3, step 1 (`docs/simplification-batch-3.md`): a `prop:` name that is not an
     // identifier is written as a computed member; legacy wrote `_el$.max-length`.
     let dashed_prop = input.filename == "dom-prop-dashed-names.tsx";
@@ -109,8 +141,34 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         || first_error
         || fragment_arrow
         || ssr_temps
+        || this_ref
+        || claimed_marker
+        || nested_ref
+        || generated_globals
         || dashed_prop
         || fuzz_defects
+}
+
+/// Step 4: legacy's DOM spans a fragment's array like its first child, the rebuild like the
+/// fragment (as universal and SSR output already did). Only the map moves, so in these tasks the
+/// code, and every field but the map, must still agree.
+fn fragment_array_spans(task: &Task) -> bool {
+    task.name == "jsx/dom/source-map" || task.name == "vite/client-dev"
+}
+
+/// The rebuild's outcome is legacy's, except where [`intended_change`] says it moved, and except
+/// for the maps of [`fragment_array_spans`].
+fn assert_agrees(task: &Task, input: &Input) {
+    if intended_change(task, input) {
+        return;
+    }
+    let mut rebuilt = solid_diff::Rebuilt.run(task, input);
+    let mut legacy = Legacy.run(task, input);
+    if fragment_array_spans(task) {
+        rebuilt.map = None;
+        legacy.map = None;
+    }
+    assert_eq!(rebuilt, legacy, "{} on {:?}", task.name, input.path);
 }
 
 fn differences(mutant: Mutant) -> Vec<(String, &'static str)> {
@@ -428,15 +486,7 @@ fn rebuilt_transform_compiles_real_inputs() {
                     if matches!(coverage, Coverage::Fallback(_)) {
                         continue;
                     }
-                    if !intended_change(task, input) {
-                        assert_eq!(
-                            solid_diff::Rebuilt.run(task, input),
-                            Legacy.run(task, input),
-                            "{} on {:?}",
-                            task.name,
-                            input.path
-                        );
-                    }
+                    assert_agrees(task, input);
                     let probe = input.path.components().any(|c| c.as_os_str() == "probes");
                     if coverage == Coverage::Templates && !probe {
                         templates += 1;
@@ -516,6 +566,8 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-attrs-object-nested-fold.tsx",
         "dom-attrs-spreads.tsx",
         "dom-this.tsx",
+        "dom-this-ref.tsx",
+        "dom-this-ref-forms.tsx",
         "dom-small-forms.tsx",
         "dom-components-children.tsx",
         "dom-components-in-elements.tsx",
@@ -591,7 +643,6 @@ fn rebuilt_transform_falls_back_per_module() {
         ("dom-attrs-object-jsx.tsx", "JSX in an object attribute"),
         ("dom-attrs-object-handler-fold.tsx", "folded object handler"),
         ("dom-attrs-object-method.tsx", "object method attribute"),
-        ("dom-this-ref.tsx", "this as a ref or handler"),
         (
             "dom-this-computed-key.tsx",
             "function in a computed method key",
@@ -833,15 +884,7 @@ fn rebuilt_ssr_transform_compiles_real_inputs() {
                     if matches!(coverage, Coverage::Fallback(_)) {
                         continue;
                     }
-                    if !intended_change(task, input) {
-                        assert_eq!(
-                            solid_diff::Rebuilt.run(task, input),
-                            Legacy.run(task, input),
-                            "{} on {:?}",
-                            task.name,
-                            input.path
-                        );
-                    }
+                    assert_agrees(task, input);
                     let probe = input.path.components().any(|c| c.as_os_str() == "probes");
                     if coverage == Coverage::Templates && !probe {
                         templates += 1;
@@ -981,10 +1024,13 @@ fn rebuilt_ssr_transform_probes() {
             "{probe}"
         );
     }
-    assert_eq!(
-        coverage("ssr-hoist-props-array.tsx"),
-        Coverage::Fallback("SSR hoisted ref with a shadowed Array")
-    );
+    // A generated `Array.isArray` or `undefined` is never a capture (simplification step 10).
+    for probe in [
+        "ssr-hoist-props-array.tsx",
+        "ssr-hoist-props-shadowed-undefined.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Components, "{probe}");
+    }
     let input = inputs
         .iter()
         .find(|input| input.path.ends_with("probes/ssr-nested-stolen-setup.tsx"))
@@ -1017,15 +1063,7 @@ fn rebuilt_universal_transform_compiles_real_inputs() {
                     if matches!(coverage, Coverage::Fallback(_)) {
                         continue;
                     }
-                    if !intended_change(task, input) {
-                        assert_eq!(
-                            solid_diff::Rebuilt.run(task, input),
-                            Legacy.run(task, input),
-                            "{} on {:?}",
-                            task.name,
-                            input.path
-                        );
-                    }
+                    assert_agrees(task, input);
                     let probe = input.path.components().any(|c| c.as_os_str() == "probes");
                     if coverage == Coverage::Templates && !probe {
                         elements += 1;

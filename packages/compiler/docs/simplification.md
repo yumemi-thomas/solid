@@ -34,14 +34,14 @@ suites, and the step says so.
 | --- | --- | --- | --- | --- |
 | 1 | TSRX without a source map: every span zeroed (issue 10) | low | `TSRX without a source map` | done, batch 1 (fc8d6cbaa) |
 | 2 | TSRX built-in shadowing keyed by span start (issue 09) | low | `TSRX built-in shadowed at offset 0` | done, batch 1 (da0915faa) |
-| 3 | SSR hoisted props keyed by span start | low | `SSR hoisted props of components sharing a span start` | open |
-| 4 | Fragment array spans (maps only) | very low | | open |
+| 3 | SSR hoisted props keyed by span start | low | `SSR hoisted props of components sharing a span start` | done, batch 2 (682aff229): no output moved |
+| 4 | Fragment array spans (maps only) | very low | | done, batch 2 (032de84e5) |
 | 5 | The last error recorded wins | low | | done, batch 1 (f642c5595): first error only |
 | 6 | `this` in a fragment class arrow (issue 07) | low | `this in a fragment class arrow` | done, batch 1 (3661e3c26) |
-| 7 | Captures legacy places late, or reads as bindings | low | 3 `this` reasons | open |
-| 8 | A claimed DOM marker handed to the next node | low | `DOM marker never declared` | open |
-| 9 | A nested SSR ref dropped | low | `SSR nested ref dropped` | open |
-| 10 | `hoistProps` reading the module's `Array`/`undefined` | low | 2 hoisting reasons | open |
+| 7 | Captures legacy places late, or reads as bindings | low | 3 `this` reasons | done, batch 2 (636ef1c34): guarded refs |
+| 8 | A claimed DOM marker handed to the next node | low | `DOM marker never declared` | done, batch 2 (e9eea3e47) |
+| 9 | A nested SSR ref dropped | low | `SSR nested ref dropped` | done, batch 2 (87c01e66e) |
+| 10 | `hoistProps` reading the module's `Array`/`undefined` | low | 2 hoisting reasons | done, batch 2 (f6a25cc32) |
 | 11 | Built-in shadowing: type-only imports, enums, namespaces | low | `built-in the transform may see as shadowed` | open |
 | 12 | `<option>` with several values | low | `option with several values` | open |
 | 13 | Module declarations outside the module top | low | `module declaration outside the module top` | needs a public-API decision (new diagnostic code) |
@@ -57,11 +57,12 @@ suites, and the step says so.
 | 23 | Static values by walk timing and mode | medium | `binding the transform may not see` | open |
 | 24 | Refresh signatures hashed from a Babel-compatible printer | medium | | open |
 | 25 | Babel's `filterChildren` count of whitespace text | high (hydration) | | open |
-| 26 | Numbering and template order in legacy's lowering order, and `shape.rs` mirroring `build.rs` | high (volume) | class D (`cutover.md` §6.4) | open |
-| 27 | SSR props-builder duplication | perf only | | open |
-| 28 | TSRX scanned, projected and parsed twice | low (error text) | | open |
+| 26 | Numbering and template order in legacy's lowering order, and `shape.rs` mirroring `build.rs` | high (volume) | class D (`cutover.md` §6.4) | open, batch 3 (structural) |
+| 27 | SSR props-builder duplication | perf only | | open, batch 3 (structural) |
+| 28 | TSRX scanned, projected and parsed twice | low (error text) | | open, batch 3 (structural) |
 
-28 quirks. Batch 1 (`simplification-batch-1.md`) landed six of them.
+28 quirks. Batch 1 (`simplification-batch-1.md`) landed six of them, batch 2
+(`simplification-batch-2.md`) six more.
 
 ## Steps
 

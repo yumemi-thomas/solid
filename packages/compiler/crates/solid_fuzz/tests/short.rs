@@ -16,11 +16,23 @@ const KNOWN: &[(u64, &str)] = &[];
 /// The same for the comparison with legacy, which also differs on the intended output changes of
 /// `docs/simplification.md`. Goes with legacy.
 const KNOWN_LEGACY: &[(u64, &str)] = &[
+    // Step 5: the first compile error stops the walk.
+    (1703, "5eed-1703-first-error.tsx"),
+    // Step 7: a bare `this` ref is the captured value.
+    (1165, "5eed-1165-this-ref.tsx"),
+    // Step 8: a hole claims no node inside its run as its marker.
+    (340, "5eed-340-claimed-marker.tsx"),
+    (1366, "5eed-1366-claimed-marker.tsx"),
+    // Step 9: a nested one-part SSR template keeps its ref temp.
+    (700, "5eed-700-nested-ref.tsx"),
+    (1152, "5eed-1152-nested-ref.tsx"),
+    (1218, "5eed-1218-nested-ref.tsx"),
+    (1338, "5eed-1338-nested-ref.tsx"),
+    (1392, "5eed-1392-nested-ref.tsx"),
     // Step 16: an SSR statement root's temps are declared before its statement.
     (706, "5eed-706-ssr-temps.tsx"),
-    (1577, "5eed-1577-ssr-temps-wrapped.tsx"),
     // Batch 3, step 2: the printer keeps the parentheses of a comparison operand.
-    (1537, "5eed-1537-comparison-operand.tsx"),
+    (1157, "5eed-1157-comparison-operand.tsx"),
 ];
 
 #[test]

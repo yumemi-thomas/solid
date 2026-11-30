@@ -453,11 +453,9 @@ fn build_template<'a>(
             let init = init(cx, &temp.init, span);
             (Ident::from_str_in(&temp.name, ast).as_str(), init)
         })
-        .collect::<Vec<_>>();
+        .collect();
     if wont_escape && layout.parts == 1 {
-        // Legacy writes the template's name before placing its temps (a ref's), dropping them.
-        drop(temps);
-        return (identifier(ast, span, &layout.template), Vec::new());
+        return (identifier(ast, span, &layout.template), temps);
     }
     cx.ssr = true;
     let mut arguments = ArenaVec::with_capacity_in(1 + layout.values.len(), ast);

@@ -130,11 +130,6 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
         Ok(FragmentLayout {
             plan: fragment,
             children,
-            array_span: if self.universal {
-                fragment.span
-            } else {
-                fragment.array_span
-            },
         })
     }
 }

@@ -1,5 +1,5 @@
-// A nested element of one template part with a ref, where escaping leaves it as it is: legacy
-// writes the template's name before placing its temps and drops them (the ref's name taken).
+// A nested element of one template part with a ref, where escaping leaves it as it is: its temps
+// are assigned before the template's name (legacy wrote the name first and dropped them).
 declare const r: any;
 declare function use(el: any): void;
 export const hole = <main>{<p ref={r}>target</p>}</main>;
