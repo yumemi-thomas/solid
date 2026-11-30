@@ -6,6 +6,7 @@
 //! solid-diff --record [<file>] [--legacy]                            # snapshot the rebuild's (legacy's) outputs
 //! solid-diff --against [<file>] [--legacy]                           # compare the rebuild (legacy) with a snapshot
 //! solid-diff --dump <task> <path> [--legacy]                         # print one outcome of the rebuild (legacy)
+//! solid-diff --record|--against|--legacy|--dump … --canonical        # the same, on canonical outcomes (numbering taken out)
 //! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task, and why `jsx/dom`, `jsx/ssr`, `jsx/ssr/hoist-props-off`, `jsx/universal` and `jsx/dynamic` fall back
 //! solid-diff --bench [--task <prefix>] [--plain]                      # time rebuilt vs legacy `transform` where the rebuild compiles
 //! solid-diff --try <file> [--task <prefix>]                          # legacy's output and the rebuild's verdict, per DOM task
@@ -28,12 +29,20 @@
 //! through the rebuild as the host routes it (refused modules fall back to legacy). It goes
 //! with legacy.
 //!
+//! `--canonical` compares outcomes in canonical form (`solid_diff::canonical`): generated names
+//! renamed by first use, the hoisted declarations, bare `var` lists and delegated events sorted,
+//! source maps as a multiset of mappings. Two builds that differ only in numbering agree. A
+//! snapshot recorded with `--canonical` starts with `# canonical`, and `--against` compares
+//! only a canonical run with a canonical snapshot.
+//!
 //! Exits 1 when anything differs or moved.
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-use solid_diff::{Compiler, Legacy, Rebuilt, all_tasks, compare, coverage, inputs, snapshot};
+use solid_diff::{
+    Canonicalized, Compiler, Legacy, Rebuilt, all_tasks, compare, coverage, inputs, snapshot,
+};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -47,6 +56,7 @@ fn main() -> ExitCode {
     let task_prefix = value("--task");
     let show: usize = value("--show").and_then(|n| n.parse().ok()).unwrap_or(10);
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
+    let canonical = args.iter().any(|arg| arg == "--canonical");
     // Source names and server-function ids resolve a relative `filename` (and
     // `source-names/cwd-root` its root) against the working directory: pin it to `/`, so an
     // outcome is the same wherever the harness starts and in every checkout. File arguments
@@ -152,6 +162,11 @@ fn main() -> ExitCode {
             Legacy.run(task, input)
         } else {
             Rebuilt.run(task, input)
+        };
+        let outcome = if canonical {
+            solid_diff::canonical(&outcome, &input.filename)
+        } else {
+            outcome
         };
         println!("{}", outcome.code);
         for (name, value) in [
@@ -437,7 +452,12 @@ fn main() -> ExitCode {
 
     // The compiler a snapshot records or is compared with: the rebuild, or legacy under
     // `--legacy` while it is in the tree.
-    let subject: &dyn Compiler = if legacy { &Legacy } else { &Rebuilt };
+    let subject: &dyn Compiler = match (legacy, canonical) {
+        (false, false) => &Rebuilt,
+        (true, false) => &Legacy,
+        (false, true) => &Canonicalized(&Rebuilt),
+        (true, true) => &Canonicalized(&Legacy),
+    };
 
     if let Some(files) = snapshot_files("--record") {
         if filtered
@@ -453,11 +473,14 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
         for (file, inputs) in files {
-            let text = snapshot::record(subject, &inputs, &tasks, threads);
+            let mut text = snapshot::record(subject, &inputs, &tasks, threads);
+            if canonical {
+                text.insert_str(0, snapshot::CANONICAL_HEADER);
+            }
             std::fs::write(&file, &text).expect("write snapshot");
             println!(
                 "recorded {} outcomes of {} to {file}",
-                text.lines().count(),
+                text.lines().filter(|line| !line.starts_with('#')).count(),
                 subject.name()
             );
         }
@@ -467,7 +490,9 @@ fn main() -> ExitCode {
     if let Some(files) = snapshot_files("--against") {
         let mut failed = false;
         for (file, inputs) in files {
-            failed |= !against(subject, &file, &inputs, &tasks, filtered, threads, show);
+            failed |= !against(
+                subject, canonical, &file, &inputs, &tasks, filtered, threads, show,
+            );
         }
         return if failed {
             ExitCode::FAILURE
@@ -479,7 +504,7 @@ fn main() -> ExitCode {
     let started = std::time::Instant::now();
     let passed = if legacy {
         // The in-process comparison with legacy, the oracle before the snapshot.
-        differential(&inputs, &tasks, threads, show)
+        differential(&inputs, &tasks, canonical, threads, show)
     } else {
         // The rebuild against the default snapshots. Without a corpus snapshot (a fresh
         // checkout, CI), the corpus is compared with legacy in-process while legacy remains.
@@ -489,6 +514,7 @@ fn main() -> ExitCode {
             .partition(solid_diff::Input::in_corpus);
         let mut passed = against(
             subject,
+            canonical,
             &snapshot::repo_file().display().to_string(),
             &repo,
             &tasks,
@@ -502,6 +528,7 @@ fn main() -> ExitCode {
         } else if corpus_file.exists() {
             passed &= against(
                 subject,
+                canonical,
                 &corpus_file.display().to_string(),
                 &corpus,
                 &tasks,
@@ -514,7 +541,7 @@ fn main() -> ExitCode {
                 "no corpus snapshot at {} (--record writes it): the corpus against legacy, in-process",
                 corpus_file.display()
             );
-            passed &= differential(&corpus, &tasks, threads, show);
+            passed &= differential(&corpus, &tasks, canonical, threads, show);
         }
         passed
     };
@@ -536,9 +563,12 @@ fn main() -> ExitCode {
 }
 
 /// Records `subject` over `inputs` and compares it with the snapshot in `file`, cut to what was
-/// recorded when the run is `filtered`. Whether nothing moved.
+/// recorded when the run is `filtered`. Whether nothing moved. A `canonical` run compares only
+/// with a canonical snapshot, and a plain run only with a plain one.
+#[allow(clippy::too_many_arguments)]
 fn against(
     subject: &dyn Compiler,
+    canonical: bool,
     file: &str,
     inputs: &[solid_diff::Input],
     tasks: &[solid_diff::Task],
@@ -550,6 +580,14 @@ fn against(
         eprintln!("no snapshot at {file} (--record writes it)");
         return false;
     };
+    if snapshot::is_canonical(&before) != canonical {
+        eprintln!(
+            "{file} is {}a canonical snapshot: compare it {} --canonical",
+            if canonical { "not " } else { "" },
+            if canonical { "without" } else { "with" }
+        );
+        return false;
+    }
     let after = snapshot::record(subject, inputs, tasks, threads);
     if filtered {
         before = snapshot::restrict(&before, &after);
@@ -559,16 +597,29 @@ fn against(
     moved.is_empty()
 }
 
-/// Legacy and the rebuild in-process, field by field. Whether they agree.
+/// Legacy and the rebuild in-process, field by field, in canonical form when `canonical`.
+/// Whether they agree.
 fn differential(
     inputs: &[solid_diff::Input],
     tasks: &[solid_diff::Task],
+    canonical: bool,
     threads: usize,
     show: usize,
 ) -> bool {
-    let report = compare(&Legacy, &Rebuilt, inputs, tasks, threads);
+    let report = if canonical {
+        compare(
+            &Canonicalized(&Legacy),
+            &Canonicalized(&Rebuilt),
+            inputs,
+            tasks,
+            threads,
+        )
+    } else {
+        compare(&Legacy, &Rebuilt, inputs, tasks, threads)
+    };
     println!(
-        "legacy vs rebuilt: {} inputs × {} tasks: {} comparisons ({} agreed errors), {} differences",
+        "legacy vs rebuilt{}: {} inputs × {} tasks: {} comparisons ({} agreed errors), {} differences",
+        if canonical { " (canonical)" } else { "" },
         report.inputs,
         tasks.len(),
         report.comparisons,

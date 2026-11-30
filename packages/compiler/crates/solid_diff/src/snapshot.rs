@@ -50,6 +50,15 @@ pub fn hash_outcome(outcome: &Outcome) -> String {
     .join(" ")
 }
 
+/// The first line of a snapshot recorded with `--canonical`: its hashes are of canonical
+/// outcomes ([`crate::canonical`]), which only a canonical run compares with.
+pub const CANONICAL_HEADER: &str = "# canonical\n";
+
+/// Whether `snapshot` was recorded with `--canonical`.
+pub fn is_canonical(snapshot: &str) -> bool {
+    snapshot.starts_with(CANONICAL_HEADER)
+}
+
 pub const FIELDS: [&str; 6] = ["code", "map", "css", "css_hash", "meta", "error"];
 
 /// `task \t path \t hashes`, sorted.
