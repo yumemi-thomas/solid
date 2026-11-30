@@ -669,9 +669,11 @@ the expression holding it is moved into its parent's output. Errors are reported
 too. The shape is written next to the builder that writes the code (`emit_dom/shape.rs` and
 `build.rs`), and the two must agree; `solid-diff` and its nested-root probes check that they do.
 A root the walks never reach is one legacy never lowers when its parent's shape leaves out every
-source expression holding it (SSR's handlers and `prop:` values, with the JSX in them); one an
-expression in the shape still holds (an extra element of a `[handler, data]` array, or a root the
-walks miss) is refused as "JSX dropped from the output".
+source expression holding it (SSR's handlers and `prop:` values, with the JSX in them, and an
+extra element of a `[handler, data]` array: a part of an expression the shape writes, an element
+of it, holds only what that part holds, as the traversal resolves it when the parent is lowered);
+one an expression in the shape still holds (a root the walks miss) is refused as "JSX dropped from
+the output".
 
 Neither walk, nor the splicers, finds a node by its span (as built, TSRX slice S1): a generated
 node may carry an empty one. The JSX classification pass records where each subtree that holds

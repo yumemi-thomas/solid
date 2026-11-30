@@ -371,6 +371,7 @@ pub fn traverse<L: Lower>(
             .collect(),
         pending_within: pending_within(plans),
         lowered: FxHashMap::default(),
+        held: FxHashMap::default(),
         arrow_bodies: FxHashMap::default(),
         marked: FxHashSet::default(),
         deferred_bodies: FxHashSet::default(),
@@ -635,6 +636,9 @@ struct State<'p, L: Lower> {
     /// How many roots each root holds that are not lowered yet, itself included.
     pending_within: FxHashMap<RootKey, u32>,
     lowered: FxHashMap<RootKey, Rc<Lowered>>,
+    /// The source subtrees (first node, last node) each lowered root that holds nested roots
+    /// writes in its output: a part of an expression only that part.
+    held: FxHashMap<RootKey, Vec<(NodeId, NodeId)>>,
     /// Class property arrows whose JSX body was lowered with its setup into the arrow's body.
     arrow_bodies: FxHashMap<NodeId, RootKey>,
     marked: FxHashSet<FunctionKey>,
@@ -699,16 +703,13 @@ impl<'p, L: Lower> State<'p, L> {
                     let Some(parent) = root.parent else {
                         return true;
                     };
-                    match self.lowered.get(&parent) {
-                        Some(lowered) => {
-                            return lowered
-                                .setup
-                                .iter()
-                                .any(|statement| self.stmt_holds(statement, root.jsx))
-                                || self.out_holds(&lowered.value, root.jsx);
-                        }
-                        None => root = self.plans.root(parent),
+                    if self.lowered.contains_key(&parent) {
+                        return self.held.get(&parent).is_some_and(|held| {
+                            held.iter()
+                                .any(|(first, last)| *first <= root.jsx && root.jsx <= *last)
+                        });
                     }
+                    root = self.plans.root(parent);
                 }
             })
             .map(|(_, root)| root.span)
@@ -716,32 +717,6 @@ impl<'p, L: Lower> State<'p, L> {
     }
 
     /// Whether a source expression `out` moves or copies holds the JSX node `jsx`.
-    fn out_holds(&self, out: &Out, jsx: NodeId) -> bool {
-        let holds = |expression: ExprRef| {
-            expression.0 == jsx
-                || self
-                    .extents
-                    .of(expression.0)
-                    .is_some_and(|last| expression.0 <= jsx && jsx <= last)
-        };
-        match out {
-            Out::Source(expression, _) | Out::Clone(expression, _) => holds(*expression),
-            Out::Function(Body::Expression(value)) => self.out_holds(value, jsx),
-            Out::Function(Body::Statements(statements)) => statements
-                .iter()
-                .any(|statement| self.stmt_holds(statement, jsx)),
-            Out::Function(Body::Inlined(call)) => holds(*call),
-            Out::Seq(items) => items.iter().any(|item| self.out_holds(item, jsx)),
-            Out::Root(_) => false,
-        }
-    }
-
-    fn stmt_holds(&self, statement: &Stmt, jsx: NodeId) -> bool {
-        match statement {
-            Stmt::Return(out) | Stmt::Var(out) | Stmt::Expression(out) => self.out_holds(out, jsx),
-        }
-    }
-
     /// Whether a root still to lower lies within `node`'s subtree (not a JSX node's).
     fn holds_pending(&self, node: NodeId) -> bool {
         // Most code holds no JSX at all.
@@ -1018,8 +993,73 @@ impl<'p, L: Lower> State<'p, L> {
             self.deferred_bodies
                 .insert(std::ptr::from_ref(body) as usize);
         }
+        if !self.plans.root(key).nested.is_empty() {
+            let owned;
+            let containers = match (containers, jsx) {
+                (Some(containers), _) => Some(containers),
+                (None, Some(jsx)) => {
+                    owned = jsx.containers(&self.plans.show_callbacks);
+                    Some(&owned)
+                }
+                (None, None) => None,
+            };
+            let mut held = Vec::new();
+            for statement in &lowered.setup {
+                self.stmt_held(statement, containers, &mut held);
+            }
+            self.out_held(&lowered.value, containers, &mut held);
+            self.held.insert(key, held);
+        }
         self.lowered.insert(key, lowered.clone());
         Some(lowered)
+    }
+
+    /// The source subtrees `out` writes, a part resolved where the containers can.
+    fn out_held(
+        &self,
+        out: &Out,
+        containers: Option<&Containers<'_, '_>>,
+        held: &mut Vec<(NodeId, NodeId)>,
+    ) {
+        let mut push = |node: NodeId| held.push((node, self.extents.of(node).unwrap_or(node)));
+        match out {
+            Out::Source(expression, steps) | Out::Clone(expression, steps) => {
+                let resolved = if steps.is_empty() {
+                    None
+                } else {
+                    containers
+                        .and_then(|containers| containers.resolve(*expression, steps))
+                        .map(|expression| expression.node_id())
+                };
+                push(resolved.unwrap_or(expression.0));
+            }
+            Out::Function(Body::Expression(value)) => self.out_held(value, containers, held),
+            Out::Function(Body::Statements(statements)) => {
+                for statement in statements {
+                    self.stmt_held(statement, containers, held);
+                }
+            }
+            Out::Function(Body::Inlined(call)) => push(call.0),
+            Out::Seq(items) => {
+                for item in items {
+                    self.out_held(item, containers, held);
+                }
+            }
+            Out::Root(_) => {}
+        }
+    }
+
+    fn stmt_held(
+        &self,
+        statement: &Stmt,
+        containers: Option<&Containers<'_, '_>>,
+        held: &mut Vec<(NodeId, NodeId)>,
+    ) {
+        match statement {
+            Stmt::Return(out) | Stmt::Var(out) | Stmt::Expression(out) => {
+                self.out_held(out, containers, held);
+            }
+        }
     }
 
     /// A root met by a walk outside a statement position: lowered in place if it is not yet,

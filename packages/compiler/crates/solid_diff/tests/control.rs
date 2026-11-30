@@ -415,7 +415,7 @@ fn rebuilt_transform_falls_back_per_module() {
     assert_eq!(coverage("dom-static-invalid.tsx"), Coverage::NoTemplates);
     assert_eq!(
         coverage("dom-static-mixed.tsx"),
-        Coverage::Fallback("JSX dropped from the output")
+        Coverage::Fallback("JSX in a copied expression")
     );
     // A reassigned name never folds: it is inserted as a hole.
     assert_eq!(coverage("dom-holes-reassigned.tsx"), Coverage::Templates);
@@ -443,6 +443,7 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-nested-functions.tsx",
         "dom-nested-bindings.tsx",
         "dom-nested-ref.tsx",
+        "dom-nested-dropped.tsx",
         "dom-nested-class-fields.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
@@ -462,10 +463,7 @@ fn rebuilt_transform_falls_back_per_module() {
         Coverage::NoTemplates
     );
     // A coverage pragma leads the children getter it guards.
-    assert_eq!(
-        coverage("dom-components-pragma.tsx"),
-        Coverage::Components
-    );
+    assert_eq!(coverage("dom-components-pragma.tsx"), Coverage::Components);
     // A string `fallback` keeps the component.
     assert_eq!(coverage("dom-components-show.tsx"), Coverage::Components);
     // `<Show>` lowered to its ternary, a callback child to its body.
@@ -503,7 +501,6 @@ fn rebuilt_transform_falls_back_per_module() {
         assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
     }
     for (probe, reason) in [
-        ("dom-nested-dropped.tsx", "JSX dropped from the output"),
         ("dom-nested-copied.tsx", "JSX in a copied expression"),
         ("dom-nested-ref-assignable.tsx", "JSX in a ref"),
         ("dom-nested-class.tsx", "JSX in a class inside a root"),
@@ -996,12 +993,14 @@ fn rebuilt_universal_transform_probes() {
         "universal-this-tags.tsx",
         "universal-children-attribute.tsx",
         "universal-declarators.tsx",
+        "universal-conditions-deep.tsx",
+        "universal-conditions-deep-cases.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
-    // A fragment deeper inside a condition branch lowers to a value no fact describes.
+    // A fragment deeper inside a condition branch under an object: its value is not described.
     assert_eq!(
-        coverage("universal-conditions-deep.tsx"),
+        coverage("universal-conditions-deep-object.tsx"),
         Coverage::Fallback("fragment inside a condition branch")
     );
 }
