@@ -671,7 +671,7 @@ too. The shape is written next to the builder that writes the code (`emit_dom/sh
 A root the walks never reach is one legacy never lowers when its parent's shape leaves out every
 source expression holding it (SSR's handlers and `prop:` values, with the JSX in them, and an
 extra element of a `[handler, data]` array: a part of an expression the shape writes, an element
-of it, holds only what that part holds, as the traversal resolves it when the parent is lowered);
+of it, holds only what that part holds, resolved on the parent's source JSX by the end check);
 one an expression in the shape still holds (a root the walks miss) is refused as "JSX dropped from
 the output".
 

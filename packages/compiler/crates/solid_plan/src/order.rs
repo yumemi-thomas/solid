@@ -371,7 +371,6 @@ pub fn traverse<L: Lower>(
             .collect(),
         pending_within: pending_within(plans),
         lowered: FxHashMap::default(),
-        held: FxHashMap::default(),
         arrow_bodies: FxHashMap::default(),
         marked: FxHashSet::default(),
         deferred_bodies: FxHashSet::default(),
@@ -399,7 +398,7 @@ pub fn traverse<L: Lower>(
         return Err(Unsupported::new(Span::default(), "this capture left unplaced").into());
     }
     if state.order.len() != plans.roots.len()
-        && let Some(span) = state.unreached_root()
+        && let Some(span) = state.unreached_root(program)
     {
         return Err(Unsupported::new(span, "JSX dropped from the output").into());
     }
@@ -636,9 +635,6 @@ struct State<'p, L: Lower> {
     /// How many roots each root holds that are not lowered yet, itself included.
     pending_within: FxHashMap<RootKey, u32>,
     lowered: FxHashMap<RootKey, Rc<Lowered>>,
-    /// The source subtrees (first node, last node) each lowered root that holds nested roots
-    /// writes in its output: a part of an expression only that part.
-    held: FxHashMap<RootKey, Vec<(NodeId, NodeId)>>,
     /// Class property arrows whose JSX body was lowered with its setup into the arrow's body.
     arrow_bodies: FxHashMap<NodeId, RootKey>,
     marked: FxHashSet<FunctionKey>,
@@ -691,32 +687,80 @@ impl<'p, L: Lower> State<'p, L> {
     /// expression the output keeps, such as an extra element of a `[handler, data]` array, or
     /// one the traversal does not reach in legacy's order). A root in a source expression its
     /// parent's output leaves out entirely (an SSR handler) is one legacy never lowers either.
-    fn unreached_root(&self) -> Option<Span> {
-        self.plans
+    fn unreached_root(&self, program: &Program<'_>) -> Option<Span> {
+        // The nearest lowered root around each root left unlowered.
+        let unreached: Vec<(&crate::Root, Option<RootKey>)> = self
+            .plans
             .roots
             .iter()
             .filter(|(key, _)| !self.lowered.contains_key(key))
-            .filter(|(_, root)| {
-                // The outermost root left unlowered decides for the ones it holds.
-                let mut root = *root;
-                loop {
-                    let Some(parent) = root.parent else {
-                        return true;
-                    };
-                    if self.lowered.contains_key(&parent) {
-                        return self.held.get(&parent).is_some_and(|held| {
-                            held.iter()
-                                .any(|(first, last)| *first <= root.jsx && root.jsx <= *last)
-                        });
-                    }
-                    root = self.plans.root(parent);
+            .map(|(_, root)| {
+                let mut holder = root.parent;
+                while let Some(parent) = holder
+                    && !self.lowered.contains_key(&parent)
+                {
+                    holder = self.plans.root(parent).parent;
                 }
+                (root, holder)
             })
-            .map(|(_, root)| root.span)
+            .collect();
+        // What each of those writes, a part of an expression resolved to that part on its source
+        // JSX (found by one walk; a lowered `<Show>` body's parts are taken whole).
+        let mut held: FxHashMap<RootKey, Vec<(NodeId, NodeId)>> = FxHashMap::default();
+        let mut sources = Vec::new();
+        for (_, holder) in &unreached {
+            let Some(holder) = *holder else { continue };
+            if held.contains_key(&holder) {
+                continue;
+            }
+            match holder {
+                RootKey::Jsx(node) => {
+                    held.insert(holder, Vec::new());
+                    sources.push(node);
+                }
+                RootKey::ShowBody { .. } | RootKey::ShowCallbackBody { .. } => {
+                    held.insert(holder, self.held_by(holder, None));
+                }
+            }
+        }
+        if !sources.is_empty() {
+            let mut find = HeldBy {
+                state: self,
+                sources: &sources,
+                held: &mut held,
+            };
+            find.visit_program(program);
+        }
+        unreached
+            .into_iter()
+            .filter(|(root, holder)| {
+                // The outermost root left unlowered decides for the ones it holds.
+                let Some(holder) = holder else { return true };
+                held.get(holder).is_some_and(|held| {
+                    held.iter()
+                        .any(|(first, last)| *first <= root.jsx && root.jsx <= *last)
+                })
+            })
+            .map(|(root, _)| root.span)
             .min_by_key(|span| span.start)
     }
 
-    /// Whether a source expression `out` moves or copies holds the JSX node `jsx`.
+    /// The source subtrees a lowered root's output writes.
+    fn held_by(
+        &self,
+        key: RootKey,
+        containers: Option<&Containers<'_, '_>>,
+    ) -> Vec<(NodeId, NodeId)> {
+        let mut held = Vec::new();
+        if let Some(lowered) = self.lowered.get(&key) {
+            for statement in &lowered.setup {
+                self.stmt_held(statement, containers, &mut held);
+            }
+            self.out_held(&lowered.value, containers, &mut held);
+        }
+        held
+    }
+
     /// Whether a root still to lower lies within `node`'s subtree (not a JSX node's).
     fn holds_pending(&self, node: NodeId) -> bool {
         // Most code holds no JSX at all.
@@ -992,23 +1036,6 @@ impl<'p, L: Lower> State<'p, L> {
         if took_setup && let Out::Function(body) = &lowered.value {
             self.deferred_bodies
                 .insert(std::ptr::from_ref(body) as usize);
-        }
-        if !self.plans.root(key).nested.is_empty() {
-            let owned;
-            let containers = match (containers, jsx) {
-                (Some(containers), _) => Some(containers),
-                (None, Some(jsx)) => {
-                    owned = jsx.containers(&self.plans.show_callbacks);
-                    Some(&owned)
-                }
-                (None, None) => None,
-            };
-            let mut held = Vec::new();
-            for statement in &lowered.setup {
-                self.stmt_held(statement, containers, &mut held);
-            }
-            self.out_held(&lowered.value, containers, &mut held);
-            self.held.insert(key, held);
         }
         self.lowered.insert(key, lowered.clone());
         Some(lowered)
@@ -1761,5 +1788,36 @@ impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, L> {
         if let Some(value) = &property.value {
             self.state.class_field(self.lower, value);
         }
+    }
+}
+
+/// Finds the source roots [`State::unreached_root`] asks about and records what each writes.
+struct HeldBy<'s, 'p, L: Lower> {
+    state: &'s State<'p, L>,
+    sources: &'s [NodeId],
+    held: &'s mut FxHashMap<RootKey, Vec<(NodeId, NodeId)>>,
+}
+
+impl<L: Lower> HeldBy<'_, '_, L> {
+    fn found(&mut self, jsx: Jsx<'_, '_>) {
+        let key = jsx.key();
+        if let RootKey::Jsx(node) = key
+            && self.sources.contains(&node)
+        {
+            let containers = jsx.containers(&self.state.plans.show_callbacks);
+            let held = self.state.held_by(key, Some(&containers));
+            self.held.insert(key, held);
+        }
+    }
+}
+
+impl<'a, L: Lower> Visit<'a> for HeldBy<'_, '_, L> {
+    fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
+        self.found(Jsx::Element(element));
+        walk::walk_jsx_element(self, element);
+    }
+    fn visit_jsx_fragment(&mut self, fragment: &JSXFragment<'a>) {
+        self.found(Jsx::Fragment(fragment));
+        walk::walk_jsx_fragment(self, fragment);
     }
 }
