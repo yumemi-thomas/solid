@@ -30,38 +30,38 @@ suites, and the step says so.
 
 ## Summary
 
-| # | Quirk | Risk | Clears refusal |
-| --- | --- | --- | --- |
-| 1 | TSRX without a source map: every span zeroed (issue 10) | low | `TSRX without a source map` |
-| 2 | TSRX built-in shadowing keyed by span start (issue 09) | low | `TSRX built-in shadowed at offset 0` |
-| 3 | SSR hoisted props keyed by span start | low | `SSR hoisted props of components sharing a span start` |
-| 4 | Fragment array spans (maps only) | very low | |
-| 5 | The last error recorded wins | low | |
-| 6 | `this` in a fragment class arrow (issue 07) | low | `this in a fragment class arrow` |
-| 7 | Captures legacy places late, or reads as bindings | low | 3 `this` reasons |
-| 8 | A claimed DOM marker handed to the next node | low | `DOM marker never declared` |
-| 9 | A nested SSR ref dropped | low | `SSR nested ref dropped` |
-| 10 | `hoistProps` reading the module's `Array`/`undefined` | low | 2 hoisting reasons |
-| 11 | Built-in shadowing: type-only imports, enums, namespaces | low | `built-in the transform may see as shadowed` |
-| 12 | `<option>` with several values | low | `option with several values` |
-| 13 | Module declarations outside the module top | low | `module declaration outside the module top` |
-| 14 | Optional member refs | low | `optional member ref` |
-| 15 | SSR one dynamic child without a memo helper | low | `SSR one child without a memo` |
-| 16 | SSR statement temps taken by a later function (issue 08) | medium-low | 2 SSR setup reasons |
-| 17 | Universal names a `_ref$` for a ref it drops | low | |
-| 18 | `_$name2` for the universal renderer's helpers in dynamic mode | low | |
-| 19 | Dynamic mode's DOM half: no dev checks, no source names | low | `dynamic option` |
-| 20 | Refresh: labels taken as names, a generated first statement as a render call | low | |
-| 21 | SSR turns every class arrow expression body into a block | medium-low | |
-| 22 | SSR `_ref$` temps nothing reads | medium | |
-| 23 | Static values by walk timing and mode | medium | `binding the transform may not see` |
-| 24 | Refresh signatures hashed from a Babel-compatible printer | medium | |
-| 25 | Babel's `filterChildren` count of whitespace text | high (hydration) | |
-| 26 | Numbering and template order in legacy's lowering order, and `shape.rs` mirroring `build.rs` | high (volume) | class D (`cutover.md` §6.4) |
-| 27 | SSR props-builder duplication | perf only | |
-| 28 | TSRX scanned, projected and parsed twice | low (error text) | |
+| # | Quirk | Risk | Clears refusal | Status |
+| --- | --- | --- | --- | --- |
+| 1 | TSRX without a source map: every span zeroed (issue 10) | low | `TSRX without a source map` | done, batch 1 (fc8d6cbaa) |
+| 2 | TSRX built-in shadowing keyed by span start (issue 09) | low | `TSRX built-in shadowed at offset 0` | done, batch 1 (da0915faa) |
+| 3 | SSR hoisted props keyed by span start | low | `SSR hoisted props of components sharing a span start` | open |
+| 4 | Fragment array spans (maps only) | very low | | open |
+| 5 | The last error recorded wins | low | | done, batch 1 (f642c5595): first error only |
+| 6 | `this` in a fragment class arrow (issue 07) | low | `this in a fragment class arrow` | done, batch 1 (3661e3c26) |
+| 7 | Captures legacy places late, or reads as bindings | low | 3 `this` reasons | open |
+| 8 | A claimed DOM marker handed to the next node | low | `DOM marker never declared` | open |
+| 9 | A nested SSR ref dropped | low | `SSR nested ref dropped` | open |
+| 10 | `hoistProps` reading the module's `Array`/`undefined` | low | 2 hoisting reasons | open |
+| 11 | Built-in shadowing: type-only imports, enums, namespaces | low | `built-in the transform may see as shadowed` | open |
+| 12 | `<option>` with several values | low | `option with several values` | open |
+| 13 | Module declarations outside the module top | low | `module declaration outside the module top` | needs a public-API decision (new diagnostic code) |
+| 14 | Optional member refs | low | `optional member ref` | needs a public-API decision (new diagnostic code) |
+| 15 | SSR one dynamic child without a memo helper | low | `SSR one child without a memo` | open |
+| 16 | SSR statement temps taken by a later function (issue 08) | medium-low | 2 SSR setup reasons | done, batch 1 (ce3b8bf44) |
+| 17 | Universal names a `_ref$` for a ref it drops | low | | open |
+| 18 | `_$name2` for the universal renderer's helpers in dynamic mode | low | | done, batch 1 (6b54c62f7): fixed name rule |
+| 19 | Dynamic mode's DOM half: no dev checks, no source names | low | `dynamic option` | open |
+| 20 | Refresh: labels taken as names, a generated first statement as a render call | low | | open |
+| 21 | SSR turns every class arrow expression body into a block | medium-low | | open |
+| 22 | SSR `_ref$` temps nothing reads | medium | | needs a decision (refs stop running on the server) |
+| 23 | Static values by walk timing and mode | medium | `binding the transform may not see` | open |
+| 24 | Refresh signatures hashed from a Babel-compatible printer | medium | | open |
+| 25 | Babel's `filterChildren` count of whitespace text | high (hydration) | | open |
+| 26 | Numbering and template order in legacy's lowering order, and `shape.rs` mirroring `build.rs` | high (volume) | class D (`cutover.md` §6.4) | open |
+| 27 | SSR props-builder duplication | perf only | | open |
+| 28 | TSRX scanned, projected and parsed twice | low (error text) | | open |
 
-28 quirks.
+28 quirks. Batch 1 (`simplification-batch-1.md`) landed six of them.
 
 ## Steps
 
