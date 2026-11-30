@@ -15,6 +15,8 @@ const ITERATIONS: u64 = 2_000;
 const KNOWN: &[(u64, &str)] = &[
     // Step 5: the first of several compile errors is reported, not the last.
     (603, "5eed-603-first-error.tsx"),
+    // Step 16: an SSR statement root's temps are declared before its statement.
+    (706, "5eed-706-ssr-temps.tsx"),
 ];
 
 #[test]

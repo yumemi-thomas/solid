@@ -4,10 +4,7 @@
 
 use oxc_span::{SPAN, Span};
 use solid_kernel::{Diagnostic, Imports, Names};
-use solid_plan::{
-    AttrSlot, Element, Hole, Insert, InsertKind, Placement, PlanExpr, PlanNode, RootSite,
-    Unsupported,
-};
+use solid_plan::{AttrSlot, Element, Hole, Insert, InsertKind, PlanExpr, PlanNode, Unsupported};
 
 use crate::template::Parts;
 use crate::{
@@ -32,8 +29,6 @@ pub(crate) struct Lowering<'e, 'o, 'n, 't, 'p> {
     post: Vec<Temp<'p>>,
     /// The temps a group may take: attribute thunks.
     groupable: Vec<String>,
-    /// A value written in place holds a function with a statement body.
-    pub(crate) inline_function: bool,
 }
 
 /// The select an element sits in, in the same template: a bound one's state (`_s$`, from
@@ -76,7 +71,6 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             temps: Vec::new(),
             post: Vec::new(),
             groupable: Vec::new(),
-            inline_function: false,
         }
     }
 
@@ -148,48 +142,6 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         }
     }
 
-    /// Lays out a template root at `site`, its temps declared before its statement when
-    /// `placement` hoists them.
-    pub(crate) fn root(
-        self,
-        element: &'p Element,
-        site: RootSite,
-        placement: Placement,
-    ) -> Result<TemplateLayout<'p>, Refusal> {
-        if placement != Placement::Hoisted {
-            return self.template(element);
-        }
-        // Legacy places a statement's setup when the statement is done, and the first function
-        // body its walk enters before (a later declarator's, one in a value written in place,
-        // or one in the output of another root of the statement) takes it instead, declaring
-        // the temps where the root cannot read them. A `return` (in source or in a generated
-        // function) holds no other root.
-        let (function_follows, jsx_beside, elements_beside) = match site {
-            RootSite::VarInit {
-                function_follows,
-                jsx_beside,
-                elements_beside,
-                ..
-            } => (function_follows, jsx_beside, elements_beside),
-            RootSite::Return { .. }
-            | RootSite::Expression
-            | RootSite::ClassField { .. }
-            | RootSite::ArrowClassField { .. } => (false, false, false),
-        };
-        let mut inline_function = false;
-        let layout = self.template_with(element, true, false, &mut inline_function)?;
-        let setup = !layout.temps.is_empty();
-        if setup && (function_follows || inline_function) {
-            return Err(Unsupported::new(element.span, "SSR setup a function body takes").into());
-        }
-        // Another root of the statement: a component's or nested JSX's output, or a function
-        // this root writes in place, which takes a bare element's setup beside it.
-        if (setup && jsx_beside) || (inline_function && elements_beside) {
-            return Err(Unsupported::new(element.span, "SSR setup another root may take").into());
-        }
-        Ok(layout)
-    }
-
     /// A native element lowered in place (a component's, a fragment's or a spread element's
     /// child): a template whose temps are assigned before its value and declared bare in the
     /// scope around the root, or a spread element. `top_level` lays it out as a template of
@@ -207,28 +159,25 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 .spread_element(element, top_level)
                 .map(NodeLayout::Spread);
         }
-        let layout = self
-            .fresh()
-            .template_with(element, top_level, as_written, &mut false)?;
+        let layout = self.fresh().template_with(element, top_level, as_written)?;
         self.bare
             .extend(layout.temps.iter().map(|temp| temp.name.clone()));
         Ok(NodeLayout::Template(layout))
     }
 
-    fn template(self, element: &'p Element) -> Result<TemplateLayout<'p>, Refusal> {
-        self.template_with(element, true, false, &mut false)
+    /// Lays out a template root. Where the traversal hoists its setup, its temps are one `var`
+    /// before its statement (legacy let a function body its walk entered first take them).
+    pub(crate) fn template(self, element: &'p Element) -> Result<TemplateLayout<'p>, Refusal> {
+        self.template_with(element, true, false)
     }
 
     /// Lays out a template: its markup and holes, the groups of its attribute thunks (in a
     /// template of its own), then `validate` on its markup, then its template's registration.
-    /// `inline_function` learns whether a value written in place holds a function with a
-    /// statement body.
     fn template_with(
         mut self,
         element: &'p Element,
         top_level: bool,
         as_written: bool,
-        inline_function: &mut bool,
     ) -> Result<TemplateLayout<'p>, Refusal> {
         let mut parts = Parts::open(&element.tag);
         // A hydratable template's key is its first temp, read right after its tag.
@@ -240,7 +189,6 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         if top_level {
             self.group();
         }
-        *inline_function = self.inline_function;
         if self.emitter.options.validate {
             self.validate(element, &parts)?;
         }

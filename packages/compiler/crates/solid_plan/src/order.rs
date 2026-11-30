@@ -376,7 +376,6 @@ pub fn traverse<L: Lower>(
         pending: None,
         captures: Vec::new(),
         class_method: false,
-        wrapped_statements: FxHashSet::default(),
         inline: 0,
         captured_tags: Vec::new(),
         error: None,
@@ -645,8 +644,6 @@ struct State<'p, L: Lower> {
     captures: Vec<(Pending, Option<CapturePlacement>)>,
     /// The next function is a class method's.
     class_method: bool,
-    /// SSR: the declarations a root's `this` capture arrow wraps a declarator of.
-    wrapped_statements: FxHashSet<NodeId>,
     /// How many inline walks ([`Inline`]) are under way.
     inline: u32,
     captured_tags: Vec<RootKey>,
@@ -882,32 +879,6 @@ impl<'p, L: Lower> State<'p, L> {
             && self.frames.is_empty()
             && !inline
             && matches!(placement, Placement::InPlace | Placement::Hoisted);
-        // SSR: the capture's arrow around a declarator's root at module level is a function body
-        // legacy's walk enters before the statement's setup is placed, which then takes the
-        // setup of the statement's other declarators, before or after it.
-        if self.mode == Mode::Ssr
-            && let crate::RootSite::VarInit { statement, .. } = self.plans.root(key).site
-        {
-            let stolen = if wrapped {
-                // An earlier declarator's capture arrow takes this root's setup too.
-                let after_wrapped = !self.wrapped_statements.insert(statement);
-                (after_wrapped && !shape.setup.is_empty())
-                    || self.plans.roots.iter().any(|(other, root)| {
-                        matches!(root.site, crate::RootSite::VarInit { statement: s, .. }
-                            if s == statement)
-                            && self
-                                .lowered
-                                .get(other)
-                                .is_some_and(|lowered| !lowered.setup.is_empty())
-                    })
-            } else {
-                !shape.setup.is_empty() && self.wrapped_statements.contains(&statement)
-            };
-            if stolen {
-                self.unsupported(span, "SSR setup a function body takes");
-                return None;
-            }
-        }
         match placement {
             Placement::ArrowBody => self.place(CapturePlacement::ArrowField(key)),
             Placement::InPlace | Placement::Hoisted if self.frames.is_empty() && !inline => {
@@ -1245,7 +1216,10 @@ impl<'p, L: Lower> State<'p, L> {
                     }
                 }
             }
-            self.deferred_statement(lower, statement, first);
+            // SSR's deferred walk goes over every declarator in source order, the ones split
+            // off before a setup included (the list's walk then finds them lowered).
+            let deferred = if self.mode == Mode::Ssr { 0 } else { first };
+            self.deferred_statement(lower, statement, deferred);
             self.after_statement(statement);
             list.push(Item::Statement(statement, first));
             return;

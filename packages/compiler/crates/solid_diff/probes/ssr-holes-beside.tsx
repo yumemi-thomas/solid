@@ -1,4 +1,4 @@
-// The same with a root lowered in place beside it: its thunk takes the setup. Refused.
+// The same with a root lowered in place beside it: its thunk took the setup, which now goes before the statement.
 declare const x: any, foo: any;
 declare function y(): any;
 export function beside() {

@@ -646,15 +646,11 @@ tag skeleton, under `<svg>`/`<math>` for a namespaced root, not for an `<html>` 
 content hole). The splicer repeats the SSR walk's own rewrites: every class property arrow's
 expression body becomes a block.
 
-Refused: a statement root's temps when a function body legacy's walk enters before they are
-placed takes them (a legacy bug: it declares them where the root cannot read them). That body is
-a later declarator's (`RootSite::VarInit::function_follows`), one this root writes in place
-(`Write::function_body`) or a root lowered in an attribute it writes in place (`Write::jsx`: a
-function in that root's output, or an arrow returning it), the `this` capture's arrow a later
-declarator's root wraps its value in at module level (checked by the traversal), or one in the
-output of another root of the statement: anything a
-component, a fragment or a root lowered in place beside it writes (`jsx_beside`), and a function
-a bare element beside it writes in place (`elements_beside`, checked by the root that writes it).
+A statement root's temps are one `var` before its statement, whatever function bodies the
+statement holds. (Legacy's walk lets the first function body it enters before the statement is
+done take them, declaring them where the root cannot read them: issue 08. The rebuild refused
+those modules until `simplification.md` step 16.) A root wrapped in its own `this` capture arrow
+at module level keeps its temps inside that arrow, where the capture is declared.
 Also refused: a nested template of one part with temps (a ref) where escaping may leave it,
 which legacy writes as its name and drops the temps; one dynamic component child wrapped without
 a memo helper, whose getter takes the body of any call with a function first argument; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module

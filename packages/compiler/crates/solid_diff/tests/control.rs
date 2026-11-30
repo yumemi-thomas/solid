@@ -68,7 +68,32 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             "dom-this-fragment-arrows-method.tsx",
         ]
         .contains(&input.filename.as_str());
-    tsrx_spans || tsrx_shadowing || first_error || fragment_arrow
+    // Step 16: an SSR statement root's temps are declared before its statement, not in a
+    // function body legacy's walk entered first.
+    let ssr_temps = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
+        && (input
+            .path
+            .ends_with("solid-primitives@94c849d5292a/packages/date/dev/lib.tsx")
+            || [
+                "dom-this-function-top-statement.tsx",
+                "ssr-attrs-runtime.tsx",
+                "ssr-components-statements.tsx",
+                "ssr-holes-beside.tsx",
+                "ssr-holes-stolen-setup-value.tsx",
+                "ssr-holes-stolen-setup.tsx",
+                "ssr-nested-stolen-setup.tsx",
+                "ssr-stolen-setup-attribute-arrow-hydratable.tsx",
+                "ssr-stolen-setup-attribute-arrow.tsx",
+                "ssr-stolen-setup-capture-declarator.tsx",
+                "ssr-stolen-setup-capture-later.tsx",
+                "ssr-stolen-setup-marked-attribute.tsx",
+                "ssr-this-capture-two-declarators.tsx",
+                "universal-declarators.tsx",
+                "universal-nested-inline.tsx",
+                "universal-this.tsx",
+            ]
+            .contains(&input.filename.as_str()));
+    tsrx_spans || tsrx_shadowing || first_error || fragment_arrow || ssr_temps
 }
 
 fn differences(mutant: Mutant) -> Vec<(String, &'static str)> {
@@ -892,22 +917,15 @@ fn rebuilt_ssr_transform_probes() {
             "{probe}"
         );
     }
+    // A statement root's temps are one `var` before its statement, whatever function bodies
+    // the statement holds (simplification step 16).
     for probe in [
         "ssr-holes-stolen-setup.tsx",
         "ssr-holes-stolen-setup-value.tsx",
+        "ssr-holes-beside.tsx",
+        "ssr-components-statements.tsx",
     ] {
-        assert_eq!(
-            coverage(probe),
-            Coverage::Fallback("SSR setup a function body takes"),
-            "{probe}"
-        );
-    }
-    for probe in ["ssr-holes-beside.tsx", "ssr-components-statements.tsx"] {
-        assert_eq!(
-            coverage(probe),
-            Coverage::Fallback("SSR setup another root may take"),
-            "{probe}"
-        );
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
     assert_eq!(coverage("ssr-fragments.tsx"), Coverage::Templates);
     // Props getters compile with `hoistProps` and without it.
@@ -948,7 +966,7 @@ fn rebuilt_ssr_transform_probes() {
         .unwrap();
     assert_eq!(
         rebuild_coverage(&hoist_off, input).unwrap(),
-        Coverage::Fallback("SSR setup a function body takes")
+        Coverage::Templates
     );
 }
 

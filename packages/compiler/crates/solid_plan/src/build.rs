@@ -190,33 +190,11 @@ impl Builder<'_, '_> {
                 Some(Expression::JSXFragment(fragment)) => fragment.node_id(),
                 _ => continue,
             };
-            let function_follows = declaration.declarations[index + 1..]
-                .iter()
-                .any(|later| holds_function_body(|find| find.visit_variable_declarator(later)));
-            let mut jsx_beside = false;
-            let mut elements_beside = false;
-            for (other, declarator) in declaration.declarations.iter().enumerate() {
-                if other == index {
-                    continue;
-                }
-                // A bare native element is a statement root of its own (the roots nested in it
-                // are its own); a component's output is the statement's.
-                if let Some(Expression::JSXElement(element)) = &declarator.init
-                    && !crate::component::is_component_tag(&element.opening_element.name)
-                {
-                    elements_beside = true;
-                } else {
-                    jsx_beside |= contains_jsx(|find| find.visit_variable_declarator(declarator));
-                }
-            }
             self.sites.insert(
                 node,
                 RootSite::VarInit {
                     statement: declaration.node_id(),
                     declarator: index,
-                    function_follows,
-                    jsx_beside,
-                    elements_beside,
                 },
             );
         }
@@ -1605,10 +1583,6 @@ impl Builder<'_, '_> {
             template: matches!(expression, Expression::TemplateLiteral(template)
                 if template.quasis.iter().all(|quasi| quasi.value.cooked
                     .is_none_or(|cooked| cooked.as_str().is_some()))),
-            // A statement body needs a brace.
-            function_body: may_contain(self.source, span, "{")
-                && holds_function_body(|find| find.visit_expression(expression)),
-            jsx: dynamic.has_jsx,
             called_function: is_called_function(expression),
             object,
             class_array,
@@ -1940,28 +1914,6 @@ fn string_value(value: Option<&JSXAttributeValue<'_>>) -> Option<String> {
         },
         JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_) => None,
     }
-}
-
-/// Whether a subtree holds a function whose body has statements (outside nested JSX, a root
-/// of its own).
-fn holds_function_body(visit: impl FnOnce(&mut FindFunctionBody)) -> bool {
-    let mut find = FindFunctionBody(false);
-    visit(&mut find);
-    find.0
-}
-
-struct FindFunctionBody(bool);
-
-impl<'a> Visit<'a> for FindFunctionBody {
-    fn visit_function_body(&mut self, body: &FunctionBody<'a>) {
-        if body.statements.is_empty() {
-            oxc_ast_visit::walk::walk_function_body(self, body);
-        } else {
-            self.0 = true;
-        }
-    }
-    fn visit_jsx_element(&mut self, _: &JSXElement<'a>) {}
-    fn visit_jsx_fragment(&mut self, _: &JSXFragment<'a>) {}
 }
 
 /// Whether a subtree holds JSX.
