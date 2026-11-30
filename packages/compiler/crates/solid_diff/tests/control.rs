@@ -125,8 +125,19 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             "ssr-hoist-props-shadowed-undefined.tsx",
         ]
         .contains(&input.filename.as_str());
+    // Step 13: an `import` or `export` outside the module top is a compile error (legacy read
+    // the import's bindings as locals, and walked the export's declaration as a statement).
+    let module_declaration = task.name.starts_with("jsx/") || task.name.starts_with("vite/");
+    let module_declaration = module_declaration
+        && [
+            "dom-labeled-import.tsx",
+            "ssr-export-in-function.tsx",
+            "ssr-import-in-function-hoist-props.tsx",
+        ]
+        .contains(&input.filename.as_str());
     tsrx_spans
         || tsrx_shadowing
+        || module_declaration
         || first_error
         || fragment_arrow
         || ssr_temps
@@ -579,6 +590,14 @@ fn rebuilt_transform_falls_back_per_module() {
         coverage("dom-fragments-child-error.tsx"),
         Coverage::NoTemplates
     );
+    // An import or export outside the module top is a compile error.
+    for probe in [
+        "dom-labeled-import.tsx",
+        "ssr-export-in-function.tsx",
+        "ssr-import-in-function-hoist-props.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::NoTemplates, "{probe}");
+    }
     // A coverage pragma leads the children getter it guards.
     assert_eq!(coverage("dom-components-pragma.tsx"), Coverage::Components);
     // A string `fallback` keeps the component.
@@ -667,7 +686,10 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         let Ok(module) = solid_syntax::parse(&allocator, &document) else {
             continue;
         };
-        if solid_plan::precheck(&module, &options).is_ok() {
+        if !matches!(
+            solid_plan::precheck(&module, &options),
+            Err(solid_plan::Rejected::Unsupported(_))
+        ) {
             continue;
         }
         refused += 1;
@@ -702,7 +724,7 @@ fn precheck_refuses_only_what_the_builder_refuses() {
     eprintln!("precheck refused {refused}");
     // The floor falls as the builder learns what the precheck used to refuse; it only keeps
     // the check from passing on nothing.
-    assert!(refused > 2, "only {refused} refused");
+    assert!(refused >= 1, "only {refused} refused");
 }
 
 /// The DOM precheck only refuses what the DOM emitter refuses: every module it rejects either

@@ -32,7 +32,7 @@ pub use order::{
     Body, Capture, CapturePlacement, EmitOrder, Inline, Lower, Mode, Out, Placement, Shape, Step,
     Stmt, Stop, traverse,
 };
-pub use precheck::{Prechecked, precheck};
+pub use precheck::{MODULE_DECLARATION_POSITION, Prechecked, Rejected, precheck};
 
 /// Options that change what a root means (not how a mode prints it).
 #[derive(Clone, Debug, Default)]

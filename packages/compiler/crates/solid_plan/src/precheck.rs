@@ -4,14 +4,33 @@
 //! syntax alone ([`Prechecked`]). A module that holds one costs a parse and this walk, not an
 //! analysis.
 //!
-//! It only ever rejects what the builder rejects too (the builder checks everything again), so
-//! it changes no outcome, only how fast the refusal comes.
+//! It only ever refuses what the builder refuses too (the builder checks everything again), so
+//! a refusal changes no outcome, only how fast it comes. It also finds the one compile error
+//! that is a matter of syntax alone: an `import` or `export` outside the module top, which oxc
+//! parses but which is not JavaScript ([`MODULE_DECLARATION_POSITION`]). The builder never sees
+//! such a module.
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use solid_syntax::Module;
 
+use solid_kernel::Diagnostic;
+
 use crate::{PlanOptions, Unsupported};
+
+/// The code of the compile error for an `import` or `export` declaration in a block, a function
+/// body, a label's or a branch's body: anywhere but the program's list or a TypeScript module
+/// block's. Public surface.
+pub const MODULE_DECLARATION_POSITION: &str = "solid/module-declaration-position";
+
+/// Why the precheck stops a module.
+#[derive(Debug)]
+pub enum Rejected {
+    /// Something the rebuild does not implement (the builder refuses it too).
+    Unsupported(Unsupported),
+    /// A compile error.
+    Error(Diagnostic),
+}
 
 /// What the walk saw that an output mode may refuse on syntax alone.
 #[derive(Debug, Default)]
@@ -22,21 +41,27 @@ pub struct Prechecked {
     pub boolean_textarea: Option<oxc_span::Span>,
 }
 
-/// The first construct the builder will reject on syntax alone, or what the walk saw.
-pub fn precheck(
-    module: &Module<'_>,
-    _options: &PlanOptions<'_>,
-) -> Result<Prechecked, Unsupported> {
+/// The first misplaced module declaration, else the first construct the builder will refuse on
+/// syntax alone, else what the walk saw.
+pub fn precheck(module: &Module<'_>, _options: &PlanOptions<'_>) -> Result<Prechecked, Rejected> {
     let mut check = Precheck {
         lists: 0,
         module_block: false,
         module_item: false,
+        misplaced: None,
         found: None,
         seen: Prechecked::default(),
     };
     check.visit_program(&module.program);
+    if let Some(span) = check.misplaced {
+        return Err(Rejected::Error(Diagnostic::error(
+            MODULE_DECLARATION_POSITION,
+            span,
+            "import and export declarations are only allowed at the top level of a module",
+        )));
+    }
     match check.found {
-        Some(unsupported) => Err(unsupported),
+        Some(unsupported) => Err(Rejected::Unsupported(unsupported)),
         None => Ok(check.seen),
     }
 }
@@ -48,6 +73,9 @@ struct Precheck {
     module_block: bool,
     /// The next statement walked is an item of the program's or a module block's list.
     module_item: bool,
+    /// The first import or export outside the module top. The walk goes on through the
+    /// statements after a refusal, to find it.
+    misplaced: Option<oxc_span::Span>,
     found: Option<Unsupported>,
     seen: Prechecked,
 }
@@ -188,15 +216,12 @@ impl<'a> Visit<'a> for Precheck {
     }
 
     fn visit_statement(&mut self, statement: &Statement<'a>) {
-        // An import or export anywhere else (another list, a label's or a branch's body) is
-        // refused.
+        // An import or export anywhere else (another list, a label's or a branch's body) is a
+        // compile error.
         if !std::mem::take(&mut self.module_item) && statement.is_module_declaration() {
-            self.fail(
-                oxc_span::GetSpan::span(statement),
-                "module declaration outside the module top",
-            );
+            self.misplaced = Some(oxc_span::GetSpan::span(statement));
         }
-        if self.found.is_none() {
+        if self.misplaced.is_none() {
             oxc_ast_visit::walk::walk_statement(self, statement);
         }
     }

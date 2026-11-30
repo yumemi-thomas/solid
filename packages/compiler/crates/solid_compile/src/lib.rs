@@ -527,10 +527,14 @@ pub fn transform_module<'a>(
             Generate::Dom(_) | Generate::Ssr(_) | Generate::Universal(_) => None,
         },
     };
-    // Refuse before analysis what the plan would refuse on syntax alone.
+    // Refuse before analysis what the plan would refuse on syntax alone, and fail on what is
+    // not JavaScript.
     let prechecked = match solid_plan::precheck(&module, &plan_options) {
         Ok(prechecked) => prechecked,
-        Err(unsupported) => return Ok(Transformed::Unsupported(unsupported)),
+        Err(solid_plan::Rejected::Unsupported(unsupported)) => {
+            return Ok(Transformed::Unsupported(unsupported));
+        }
+        Err(solid_plan::Rejected::Error(error)) => return Err(error),
     };
     if let Generate::Dom(_) = &options.generate
         && let Err(unsupported) = solid_emit_dom::precheck(&prechecked)

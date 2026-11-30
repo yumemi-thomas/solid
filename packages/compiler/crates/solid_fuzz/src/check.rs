@@ -155,7 +155,20 @@ fn check_counted(
 /// - Step 4: the DOM spans a fragment's array like the fragment, not like its first child. Only
 ///   the map moves: a map difference in `jsx/dom/source-map` or `vite/client-dev` whose code
 ///   agrees.
+/// - Step 13: an `import` or `export` outside the module top is a compile error, so every field
+///   of a task whose error is that one moves (mutation moves import lines into functions).
 fn unintended(differences: Vec<Difference>) -> Vec<Difference> {
+    const MISPLACED: &str =
+        "import and export declarations are only allowed at the top level of a module";
+    let misplaced: Vec<String> = differences
+        .iter()
+        .filter(|difference| difference.field == "error" && difference.actual.contains(MISPLACED))
+        .map(|difference| difference.task.clone())
+        .collect();
+    let differences: Vec<Difference> = differences
+        .into_iter()
+        .filter(|difference| !misplaced.contains(&difference.task))
+        .collect();
     let renamed = |difference: &Difference| {
         difference.task.starts_with("jsx/dynamic")
             && difference.field == "code"
