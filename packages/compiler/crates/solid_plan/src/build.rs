@@ -1488,20 +1488,6 @@ impl Builder<'_, '_> {
         {
             return Err(Unsupported::new(span, "folded object handler"));
         }
-        // Legacy's pre-pass makes a bare `this` the `_self$` identifier, which a ref or handler
-        // reads as a binding.
-        let bare_this = |value: &Expression<'_>| {
-            matches!(value.get_inner_expression(), Expression::ThisExpression(_))
-        };
-        if (name == "ref" || is_event_name(&name))
-            && (bare_this(expression)
-                || matches!(expression, Expression::ArrayExpression(array)
-                if array.elements.iter().any(|element| {
-                    element.as_expression().is_some_and(bare_this)
-                })))
-        {
-            return Err(Unsupported::new(span, "this as a ref or handler"));
-        }
         if name == "ref" {
             let kind = self.ref_kind(expression)?;
             // An assignable target is read twice (its value, then the assignment); a ref that is
@@ -1781,6 +1767,7 @@ impl Builder<'_, '_> {
             Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_) => {
                 return Err(Unsupported::new(expression.span(), "optional member ref"));
             }
+            // `this` among them: it cannot be assigned, and is applied when it is callable.
             _ => RefKind::Other,
         })
     }

@@ -93,7 +93,11 @@ fn intended_change(task: &Task, input: &Input) -> bool {
                 "universal-this.tsx",
             ]
             .contains(&input.filename.as_str()));
-    tsrx_spans || tsrx_shadowing || first_error || fragment_arrow || ssr_temps
+    // Step 7: a bare `this` as a ref or handler is the captured value, a callable ref (legacy
+    // read its `_self$` as an assignable binding, and assigned the `const`).
+    let this_ref =
+        ["dom-this-ref.tsx", "dom-this-ref-forms.tsx"].contains(&input.filename.as_str());
+    tsrx_spans || tsrx_shadowing || first_error || fragment_arrow || ssr_temps || this_ref
 }
 
 /// Step 4: legacy's DOM spans a fragment's array like its first child, the rebuild like the
@@ -507,6 +511,8 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-attrs-object-nested-fold.tsx",
         "dom-attrs-spreads.tsx",
         "dom-this.tsx",
+        "dom-this-ref.tsx",
+        "dom-this-ref-forms.tsx",
         "dom-small-forms.tsx",
         "dom-components-children.tsx",
         "dom-components-in-elements.tsx",
@@ -584,7 +590,6 @@ fn rebuilt_transform_falls_back_per_module() {
         ("dom-attrs-object-jsx.tsx", "JSX in an object attribute"),
         ("dom-attrs-object-handler-fold.tsx", "folded object handler"),
         ("dom-attrs-object-method.tsx", "object method attribute"),
-        ("dom-this-ref.tsx", "this as a ref or handler"),
         (
             "dom-this-computed-key.tsx",
             "function in a computed method key",
