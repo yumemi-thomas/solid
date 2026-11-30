@@ -4,6 +4,7 @@
 use oxc_span::{SPAN, Span};
 use solid_kernel::Diagnostic;
 use solid_plan::{Element, Hole, Inline, Insert, InsertKind, PlanNode, Unsupported};
+use solid_semantic::static_value::StaticValue;
 
 use crate::html::*;
 use crate::{
@@ -639,8 +640,9 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
             return self.hydration_marker(element, element_id, node_index, template);
         }
         if per_slot {
-            // A node inside the run (a folded value the run inserts) is a hole, not a template
-            // node: only the node after the run can declare a claimed walk.
+            // A node inside the run (an empty value folded through a binding, which the run
+            // inserts) is a hole, not a template node: only the node after the run can declare a
+            // claimed walk.
             if !self.boxed_by_text(children, index)
                 && index + 1 >= following
                 && let Some(name) = self.claim_following_walk(children, index + 1)
@@ -922,11 +924,18 @@ fn find_last_element(children: &[PlanNode], hydratable: bool) -> Option<usize> {
 }
 
 /// The end of the run of adjacent holes starting at `start`: written next to each other, none a
-/// literal.
+/// literal or a value that folds to text. A value that folds to text through a binding
+/// (`` {` ${unit}`} `` with a `const unit`) is a text node of the template like a literal, as in
+/// Babel, and the holes before it take it as their marker. An empty one folded through a binding
+/// stays in the run and is inserted (the run claims no node inside it as a marker).
 fn run_end(children: &[PlanNode], start: usize) -> usize {
     let mut index = start + 1;
     while let Some(PlanNode::Insert(insert)) = children.get(index) {
-        if insert.spread || insert.literal || !insert.follows_expression {
+        let text = insert
+            .folded
+            .as_ref()
+            .is_some_and(|value| !matches!(value, StaticValue::String(text) if text.is_empty()));
+        if insert.spread || insert.literal || text || !insert.follows_expression {
             break;
         }
         index += 1;

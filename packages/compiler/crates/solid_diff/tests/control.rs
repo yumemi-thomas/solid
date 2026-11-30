@@ -136,6 +136,18 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         "print-parenthesized-operands.tsx",
     ]
     .contains(&input.filename.as_str());
+    // Batch 3, step 3: a value that folds to text through a binding is template text and ends a
+    // run of holes (legacy inserted it as a hole with no marker, out of source order).
+    let folded_text = (task.name.starts_with("jsx/dom")
+        || task.name.starts_with("jsx/dynamic")
+        || task.name == "vite/client-dev")
+        && [
+            "dom-child-order-folded.tsx",
+            "dom-holes-values.tsx",
+            "dom-marker-claim-component.tsx",
+            "dom-static-child-marker-reused.tsx",
+        ]
+        .contains(&input.filename.as_str());
     tsrx_spans
         || tsrx_shadowing
         || first_error
@@ -147,6 +159,7 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         || generated_globals
         || dashed_prop
         || fuzz_defects
+        || folded_text
 }
 
 /// Step 4: legacy's DOM spans a fragment's array like its first child, the rebuild like the
