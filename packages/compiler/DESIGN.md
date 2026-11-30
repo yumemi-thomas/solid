@@ -938,8 +938,10 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
    which legacy and the rebuild both call. It refuses TSRX without source maps (legacy clears
    every span then), a built-in tag at offset 0
    when the module binds that name (legacy keys shadowing by span start, so one shadowed
-   generated tag shadows them all), and SSR hoisted props of components that share a span
-   start (legacy keys props sites by it).
+   generated tag shadows them all). SSR `hoistProps` finds each props object's site by the
+   object itself, since generated components share offset 0; it refuses only an object legacy
+   would consider (spanned where a component starts) that is not a props object the output
+   wrote, at a start two different components share.
 7. **Simplification.** Byte-identical replacement carries legacy's quirks over on purpose; each
    one lives in a named place so it can be removed afterwards. One quirk per change: choose the
    simpler behavior, accept its output change in its own ledger commit, delete the code that

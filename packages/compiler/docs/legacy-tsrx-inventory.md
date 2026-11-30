@@ -641,6 +641,14 @@ templates in the DOM and dynamic map tasks (58 universal), 43 in the two SSR map
 `hoistProps`, 56 with it off; refused are the two shadowing probes, and in the SSR hoisting
 tasks 13 inputs for components sharing a span start (`tsrx-style-control` among them).
 
+Then (`rebuild-12-converge`) the guard was made exact: the SSR registry keys each component's
+site by the props objects it wrote (their arena address), not by span start, so components at
+offset 0 keep their own roots and setup refs. Legacy plans each object by its own span, so it
+never mixed them; the mixing was the rebuild's. The span-start set stays as legacy's candidate
+set, and an unregistered candidate with a getter at a start two different components share is
+refused. The 13 inputs compile, byte-identical: 56 inputs with templates in all six map tasks
+but universal (58); refused are only the two shadowing probes (legacy's bug, issue draft 09).
+
 **S7: typecheck projection moved; then universal and dynamic.** After step 5 ports universal and
 dynamic, the TSRX inputs follow automatically, because the tree is mode-neutral. This unlocks
 `tsrx-projection` (38 inputs), then `jsx/universal`, `jsx/dynamic` and `universal/source-map`.

@@ -139,15 +139,6 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
     debug_assert_eq!(splicer.spliced, plans.roots.len(), "every root is spliced");
     let program_vars = splicer.program_vars();
     drop(splicer);
-    // Legacy finds a component's props objects by span start; generated TSRX components share
-    // offset 0, and legacy mixes their temps and captures.
-    if registry.has_getters() && registry.shares_a_start() {
-        cx.unsupported = Some(solid_plan::Unsupported::new(
-            Default::default(),
-            "SSR hoisted props of components sharing a span start",
-        ));
-        return;
-    }
 
     // `hoistProps` reads the spliced output: what each getter closes over, in its order.
     let shapes = if registry.has_getters() {
@@ -163,7 +154,17 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
             commented,
             dev: options.dev,
         };
-        hoist::hoist_props(&cx.ast, &mut module.program, &registry, &hoist_cx)
+        let Some(shapes) = hoist::hoist_props(&cx.ast, &mut module.program, &registry, &hoist_cx)
+        else {
+            // Legacy finds props objects by span start; generated TSRX components share
+            // offset 0, and an object there that is not a component's props has no single site.
+            cx.unsupported = Some(solid_plan::Unsupported::new(
+                Default::default(),
+                "SSR hoisted props of an unregistered object at a shared span start",
+            ));
+            return;
+        };
+        shapes
     } else {
         Vec::new()
     };

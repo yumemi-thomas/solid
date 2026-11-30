@@ -48,14 +48,18 @@ const RECEIVER_MESSAGE: &str = "A props getter was read on an object that is not
 /// read by [`hoist_props`].
 #[derive(Default)]
 pub struct Registry<'a> {
-    /// The components built, by their element's span start: legacy finds a component's props
-    /// objects by it (every object it writes is spanned like the element).
-    sites: FxHashMap<u32, Site<'a>>,
+    /// The components built, by each props object they wrote (its arena address, which splicing
+    /// keeps): generated TSRX components share a span start, and each keeps its own root.
+    sites: FxHashMap<usize, Site<'a>>,
+    /// The components built, by their element's span start: legacy takes any object spanned
+    /// there for a candidate (every object it writes is spanned like the element), so this is
+    /// the candidate set, and the site of a candidate the output did not write as props.
+    starts: FxHashMap<u32, Site<'a>>,
+    /// The starts that two components built differently share: an unregistered candidate there
+    /// has no single site.
+    shared: FxHashSet<u32>,
     /// Whether a component wrote a getter: only then is there a props object to rewrite.
     getters: bool,
-    /// Whether two components built differently share a span start (generated TSRX components
-    /// sit at 0): legacy cannot tell their props objects apart.
-    shared: bool,
     /// The temps declared bare, by name (generated names are unique in the module).
     temps: FxHashMap<&'a str, BareTemp>,
     /// Each `_self$`, and the source node its `const _self$ = this;` goes in (`None` for a
@@ -72,10 +76,25 @@ pub struct Registry<'a> {
 }
 
 /// A component built: the root it was built with, and the refs called before it.
+#[derive(Clone, PartialEq)]
 struct Site<'a> {
     root: usize,
     /// The `_ref$` of each ref called in the component's setup, which its ref method reads.
     call_refs: Vec<&'a str>,
+}
+
+/// What a candidate's site is.
+enum Lookup<'r, 'a> {
+    Site(&'r Site<'a>),
+    /// Not spanned where a component starts.
+    NotACandidate,
+    /// Not a props object the output wrote, at a start two different components share.
+    Ambiguous,
+}
+
+/// An object literal's identity: where the arena holds it.
+fn address(literal: &ObjectExpression<'_>) -> usize {
+    std::ptr::from_ref(literal).addr()
 }
 
 /// A temp declared bare: the root it belongs to, and where its declaration ends up.
@@ -98,14 +117,43 @@ pub enum Home {
 
 impl<'a> Registry<'a> {
     /// A component built with the root lowered `root`-th, `call_refs` its setup's refs, its props
-    /// with a getter or not.
-    pub(crate) fn site(&mut self, span: Span, root: usize, call_refs: Vec<&'a str>, getter: bool) {
+    /// with a getter or not, and `objects` what its props are made of (the object literals
+    /// spanned like the element are its props objects).
+    pub(crate) fn site(
+        &mut self,
+        span: Span,
+        root: usize,
+        call_refs: Vec<&'a str>,
+        getter: bool,
+        objects: &[Expression<'a>],
+    ) {
         self.getters |= getter;
         let site = Site { root, call_refs };
-        if let Some(other) = self.sites.get(&span.start) {
-            self.shared |= other.root != site.root || other.call_refs != site.call_refs;
+        for object in objects {
+            if let Expression::ObjectExpression(literal) = object
+                && literal.span.start == span.start
+            {
+                self.sites.insert(address(literal), site.clone());
+            }
         }
-        self.sites.insert(span.start, site);
+        if let Some(other) = self.starts.get(&span.start)
+            && *other != site
+        {
+            self.shared.insert(span.start);
+        }
+        self.starts.insert(span.start, site);
+    }
+
+    /// The site of a candidate: its own, or its start's when that start has one.
+    fn site_of(&self, literal: &ObjectExpression<'a>) -> Lookup<'_, 'a> {
+        if let Some(site) = self.sites.get(&address(literal)) {
+            return Lookup::Site(site);
+        }
+        match self.starts.get(&literal.span.start) {
+            None => Lookup::NotACandidate,
+            Some(_) if self.shared.contains(&literal.span.start) => Lookup::Ambiguous,
+            Some(site) => Lookup::Site(site),
+        }
     }
 
     /// A temp of the root lowered `root`-th, declared bare at `home`.
@@ -144,11 +192,6 @@ impl<'a> Registry<'a> {
     pub fn has_getters(&self) -> bool {
         self.getters
     }
-
-    /// Whether two components built differently share a span start.
-    pub fn shares_a_start(&self) -> bool {
-        self.shared
-    }
 }
 
 /// What the pass reads beside the program and the registry.
@@ -163,13 +206,14 @@ pub struct Context<'c> {
 
 /// Rewrites every props object to hoist, in legacy's order, and returns the module-level shapes
 /// for the prelude: `var _m$ = Symbol(), …;`, then each site's descriptors, constructor and
-/// prototype.
+/// prototype. `None` when legacy would plan an object whose site is unknown here (not a props
+/// object the output wrote, at a span start two different components share).
 pub fn hoist_props<'a>(
     ast: &AstBuilder<'a>,
     program: &mut Program<'a>,
     registry: &Registry<'a>,
     cx: &Context<'_>,
-) -> Vec<Statement<'a>> {
+) -> Option<Vec<Statement<'a>>> {
     let scoping = cx.scoping;
     let generated_writes = registry
         .generated_writes
@@ -197,8 +241,12 @@ pub fn hoist_props<'a>(
         symbols: Vec::new(),
         hoisted: Vec::new(),
         removed: FxHashSet::default(),
+        ambiguous: false,
     };
     hoister.visit_program(program);
+    if hoister.ambiguous {
+        return None;
+    }
     if !hoister.removed.is_empty() {
         TempCleanup {
             removed: &hoister.removed,
@@ -224,7 +272,7 @@ pub fn hoist_props<'a>(
         out.push(var_statement(ast, declarators));
     }
     out.extend(hoister.hoisted);
-    out
+    Some(out)
 }
 
 /// Where a binding the walk entered is declared: legacy reads the declaring node's span, except
@@ -259,6 +307,8 @@ struct Hoister<'r, 'a> {
     hoisted: Vec<Statement<'a>>,
     /// The bare temps that moved into a getter: their declarations go.
     removed: FxHashSet<&'a str>,
+    /// Whether a candidate with a getter had no single site.
+    ambiguous: bool,
 }
 
 /// What a props object's member is.
@@ -307,8 +357,16 @@ impl<'a> VisitMut<'a> for Hoister<'_, 'a> {
         if self.depth == 0 {
             return;
         }
-        let Some(site) = self.registry.sites.get(&literal.span.start) else {
-            return;
+        let site = match self.registry.site_of(literal) {
+            Lookup::Site(site) => site,
+            Lookup::NotACandidate => return,
+            Lookup::Ambiguous => {
+                // Legacy plans it; which root's temps it moves is unknown here.
+                self.ambiguous |= literal.properties.iter().any(|property| {
+                    matches!(property, ObjectPropertyKind::ObjectProperty(p) if p.kind == PropertyKind::Get)
+                });
+                return;
+            }
         };
         let plan = self.plan_site(literal, site);
         #[cfg(feature = "trace")]
