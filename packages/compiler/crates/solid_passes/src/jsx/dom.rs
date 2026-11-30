@@ -58,6 +58,7 @@ pub(super) fn splice<'a>(
         }
     };
 
+    super::anchor_coverage_pragmas(module, plans);
     let memo = options.memo_wrapper.map(|memo| format!("_${memo}"));
     let mut splicer = Splicer {
         ast: &cx.ast,

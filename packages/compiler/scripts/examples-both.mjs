@@ -1,6 +1,7 @@
-// Builds the repository's examples with the rebuilt `transform` checked against legacy
-// (SOLID_COMPILER_PIPELINE=both) and prints, per example, how many modules the rebuild compiled
-// and how many fell back (SOLID_COMPILER_STATS). Needs a built binding (`pnpm run build`) and
+// Builds the repository's examples with the default `transform` (SOLID_COMPILER_PIPELINE=new:
+// the rebuild, legacy for the modules it refuses) and prints, per example, how many modules the
+// rebuild compiled and how many fell back (SOLID_COMPILER_STATS). `--pipeline both` still checks
+// each module against legacy, until the first intended output change makes it fail. Needs a built binding (`pnpm run build`) and
 // the workspace packages built (`pnpm build` at the root). The examples' builds write their
 // usual (git-ignored) `dist/` directories.
 //
@@ -15,7 +16,7 @@ import { fileURLToPath } from "url";
 const examples = fileURLToPath(new URL("../../../examples/", import.meta.url));
 const args = process.argv.slice(2);
 const pipelineAt = args.indexOf("--pipeline");
-const pipeline = pipelineAt === -1 ? "both" : args[pipelineAt + 1];
+const pipeline = pipelineAt === -1 ? "new" : args[pipelineAt + 1];
 const picked = args.filter((arg, index) => index !== pipelineAt && index !== pipelineAt + 1);
 
 // The builds each example's package.json declares; `rendering` has one per render mode.

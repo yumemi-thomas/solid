@@ -100,7 +100,11 @@ fn run(source: &str, path: &str, run: Run<'_>) -> Result<Output, Diagnostic> {
             css: None,
         });
     }
-    let printed = solid_kernel::print(&module.program, run.source_map.then_some(path));
+    let printed = solid_kernel::print(
+        &allocator,
+        &mut module.program,
+        run.source_map.then_some(path),
+    );
     Ok(Output {
         code: printed.code,
         map: printed.map,
@@ -454,7 +458,10 @@ pub fn transform_module<'a>(
     // Refuse before analysis what the plan would refuse on syntax alone.
     let prechecked = match solid_plan::precheck(&module, &plan_options) {
         Ok(prechecked) => prechecked,
-        Err(unsupported) => return Ok(Transformed::Unsupported(unsupported)),
+        Err(solid_plan::Rejected::Unsupported(unsupported)) => {
+            return Ok(Transformed::Unsupported(unsupported));
+        }
+        Err(solid_plan::Rejected::Error(error)) => return Err(error),
     };
     if let Generate::Dom(_) = &options.generate
         && let Err(unsupported) = solid_emit_dom::precheck(&prechecked)
@@ -502,7 +509,11 @@ pub fn transform_module<'a>(
     } else {
         "input.jsx"
     });
-    let printed = solid_kernel::print(&module.program, options.source_map.then_some(map_path));
+    let printed = solid_kernel::print(
+        allocator,
+        &mut module.program,
+        options.source_map.then_some(map_path),
+    );
     Ok(Transformed::Output(Output {
         code: printed.code,
         map: printed.map,

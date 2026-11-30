@@ -254,10 +254,13 @@ by a copy of the moved `when` (keeping the call's node id) before its nested roo
 A bare read of the parameter that is a component prop's whole value (not `ref` or `children`,
 not on a lowered `<Show>`) is written as legacy writes it, `() => { return when; }` spanned like
 the read: a static prop, as the identifier is, so nothing the plan decides changes.
-Refused: a `when` that folds or reads a binding static evaluation reaches, a marked `when` or
-body (legacy reads the marker before the body as the consequent's), a bare read of the parameter
-anywhere else, and a `u()` whose shape the plan reads unless `when`
-is a getter call too.
+A `u()` that is a component prop's whole value is a static prop or a getter as its copy
+classifies, whatever `when`'s shape. Refused: a `when` that folds, or reads a binding static
+evaluation could fold (a constant value or flag, an unbound name a module constant may answer)
+or one the callback declares again (its copies would fold, or read another binding, where the
+body is lowered); a marked `when` or body (legacy reads the marker before the body as the
+consequent's); a bare read of the parameter anywhere else; and a `u()` whose shape the plan
+reads unless `when` is a getter call too.
 
 ## The render plan
 
@@ -467,16 +470,26 @@ function's parameters outside it, an arrow called in place as parameters, an exp
 body made a block, a class field arrow's body), each scope's names in lowering order
 (`RootLayout::order`).
 
-Escaping (Babel's `escapeExpression`) is a rewrite of each hole's value as it is built, not a
-layout decision: it allocates no name and creates no function or statement, so nothing the
-traversal or the names depend on changes; it decides only whether `_$escape` is imported, which
-the builder requests as it wraps (imports print in a fixed rank order, so when a request comes
-does not matter). It leaves a native element as it is (Babel's `wontEscape`: the element is a
-root of its own, lowered later) and so a fragment of one native element; it records the elements
-it left, and a template of one part is built there as its name alone, `_tmpl$N`, with no `_$ssr`
-call. That answer is still the builder's, not the layout's: the template is registered either
-way, so only the `ssr` import depends on it, and the builder requests that import as it writes a
-call.
+Escaping (Babel's `escapeExpression`) is a rewrite of each hole's value as it is built, not a layout
+decision: it allocates no name and creates no function or statement, so nothing the traversal or the
+names depend on changes; it decides only whether `_$escape` is imported, which the builder requests
+as it wraps (imports print in a fixed rank order, so when a request comes does not matter). It
+leaves a native element as it is (Babel's `wontEscape`: the element is a root of its own, lowered
+later) and so a fragment of one native element; it records the elements it left, and a template of
+one part is built there as its name alone, `_tmpl$N`, with no `_$ssr` call, its temps (a ref's, a
+select value's) assigned in a sequence before the name (`simplification.md` step 9; legacy wrote
+the name before placing them, and dropped them with the roots in them). That
+answer is still the builder's, not the layout's: the template is registered either way, so only the
+`ssr` import depends on it, and the builder requests that import as it writes a call.
+
+Coverage pragmas (`{/* istanbul ignore next */}`, `{/* c8 ignore next */}`) are placed as legacy
+places them, by the same mechanism (`solid_plan::Coverage`, on syntax alone): each run of them
+before an element's first other child is re-attached to the run's first comment, and the
+`children` getter it guards (`Component::children_pragma`: the element's own, or that of the
+nested component the run sits just before when legacy's estimate says it writes a getter) takes
+that span, so codegen prints the run ahead of it. The JSX pass re-attaches the comments once the
+layout succeeds; a run no getter takes (a native element's, a lowered `<Show>`'s) prints nowhere,
+as in legacy.
 
 Nested roots (slice 4) are lowered where legacy's deferred walk meets them in the output. The
 emitter describes each root's output to the traversal (`shape.rs`, mirroring `build.rs` and
@@ -533,9 +546,10 @@ A textarea's default value (its `defaultValue`, else its `value`, not `null`) re
 children (Babel's `transformSpecialCaseAttributes` replacement, which the SSR special case
 returns): a string as the JSX text Babel makes of it (escaped, then trimmed as JSX text), a value
 known at compile time as static text (escaped unless raw), any other a hole that never takes
-`_$scope`. Its children are dropped with the roots in them; a bare or boolean value is refused. Legacy reads the replacement for the content and the markers (one
-child, never boxed) and the authored children for `has_children`, which the replacement makes
-true anyway; nothing else reads either, so no plan flag is involved.
+`_$scope`. Its children are dropped with the roots in them; a bare or boolean value is refused.
+Legacy reads the replacement for the content and the markers (one child, never boxed) and the
+authored children for `has_children`, which the replacement makes true anyway; nothing else reads
+either, so no plan flag is involved.
 
 Child properties (`innerHTML`, `textContent`, `innerText`, `children`) follow Babel's SSR
 `transformAttributes` on the planned attributes (deduplicated, so each is its last occurrence):
@@ -604,11 +618,13 @@ component's or a fragment's element), and a spread element in a template is a ho
 neither escaped nor boxed. Its source objects are props sites for `hoistProps`, like a
 component's. Escaping leaves it as it is (a native element), and it has no temps.
 
-The props object builders (`build_component.rs`) mirror `solid_emit_dom`'s rather than share a
-crate with it: a crate below both emitters would turn the DOM's small builders into cross-crate
-calls on its hot path (the workspace builds without LTO). Universal output, the third user,
-writes the DOM's text exactly, so it lives in `solid_emit_dom` and calls them there (see
-**Universal output**).
+The props object's leaf builders (keys, `name: value`, getters, the component ref method and its
+callable test) are one copy in `solid_props`, a crate below both emitters; each is `#[inline]`,
+so the DOM's hot path keeps them inlined without LTO (measured: no change, `simplification.md`
+step 27). Each emitter's `build_component.rs` keeps what differs: the walk over the layout, the
+callee (SSR keeps a tag's reference id), memo wrapping, and SSR's temps and hoisting. Universal
+output, the third user, writes the DOM's text exactly, so it lives in `solid_emit_dom` and calls
+them there (see **Universal output**).
 
 `hoistProps` (on by default; `hoist.rs`) turns each component props object with a getter, inside
 a function in the output, into a module-level constructor whose getters are shared and read what
@@ -651,15 +667,14 @@ statement holds. (Legacy's walk lets the first function body it enters before th
 done take them, declaring them where the root cannot read them: issue 08. The rebuild refused
 those modules until `simplification.md` step 16.) A root wrapped in its own `this` capture arrow
 at module level keeps its temps inside that arrow, where the capture is declared.
-Also refused: a nested template of one part with temps (a ref) where escaping may leave it,
-which legacy writes as its name and drops the temps; one dynamic component child wrapped without
-a memo helper, whose getter takes the body of any call with a function first argument; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
-with a binding named `Array`; a `children` object literal (`ChildrenAttribute::object`, whose
-confident values legacy folds in place). A hydratable `textContent` known to be `null` or
-`undefined` (`Write::nullish`) is the space Babel evaluates `value || " "` to. A lowered `<Show>`
-that is a root of its own is its wrapper fragment to the escaper (escaped), only one that is not
-stands for its consequent. A group member's arrow is unwrapped in the shape too
-(`Step::Unwrapped`), so the traversal meets its root as an expression, as legacy's walk does.
+Also refused: one dynamic component child wrapped without a memo helper, whose getter takes the
+body of any call with a function first argument; a `children` object literal
+(`ChildrenAttribute::object`, whose confident values legacy folds in place). A hydratable
+`textContent` known to be `null` or `undefined` (`Write::nullish`) is the space Babel evaluates
+`value || " "` to. A lowered `<Show>` that is a root of its own is its wrapper fragment to the
+escaper (escaped), only one that is not stands for its consequent. A group member's arrow is
+unwrapped in the shape too (`Step::Unwrapped`), so the traversal meets its root as an
+expression, as legacy's walk does.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
 import order and the delegated-event order follow the order legacy lowers roots in. Legacy gets
@@ -678,9 +693,11 @@ the expression holding it is moved into its parent's output. Errors are reported
 too. The shape is written next to the builder that writes the code (`emit_dom/shape.rs` and
 `build.rs`), and the two must agree; `solid-diff` and its nested-root probes check that they do.
 A root the walks never reach is one legacy never lowers when its parent's shape leaves out every
-source expression holding it (SSR's handlers and `prop:` values, with the JSX in them); one an
-expression in the shape still holds (an extra element of a `[handler, data]` array, or a root the
-walks miss) is refused as "JSX dropped from the output".
+source expression holding it (SSR's handlers and `prop:` values, with the JSX in them, and an
+extra element of a `[handler, data]` array: a part of an expression the shape writes, an element
+of it, holds only what that part holds, resolved on the parent's source JSX by the end check);
+one an expression in the shape still holds (a root the walks miss) is refused as "JSX dropped from
+the output".
 
 Neither walk, nor the splicers, finds a node by its span (as built, TSRX slice S1): a generated
 node may carry an empty one. The JSX classification pass records where each subtree that holds
@@ -716,34 +733,33 @@ over one of the root's expressions with the traversal's live state. `State` does
 emitter for that reason: every walk takes it as a parameter, so the emitter can hand itself back.
 The DOM and SSR ignore the hook.
 
-**Found by fuzzing** (`solid_fuzz`, refused or matched): a module declaration outside the
-program's or a TypeScript module block's body (not JavaScript, parsed anyway); a root whose
-value is another root as written (a fragment's or a `<Show>` body's one child, which legacy
-lowers in a later pass: every root in SSR, a synthesized root in the DOM); a DOM marker claimed
-for a node that does not declare it (legacy hands the name to whatever it walks next, in another
-root if need be: a claim taken by another node, left untaken, or any insert marker the finished
-root does not declare); an `<option>` with two `value` or `selected` attributes; in SSR, a
-module-level declaration where one declarator's root is wrapped in the `this` capture and
-another's has setup. Matched: the `this` capture's arrow around a root is a function legacy's
-deferred walk enters (the traversal walks the root's value inside it, a lowered `<Show>`'s body
-and fallback in the order that walk meets them); generated arrows (the dummy node) are never source callees in the
-SSR splicer; a `children` expression that stays an attribute (beside JSX children, or on a void
-element) counts for `detectExpressions`; the
-taken names leave out what lowering `<Show>` removes (a lowered callback's parameter and its
-`u()` reads); a lowered `<Show>`'s `when` identifiers get static values. In universal output: a condition's test
-holding an element is decided as lowered (the element is a call, so reactive; a fragment there is
-refused), and a root lowered inline, met again by the transform walk of a generated function
-around it, has its output walked by that walk too (legacy's walk goes through the lowered code
-and processes the getters in it), before what follows. Legacy's `detectExpressions` reads a `children` expression attribute
-promoted to the element's child as an attribute too (a folded one still names a walk). In SSR: a
-module-level declarator's root after another's `this` capture arrow loses its temps to that arrow
-(refused), the capture arrow that takes a module-level statement root's setup is walked by the
-deferred walk alone (each root met there lowered and its output walked at once, never processed
-as a statement list), an arrow called in place keeps its temps as parameters when its body
-becomes a block for a capture, and `hoistProps` reads the `undefined` a spread element's call writes as a binding of
-that name (refused when one exists). The refresh pass matches
-legacy's two quirks: a generated statement (spanned at 0) counts as a render call when one
-starts the module, and every label a jump names is taken.
+**Found by fuzzing** (`solid_fuzz`, refused or matched): a module declaration outside the program's
+or a TypeScript module block's body (not JavaScript, parsed anyway); a root whose value is another
+root as written (a fragment's or a `<Show>` body's one child, which legacy lowers in a later pass:
+every root in SSR, a synthesized root in the DOM); a DOM marker claimed for a node that does not
+declare it (legacy hands the name to whatever it walks next, in another root if need be: a claim
+taken by another node, left untaken, or any insert marker the finished root does not declare); an
+`<option>` with two `value` or `selected` attributes; in SSR, a module-level declaration where one
+declarator's root is wrapped in the `this` capture and another's has setup. Matched: the `this`
+capture's arrow around a root is a function legacy's deferred walk enters (the traversal walks the
+root's value inside it, a lowered `<Show>`'s body and fallback in the order that walk meets them);
+generated arrows (the dummy node) are never source callees in the SSR splicer; a `children`
+expression that stays an attribute (beside JSX children, or on a void element) counts for
+`detectExpressions`; the taken names leave out what lowering `<Show>` removes (a lowered callback's
+parameter and its `u()` reads); a lowered `<Show>`'s `when` identifiers get static values. In
+universal output: a condition's test holding an element is decided as lowered (the element is a
+call, so reactive; a fragment there is refused), and a root lowered inline, met again by the
+transform walk of a generated function around it, has its output walked by that walk too (legacy's
+walk goes through the lowered code and processes the getters in it), before what follows. Legacy's
+`detectExpressions` reads a `children` expression attribute promoted to the element's child as an
+attribute too (a folded one still names a walk). In SSR: a module-level declarator's root after
+another's `this` capture arrow loses its temps to that arrow (refused), the capture arrow that takes
+a module-level statement root's setup is walked by the deferred walk alone (each root met there
+lowered and its output walked at once, never processed as a statement list), an arrow called in
+place keeps its temps as parameters when its body becomes a block for a capture, and `hoistProps`
+reads the `undefined` a spread element's call writes as a binding of that name (refused when one
+exists). The refresh pass matches legacy's two quirks: a generated statement (spanned at 0) counts
+as a render call when one starts the module, and every label a jump names is taken.
 
 ## Universal output
 
@@ -783,8 +799,10 @@ call, a fragment its value (`[]`, its one child's value, or an array of them, wh
 legacy reads with no static marker; a dynamic child is a `memo` call, a thunk without a memo
 helper, `PlanOptions::memo_wrapper`; a child holding JSX,
 left raw for the deferred walk, is its source with tags when static, the `memo` call when dynamic).
-A fragment deeper in a branch, or a dynamic fragment child holding JSX without a memo helper, is
-refused. A `children` attribute is never a universal prop: without a spread the last one, and with
+A fragment deeper in a branch, under a condition, a logical expression, an array or a sequence,
+is its value read with no marker (its one child's marker included), beside the branch's tagless
+reads and any element in it; under anything else, and a dynamic fragment child holding JSX without
+a memo helper, it is refused. A `children` attribute is never a universal prop: without a spread the last one, and with
 one the last static one before the first spread, is the element's only child when it has no JSX
 children (no `textContent` reset, no void-element rule, strings decoded), and a spread's
 `hasChildren` reads the JSX children only.
@@ -926,10 +944,14 @@ of three times (a change in `solidjs/solid-vite-plugin`, after this lands).
 - **Rust fixtures** per crate: `crates/<crate>/tests/fixtures/<case>/input.tsx` and one
   `output.<mode>.js` per mode, run by a shared harness without Node.
 - **Corpus ledger**: the contract above.
-- **Differential harness** (`crates/solid_diff`): runs the legacy and the rebuilt exports over
-  every input (fixtures, this repository's Solid 2 code, the fetched corpus) and 54 tasks (each
-  mode, one variant per option, each pass, the Vite chain) and compares code, maps, CSS,
-  metadata and error messages byte for byte. `cargo run -p solid_diff --release`.
+- **Snapshot harness** (`crates/solid_diff`): runs the rebuilt exports over every input
+  (fixtures, this repository's Solid 2 code, the fetched corpus) and 84 tasks (each mode, one
+  variant per option, each pass, the Vite chain) and compares a hash of each field (code, maps,
+  CSS, metadata, error message) with a snapshot: `crates/solid_diff/snapshot.tsv` (committed,
+  the in-repo inputs) and `corpus/.cache/snapshot.tsv` (the corpus, recorded locally or as a CI
+  artifact). `cargo run -p solid_diff --release`; `-- --record` accepts an intended change.
+  While legacy is in the tree, `-- --legacy` compares the two compilers in-process, byte for
+  byte (`docs/legacy-removal.md`).
 - **Benchmarks**: `benches/compile.rs`, under CodSpeed in CI.
 - **Structure**: `tests/structure.rs` for crate dependencies and the `analyze` rule.
 

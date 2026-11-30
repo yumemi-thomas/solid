@@ -18,6 +18,7 @@ pub use solid_semantic::StaticValue;
 mod build;
 mod component;
 pub mod confident;
+mod coverage;
 mod foreign;
 mod order;
 mod precheck;
@@ -26,11 +27,12 @@ pub mod text;
 
 pub use build::build;
 pub use component::is_component_tag;
+pub use coverage::Coverage;
 pub use order::{
     Body, Capture, CapturePlacement, EmitOrder, Inline, Lower, Mode, Out, Placement, Shape, Step,
     Stmt, Stop, traverse,
 };
-pub use precheck::{Prechecked, precheck};
+pub use precheck::{Prechecked, Rejected, precheck};
 
 /// Options that change what a root means (not how a mode prints it).
 #[derive(Clone, Debug, Default)]
@@ -84,6 +86,8 @@ impl Unsupported {
 #[derive(Debug, Default)]
 pub struct Plans {
     pub roots: FxHashMap<RootKey, Root>,
+    /// The coverage pragmas legacy moves onto `children` getters (`coverage`).
+    pub coverage: Coverage,
     /// The roots not nested in another root's expressions, in source order.
     pub top_level: Vec<RootKey>,
     /// The `<Show>` callbacks lowered to their bodies, by their child container's expression.
@@ -230,8 +234,12 @@ pub struct Element {
 /// server marks them in its markup.
 #[derive(Debug)]
 pub enum Selection {
-    /// A `<select>`'s first `value` attribute (`span` is the attribute's).
-    Select { span: Span, value: SelectionValue },
+    /// A `<select>`'s first `value` attribute: its value, and the index in `Element::attrs` of
+    /// the slot planned from it (`None` when it planned none, as an empty container does).
+    Select {
+        slot: Option<usize>,
+        value: SelectionValue,
+    },
     /// An `<option>`: its value, and its last `selected` attribute with a value.
     Option {
         value: OptionValue,
@@ -685,6 +693,9 @@ pub struct Component {
     pub props: Vec<PropEntry>,
     /// The JSX children, empty text and empty containers dropped.
     pub children: Vec<ComponentChild>,
+    /// The span a `children` getter takes when coverage pragmas lead it (they print ahead of
+    /// it; an initialized `children` keeps the component's span).
+    pub children_pragma: Option<Span>,
     /// The first JSX child's span (whitespace text included), which an array of several children
     /// carries.
     pub children_span: Span,

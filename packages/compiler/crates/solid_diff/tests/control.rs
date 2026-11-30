@@ -111,13 +111,41 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         && (input
             .path
             .ends_with("web/test/hydration/ref-snapshot-read-5232.spec.tsx")
-            || input.filename == "ssr-nested-ref-one-part.tsx");
+            || [
+                "ssr-nested-ref-one-part.tsx",
+                "ssr-nested-ref-dropped.tsx",
+                "ssr-nested-temps-dropped-root.tsx",
+            ]
+            .contains(&input.filename.as_str()));
     // Step 10: `hoistProps` never captures the `Array` and `undefined` the builder generates
     // (legacy captured a binding of that name, or kept the literal for it).
     let generated_globals = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
         && [
             "ssr-hoist-props-array.tsx",
             "ssr-hoist-props-shadowed-undefined.tsx",
+        ]
+        .contains(&input.filename.as_str());
+    // Batch 3, step 1 (`docs/simplification-batch-3.md`): a `prop:` name that is not an
+    // identifier is written as a computed member; legacy wrote `_el$.max-length`.
+    let dashed_prop = input.filename == "dom-prop-dashed-names.tsx";
+    // Batch 3, step 2: a member tag that does not start with a value is a compile error, and the
+    // printer keeps the parentheses legacy dropped.
+    let fuzz_defects = [
+        "dom-error-keyword-member-tag.tsx",
+        "dom-error-dashed-member-tag.tsx",
+        "print-parenthesized-operands.tsx",
+    ]
+    .contains(&input.filename.as_str());
+    // Batch 3, step 3: a value that folds to text through a binding is template text and ends a
+    // run of holes (legacy inserted it as a hole with no marker, out of source order).
+    let folded_text = (task.name.starts_with("jsx/dom")
+        || task.name.starts_with("jsx/dynamic")
+        || task.name == "vite/client-dev")
+        && [
+            "dom-child-order-folded.tsx",
+            "dom-holes-values.tsx",
+            "dom-marker-claim-component.tsx",
+            "dom-static-child-marker-reused.tsx",
         ]
         .contains(&input.filename.as_str());
     tsrx_spans
@@ -129,6 +157,9 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         || claimed_marker
         || nested_ref
         || generated_globals
+        || dashed_prop
+        || fuzz_defects
+        || folded_text
 }
 
 /// Step 4: legacy's DOM spans a fragment's array like its first child, the rebuild like the
@@ -246,6 +277,9 @@ fn rebuilt_refresh_rewrites_real_inputs() {
         let mut errors = 0;
         for input in inputs.iter().filter(|input| task.applies_to(input)) {
             let rebuilt = solid_diff::Rebuilt.run(&task, input);
+            if intended_change(&task, input) {
+                continue;
+            }
             assert_eq!(
                 rebuilt,
                 Legacy.run(&task, input),
@@ -326,6 +360,9 @@ fn rebuilt_directives_extract_functions_from_real_inputs() {
         let mut rejected = 0;
         for input in inputs.iter().filter(|input| task.applies_to(input)) {
             let rebuilt = solid_diff::Rebuilt.run(&task, input);
+            if intended_change(&task, input) {
+                continue;
+            }
             assert_eq!(
                 rebuilt,
                 Legacy.run(&task, input),
@@ -525,7 +562,7 @@ fn rebuilt_transform_falls_back_per_module() {
     assert_eq!(coverage("dom-static-invalid.tsx"), Coverage::NoTemplates);
     assert_eq!(
         coverage("dom-static-mixed.tsx"),
-        Coverage::Fallback("JSX dropped from the output")
+        Coverage::Fallback("JSX in a copied expression")
     );
     // A reassigned name never folds: it is inserted as a hole.
     assert_eq!(coverage("dom-holes-reassigned.tsx"), Coverage::Templates);
@@ -555,6 +592,7 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-nested-functions.tsx",
         "dom-nested-bindings.tsx",
         "dom-nested-ref.tsx",
+        "dom-nested-dropped.tsx",
         "dom-nested-class-fields.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
@@ -573,10 +611,8 @@ fn rebuilt_transform_falls_back_per_module() {
         coverage("dom-fragments-child-error.tsx"),
         Coverage::NoTemplates
     );
-    assert_eq!(
-        coverage("dom-components-pragma.tsx"),
-        Coverage::Fallback("coverage pragma")
-    );
+    // A coverage pragma leads the children getter it guards.
+    assert_eq!(coverage("dom-components-pragma.tsx"), Coverage::Components);
     // A string `fallback` keeps the component.
     assert_eq!(coverage("dom-components-show.tsx"), Coverage::Components);
     // `<Show>` lowered to its ternary, a callback child to its body.
@@ -584,6 +620,10 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-show-forms.tsx",
         "dom-show-nested.tsx",
         "dom-show-callbacks.tsx",
+        // A `when` reading bindings that fold to nothing; `u()` as a component prop's value.
+        "dom-show-callback-identifier.tsx",
+        "dom-show-callback-inert-when.tsx",
+        "dom-show-callback-prop-call.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
@@ -599,10 +639,6 @@ fn rebuilt_transform_falls_back_per_module() {
             "Show callback with a static when",
         ),
         (
-            "dom-show-callback-identifier.tsx",
-            "Show callback with a static when",
-        ),
-        (
             "dom-show-callback-marked.tsx",
             "Show callback with a marked when",
         ),
@@ -614,7 +650,6 @@ fn rebuilt_transform_falls_back_per_module() {
         assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
     }
     for (probe, reason) in [
-        ("dom-nested-dropped.tsx", "JSX dropped from the output"),
         ("dom-nested-copied.tsx", "JSX in a copied expression"),
         ("dom-nested-ref-assignable.tsx", "JSX in a ref"),
         ("dom-nested-class.tsx", "JSX in a class inside a root"),
@@ -664,7 +699,11 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         let Ok(module) = solid_syntax::parse(&allocator, &document) else {
             continue;
         };
-        if solid_plan::precheck(&module, &options).is_ok() {
+        // A member tag error (`Rejected::Error`) is a compile error, not a refusal.
+        if !matches!(
+            solid_plan::precheck(&module, &options),
+            Err(solid_plan::Rejected::Unsupported(_))
+        ) {
             continue;
         }
         refused += 1;
@@ -1088,12 +1127,14 @@ fn rebuilt_universal_transform_probes() {
         "universal-this-tags.tsx",
         "universal-children-attribute.tsx",
         "universal-declarators.tsx",
+        "universal-conditions-deep.tsx",
+        "universal-conditions-deep-cases.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
-    // A fragment deeper inside a condition branch lowers to a value no fact describes.
+    // A fragment deeper inside a condition branch under an object: its value is not described.
     assert_eq!(
-        coverage("universal-conditions-deep.tsx"),
+        coverage("universal-conditions-deep-object.tsx"),
         Coverage::Fallback("fragment inside a condition branch")
     );
 }

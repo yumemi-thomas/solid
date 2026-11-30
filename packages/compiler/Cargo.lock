@@ -1547,6 +1547,7 @@ dependencies = [
  "solid_plan",
  "solid_semantic",
  "solid_syntax",
+ "solid_tsrx_typecheck",
  "solidjs-compiler",
 ]
 
@@ -1564,6 +1565,7 @@ dependencies = [
  "solid_html",
  "solid_kernel",
  "solid_plan",
+ "solid_props",
  "solid_semantic",
  "solid_syntax",
 ]
@@ -1583,6 +1585,7 @@ dependencies = [
  "solid_html",
  "solid_kernel",
  "solid_plan",
+ "solid_props",
  "solid_semantic",
  "solid_syntax",
 ]
@@ -1591,7 +1594,16 @@ dependencies = [
 name = "solid_fuzz"
 version = "0.0.0"
 dependencies = [
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
+ "oxc_semantic 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_syntax 0.160.0",
+ "solid_compile",
  "solid_diff",
+ "solid_kernel",
+ "solid_syntax",
 ]
 
 [[package]]
@@ -1607,9 +1619,12 @@ dependencies = [
 name = "solid_kernel"
 version = "0.0.0"
 dependencies = [
+ "oxc_allocator 0.160.0",
  "oxc_ast 0.160.0",
+ "oxc_ast_visit 0.160.0",
  "oxc_codegen",
  "oxc_span 0.160.0",
+ "oxc_syntax 0.160.0",
  "rustc-hash",
 ]
 
@@ -1669,6 +1684,16 @@ dependencies = [
  "solid_kernel",
  "solid_semantic",
  "solid_syntax",
+]
+
+[[package]]
+name = "solid_props"
+version = "0.0.0"
+dependencies = [
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
 ]
 
 [[package]]

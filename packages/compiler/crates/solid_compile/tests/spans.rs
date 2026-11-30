@@ -105,8 +105,9 @@ fn modes(elements: &[String]) -> Vec<(&'static str, Generate<'_>)> {
 }
 
 /// Nested roots in holes, attributes, components, callbacks, functions and statements, a
-/// lowered `<Show>` with a callback child, a `this` capture, and a universal element a DOM
-/// component child leaves raw.
+/// lowered `<Show>` with a callback child, a `this` capture, a universal element a DOM
+/// component child leaves raw, and a bound `<select value>` (SSR leaves out that attribute
+/// alone).
 const SOURCE: &str = r#"
 import { Show, For, createSignal } from "solid-js";
 import { store } from "./s";
@@ -143,6 +144,9 @@ export function List() {
     <section>
       {header}
       {store.items.map(item => <article>{item}</article>)}
+      <select title="t" disabled value={store.v}>
+        <option value="a">a</option>
+      </select>
     </section>
   );
 }
@@ -152,6 +156,7 @@ export function List() {
 fn a_module_without_spans_compiles_the_same() {
     let elements: Vec<String> = [
         "div", "span", "b", "i", "p", "li", "em", "header", "section", "article", "main", "s", "u",
+        "select", "option",
     ]
     .iter()
     .map(|tag| (*tag).to_owned())

@@ -10,6 +10,50 @@ for refusals and the rollback.
 `crates/solid_diff/tests/legacy_transform.rs` at lane 2 host (1a590ec5e), and everything else at
 c54037103. Legacy is 34,478 lines of Rust (`crates/solid_legacy/src`, tests included).
 
+## Progress
+
+Branch `rebuild-14-legacy-removal`, from `rebuild-13-cutover` (afcfaa98d) with
+`rebuild-lane3-refusals` (5608cb507) merged in.
+
+| Step | State |
+| --- | --- |
+| 1. Portable snapshot | done. Keys are paths relative to the repository root (`Input::key`), the harness pins its working directory to `/` (not `packages/compiler`, as §3 first said: a relative `filename` resolves against it too, in the source-name and server-function tasks, so any checkout directory leaks into those hashes; file arguments resolve against the directory the harness started in), and `--record` / `--against` without a file use two default snapshots: `crates/solid_diff/snapshot.tsv` (committed: the in-repo inputs, 95,632 outcomes over 1,423 inputs, 11 MB, 2.1 MB gzipped) and `corpus/.cache/snapshot.tsv` (the fetched corpus, 263,735 outcomes, 43 MB; ignored, never committed: CI records it on `main` as an artifact). `S0` was recorded with `Legacy`. Gate: a second checkout of the same commit, with its own target directory, records a byte-identical `snapshot.tsv` and shows 0 moved against this one. A filtered `--against` (`--filter`, `--task`, `--inputs-from`) compares only the lines it recorded; a filtered `--record` needs an explicit file. |
+| 2. Change the oracle | done. `solid-diff` with no mode flag runs the rebuild against both default snapshots. Without a corpus snapshot (a fresh checkout, and CI until it records one as an artifact), it compares the corpus inputs with legacy in-process instead, so the current CI step (`cargo run -p solid_diff --release`) keeps covering the corpus with no workflow edit. `--legacy` is the old in-process comparison for every input; with `--record`, `--against` or `--dump` it makes legacy the compiler recorded, compared or printed. `--record` records the rebuild. The `both` suite is gone from `corpus.test.js`, `examples-both.mjs` defaults to `--pipeline new`, and the corpus README says the ledger is the contract under the default pipeline only. The host still accepts `SOLID_COMPILER_PIPELINE=both` (and `pipeline-routing.test.js` still tests it) until the routing goes in step 6. CI (`main-ci.yml:58-65`) needs a maintainer's edit to record the corpus snapshot on `main` and pass it to pull requests; `--facts` stays in CI until step 7. |
+| 3. Clear the refusals | not started: the refusal-clearing `simplification.md` steps are intended output changes, each to be reviewed on its own. |
+| 4. TSRX typecheck front half | done. The front half had already moved into `solid_tsrx_typecheck` (dad04d05e), and the napi export (`src/typecheck.rs`) calls it. The `tsrx-projection` task in `solid_diff` now calls `solid_tsrx_typecheck` too (same error text: legacy's `CompileError` displays the `FrontendError` message). Left on legacy: the Rust API re-export `solidjs_compiler::project_tsrx_for_typecheck` (`src/lib.rs`), whose error type is legacy's `CompileError`; it moves with the Rust API module in step 6. |
+| 5. Fuzzer on property checks | done. `solid_fuzz::properties` checks, per task: no panic; the same outcome twice, the second on another thread; and for code the rebuild printed (not a pass that returns its input as it is, not a module it refuses, which is legacy's output until step 3): the code parses as the compiler parses its input, printing it again gives the same code up to whitespace and comments, and it reads no `_el$`/`_tmpl$` it does not declare. Per input, span independence under dom, ssr (`hoistProps` off), universal and dynamic for modules without comments. `solid-fuzz` checks properties by default and compares with legacy under `--legacy`; the short gate (`tests/short.rs`, seed 0x5eed, 2,000 iterations) runs both, and asserts the property run checked at least 10,000 outputs and 1,000 span comparisons (17,267 and 1,632). Not done from §4.4: item 5 (no refusal) waits for step 3, and item 6's template check (`solid_html::validate` takes the attribute-free markup the plan validates, not the minified template, so the output's templates do not round-trip through it). Long seeds (`cutover.md` gate 7: 0x1, 0x2, 0x3, 0x4, 0x5eed, 0x7, 0xc, 0x10, 0x12, 0x13, 0xbeef; 100,000 iterations, `--all-tasks`): 0 findings, each checking about 2.57 million outputs and 84,000 span comparisons. |
+| 6. Legacy out of the host | blocked on step 3. Every piece left either is the fallback for refused modules (routing, `src/legacy.rs`, `src/stats.rs`, the refusal API, the unknown-`generate` error, which legacy still raises) or would route the Rust API's `compile` through a pipeline that refuses modules legacy compiles. None of it can go with output byte-identical while refusals remain. |
+| 7. Delete `crates/solid_legacy` | blocked on step 6. |
+
+**Simplification batch 1 landed** on `rebuild-15-simplify-landed`, with
+`docs/simplification-batch-1.md` (steps 1, 2, 5, 6, 16 and 18) merged in. Against `S0` it moves
+what that document lists, step by step, plus step 18's rename on two probes that lane 3 now
+compiles and the base refused (`universal-conditions-deep.tsx`,
+`universal-conditions-deep-cases.tsx`: 12 fields). The batch's probe header edits move legacy too
+(966 outcomes on 18 probes; 3 probes are new). The snapshots are re-recorded as `S1`, and the
+ledger's one moved file (solid-primitives `packages/date/dev/lib.tsx`) is updated. The batch's
+harness checks against legacy stay until step 7: `intended_change` in `tests/control.rs`,
+`unintended` in the fuzzer's legacy check, and the legacy gate's own known list (`KNOWN_LEGACY`;
+the probes both branches added re-index the mutations, so it holds 67, 706, 907, 995 for step 16
+and 903 for step 6). The property gate's list stays empty.
+
+**Step 5 findings.** The first long run (seed 0x1) found that SSR identified a bound
+`<select value>` attribute by span, so with spans cleared every attribute was dropped: fixed
+(5c9cc2c3b), output unchanged. The other findings are output defects legacy and the rebuild
+share, each the subject of an intended output change, not of this plan. The fuzzer left their
+inputs out of the output checks (`properties::known_defect`) until simplification batch 3
+(`simplification-batch-3.md`, steps 1 and 2) fixed all three, and `known_defect` is gone:
+
+| Class | Input | Output then | Output now |
+| --- | --- | --- | --- |
+| keyword member | `<class.v />` | `class.v`, not an expression | compile error (`solid/parse`) |
+| dashed name | `<e-.m />`, `<t prop:s-={e} />` | `e-.m`; `_el$.s- = e` | compile error; `_el$["s-"] = e` |
+| JSX operand | `(<a />) < b`, `(<a />)!` (TSX), `(a < b) > c`, `(e as T) < b` | printed without the parentheses | printed with them |
+
+The `reprints` check compares without whitespace and comments: a static-marker comment before
+a parenthesized expression (`/*@static*/ (a, b)`) is not kept by a second print, comments inside
+a call's arguments reflow, and oxc prints `a < b > (c)` in TypeScript as it prints `a<b>(c)`.
+
 ## 1. Preconditions
 
 1. The cutover has shipped. The default has been the rebuild for at least one minor release, and

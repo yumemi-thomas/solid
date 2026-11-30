@@ -53,6 +53,7 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
         }
     };
 
+    super::anchor_coverage_pragmas(module, plans);
     let memo = options.memo_wrapper.map(|memo| format!("_${memo}"));
     let mut wont_escape = rustc_hash::FxHashSet::default();
     // The lowered `<Show>` elements whose children are a root of their own, and the callback

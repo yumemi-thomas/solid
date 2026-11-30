@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::{compiler_dir, read};
+use crate::{compiler_dir, read, repo_dir};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputKind {
@@ -43,14 +43,32 @@ impl Input {
     pub fn mentions(&self, text: &str) -> bool {
         self.source.contains(text)
     }
+
+    /// The path relative to the repository root, `/`-separated: the input's key in a
+    /// snapshot, the same in every checkout. A path outside the repository stays as it is.
+    pub fn key(&self) -> String {
+        let path = self.path.strip_prefix(repo_dir()).unwrap_or(&self.path);
+        path.components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    /// Whether the input comes from the fetched corpus (third-party code, not committed).
+    pub fn in_corpus(&self) -> bool {
+        self.key().starts_with(CORPUS_PREFIX)
+    }
 }
+
+/// Where the fetched corpus lives, as a snapshot key prefix.
+pub const CORPUS_PREFIX: &str = "packages/compiler/corpus/.cache/";
 
 /// Every input the harness knows about. Missing sources (an unfetched corpus) are skipped.
 pub fn discover() -> Vec<Input> {
     let compiler = compiler_dir();
-    let repo = compiler.join("../..");
+    let repo = repo_dir();
     let mut inputs = Vec::new();
-    babel_fixtures(&compiler.join("../babel-plugin/test"), &mut inputs);
+    babel_fixtures(&repo.join("packages/babel-plugin/test"), &mut inputs);
     probes(&compiler.join("crates/solid_diff/probes"), &mut inputs);
     for pass in ["lazy", "refresh", "directives"] {
         pass_fixtures(

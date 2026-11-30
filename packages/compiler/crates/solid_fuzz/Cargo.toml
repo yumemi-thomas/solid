@@ -4,17 +4,38 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
-description = "Generates and mutates JSX modules, and checks that the rebuild matches legacy byte for byte or refuses."
+description = "Generates and mutates JSX modules, and checks properties of every outcome (or, with `--legacy`, that the rebuild matches legacy byte for byte)."
 
 [features]
-# The comparison needs the harness, which links legacy and the napi layer. Without it (the
+# The checks need the harness, which links the napi layer (and legacy). Without it (the
 # workspace's `--no-default-features` runs) only the generator builds, so this crate does not
 # turn the host's `node` feature back on.
 default = ["harness"]
-harness = ["dep:solid_diff"]
+harness = [
+  "dep:solid_diff",
+  "dep:solid_compile",
+  "dep:solid_kernel",
+  "dep:solid_syntax",
+  "dep:oxc_allocator",
+  "dep:oxc_ast",
+  "dep:oxc_ast_visit",
+  "dep:oxc_semantic",
+  "dep:oxc_span",
+  "dep:oxc_syntax",
+]
 
 [dependencies]
 solid_diff = { path = "../solid_diff", optional = true }
+# Span independence compiles through the pipeline directly.
+solid_compile = { workspace = true, optional = true }
+solid_kernel = { workspace = true, optional = true }
+solid_syntax = { workspace = true, optional = true }
+oxc_allocator = { workspace = true, optional = true }
+oxc_ast = { workspace = true, optional = true }
+oxc_ast_visit = { workspace = true, optional = true }
+oxc_semantic = { workspace = true, optional = true }
+oxc_span = { workspace = true, optional = true }
+oxc_syntax = { workspace = true, optional = true }
 
 [[bin]]
 name = "solid-fuzz"

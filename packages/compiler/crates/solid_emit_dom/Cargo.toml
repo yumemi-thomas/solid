@@ -17,5 +17,6 @@ rustc-hash.workspace = true
 solid_html.workspace = true
 solid_kernel.workspace = true
 solid_plan.workspace = true
+solid_props.workspace = true
 solid_semantic.workspace = true
 solid_syntax.workspace = true

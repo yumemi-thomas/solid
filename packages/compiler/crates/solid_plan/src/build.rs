@@ -55,7 +55,10 @@ pub fn build(
         options,
         source: module.source(),
         sites: FxHashMap::default(),
-        plans: Plans::default(),
+        plans: Plans {
+            coverage: crate::Coverage::of(&module.program, module.source()),
+            ..Plans::default()
+        },
         stack: Vec::new(),
         stack_functions: Vec::new(),
         functions: 0,
@@ -82,7 +85,7 @@ pub(crate) struct Builder<'f, 'm> {
     pub(crate) source: &'m str,
     /// Roots in statement positions, found before their statement is walked.
     sites: FxHashMap<NodeId, RootSite>,
-    plans: Plans,
+    pub(crate) plans: Plans,
     /// The roots whose expressions are being walked, innermost last, each with how many
     /// non-arrow functions were open when its walk began.
     stack: Vec<RootKey>,
@@ -446,7 +449,34 @@ impl Builder<'_, '_> {
             flags.expression_attrs = true;
             flags.claim_target = matches!(tag.as_str(), "a" | "form");
         }
+        // A `<select>`'s first `value` attribute (the one `selection` reads), and the slot planned
+        // from it: the attribute SSR leaves out of a bound select.
+        let select_value = (tag == "select" && spread.is_none())
+            .then(|| {
+                opening.attributes.iter().find_map(|item| match item {
+                    JSXAttributeItem::Attribute(attribute) => matches!(
+                        &attribute.name,
+                        JSXAttributeName::Identifier(name) if name.name == "value"
+                    )
+                    .then(|| attribute.node_id()),
+                    JSXAttributeItem::SpreadAttribute(_) => None,
+                })
+            })
+            .flatten();
+        let mut select_slot = None;
+        let mut select_start = None;
         for item in &opening.attributes {
+            // The value attribute planned a slot if the slots grew while it was planned.
+            if let Some(start) = select_start.take()
+                && attrs.len() > start
+            {
+                select_slot = Some(start);
+            }
+            if let JSXAttributeItem::Attribute(attribute) = item
+                && Some(attribute.node_id()) == select_value
+            {
+                select_start = Some(attrs.len());
+            }
             let attribute = match item {
                 JSXAttributeItem::Attribute(attribute) => attribute,
                 JSXAttributeItem::SpreadAttribute(item) => {
@@ -707,11 +737,18 @@ impl Builder<'_, '_> {
                 expression,
             });
         }
+        if let Some(start) = select_start
+            && attrs.len() > start
+        {
+            select_slot = Some(start);
+        }
         if tag == "input" {
             flags.maybe_checkable = input_may_be_checkable(&opening.attributes);
         }
         let selection = match tag.as_str() {
-            "select" | "option" if spread.is_none() => self.selection(element)?.map(Box::new),
+            "select" | "option" if spread.is_none() => {
+                self.selection(element, select_slot)?.map(Box::new)
+            }
             _ => None,
         };
         if tag.contains('-') {
@@ -753,7 +790,6 @@ impl Builder<'_, '_> {
                 }
                 JSXChild::ExpressionContainer(container) => {
                     let Some(expression) = container.expression.as_expression() else {
-                        self.check_pragma(container)?;
                         continue;
                     };
                     let follows_expression = self.follows_expression(&element.children, index);
@@ -815,8 +851,13 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// A `<select>`'s first `value` attribute, or an `<option>`'s value and `selected`.
-    fn selection(&self, element: &JSXElement<'_>) -> Result<Option<Selection>, Unsupported> {
+    /// A `<select>`'s first `value` attribute (`slot`, the index of the slot planned from it),
+    /// or an `<option>`'s value and `selected`.
+    fn selection(
+        &self,
+        element: &JSXElement<'_>,
+        slot: Option<usize>,
+    ) -> Result<Option<Selection>, Unsupported> {
         let attributes = element
             .opening_element
             .attributes
@@ -835,7 +876,7 @@ impl Builder<'_, '_> {
                 .find(|(name, _)| *name == "value")
                 .map(|(_, attribute)| {
                     Ok(Selection::Select {
-                        span: attribute.span,
+                        slot,
                         value: self.selection_value(attribute)?,
                     })
                 })
@@ -1307,11 +1348,29 @@ impl Builder<'_, '_> {
             Expression::JSXFragment(fragment) => {
                 self.lowered_fragment_dynamic(fragment, dynamic.marked)
             }
-            // A fragment inside lowers to a value the source facts do not describe.
-            _ if contains_fragment(branch) => Err(Unsupported::new(
-                branch.span(),
-                "fragment inside a condition branch",
-            )),
+            // Elsewhere the tagless answer skips the JSX: an element inside lowers to a call, a
+            // fragment to its value, read with no marker (one only passes values on: a
+            // condition, a logical expression, an array, a sequence; anywhere else is refused).
+            _ if contains_fragment(branch) => {
+                if dynamic.marked {
+                    return Ok(false);
+                }
+                if dynamic.is_dynamic(false, false) || contains_element(branch) {
+                    return Ok(true);
+                }
+                let Some(fragments) = fragments(branch) else {
+                    return Err(Unsupported::new(
+                        branch.span(),
+                        "fragment inside a condition branch",
+                    ));
+                };
+                for fragment in fragments {
+                    if self.nested_fragment_dynamic(fragment)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
             _ => Ok(dynamic.is_dynamic(true, true)),
         }
     }
@@ -1332,8 +1391,29 @@ impl Builder<'_, '_> {
         children: &[JSXChild<'_>],
         marked: bool,
     ) -> Result<bool, Unsupported> {
-        // Each child's value alone, and as an element of the array of several (where legacy
-        // reads no marker: a marked child left raw counts as written).
+        let values = self.lowered_child_values(children)?;
+        Ok(match values.as_slice() {
+            [] => false,
+            [(value, _)] => *value,
+            values => !marked && values.iter().any(|(_, element)| *element),
+        })
+    }
+
+    /// Whether a fragment nested in a branch (not the branch itself) lowers to something
+    /// reactive: its value is read with no marker, its one child's included.
+    fn nested_fragment_dynamic(&self, fragment: &JSXFragment<'_>) -> Result<bool, Unsupported> {
+        Ok(self
+            .lowered_child_values(&fragment.children)?
+            .iter()
+            .any(|(_, element)| *element))
+    }
+
+    /// Each child's lowered value alone, and read with no marker (as an element of the array of
+    /// several, or anywhere it is not the branch: a marked child left raw counts as written).
+    fn lowered_child_values(
+        &self,
+        children: &[JSXChild<'_>],
+    ) -> Result<Vec<(bool, bool)>, Unsupported> {
         let mut values = Vec::with_capacity(children.len());
         for child in children {
             values.push(match child {
@@ -1362,17 +1442,13 @@ impl Builder<'_, '_> {
                     (value, value)
                 }
                 JSXChild::Element(_) => (true, true),
-                JSXChild::Fragment(fragment) => {
-                    let value = self.lowered_fragment_dynamic(fragment, false)?;
-                    (value, value)
-                }
+                JSXChild::Fragment(fragment) => (
+                    self.lowered_fragment_dynamic(fragment, false)?,
+                    self.nested_fragment_dynamic(fragment)?,
+                ),
             });
         }
-        Ok(match values.as_slice() {
-            [] => false,
-            [(value, _)] => *value,
-            values => !marked && values.iter().any(|(_, element)| *element),
-        })
+        Ok(values)
     }
 
     /// Whether a fragment's expression or spread child, as lowered, reads something reactive:
@@ -1925,6 +2001,53 @@ fn contains_element(expression: &Expression<'_>) -> bool {
     let mut find = Find(false);
     find.visit_expression(expression);
     find.0
+}
+
+/// The fragments whose values an expression reads (as [`contains_fragment`] finds them) where
+/// the expression around them only passes values on (a condition, a logical expression, an array,
+/// a sequence); `None` when one sits anywhere else.
+fn fragments<'r, 'a>(expression: &'r Expression<'a>) -> Option<Vec<&'r JSXFragment<'a>>> {
+    struct Find<'r, 'a>(Vec<&'r JSXFragment<'a>>, bool);
+    impl<'r, 'a> Find<'r, 'a> {
+        fn expression(&mut self, expression: &'r Expression<'a>) {
+            match expression {
+                Expression::JSXFragment(fragment) => self.0.push(fragment),
+                Expression::JSXElement(_)
+                | Expression::ArrowFunctionExpression(_)
+                | Expression::FunctionExpression(_) => {}
+                Expression::ParenthesizedExpression(inner) => self.expression(&inner.expression),
+                Expression::ConditionalExpression(conditional) => {
+                    self.expression(&conditional.test);
+                    self.expression(&conditional.consequent);
+                    self.expression(&conditional.alternate);
+                }
+                Expression::LogicalExpression(logical) => {
+                    self.expression(&logical.left);
+                    self.expression(&logical.right);
+                }
+                Expression::ArrayExpression(array) => {
+                    for element in &array.elements {
+                        if let Some(element) = element.as_expression() {
+                            self.expression(element);
+                        }
+                    }
+                }
+                Expression::SequenceExpression(sequence) => {
+                    for expression in &sequence.expressions {
+                        self.expression(expression);
+                    }
+                }
+                other => {
+                    if contains_fragment(other) {
+                        self.1 = true;
+                    }
+                }
+            }
+        }
+    }
+    let mut find = Find(Vec::new(), false);
+    find.expression(expression);
+    (!find.1).then_some(find.0)
 }
 
 /// Whether an expression holds a fragment whose value it reads: outside functions (which read

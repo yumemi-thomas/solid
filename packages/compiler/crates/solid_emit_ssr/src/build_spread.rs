@@ -11,8 +11,9 @@ use oxc_ast::ast::*;
 use oxc_span::{GetSpan, SPAN};
 
 use crate::build::{Cx, arrow, call, identifier, init, string, thunk_of};
-use crate::build_component::{getter, init_property, node};
+use crate::build_component::node;
 use crate::{SourceForm, SpreadChild, SpreadLayout, SpreadSource, TailPart};
+use solid_props::{getter, init_property};
 
 /// `_$ssrElement("tag", props, children, hydrating[, skip, markup])`.
 pub(crate) fn spread_element<'a>(cx: &mut Cx<'_, 'a>, layout: &SpreadLayout<'_>) -> Expression<'a> {
@@ -55,7 +56,7 @@ pub(crate) fn spread_element<'a>(cx: &mut Cx<'_, 'a>, layout: &SpreadLayout<'_>)
                             let value = cx.sources.take(*value);
                             if prop.getter {
                                 getters = true;
-                                getter(ast, prop.span, prop.key, value)
+                                getter(ast, prop.span, prop.key, Vec::new(), value)
                             } else {
                                 init_property(ast, prop.span, prop.key, value)
                             }
