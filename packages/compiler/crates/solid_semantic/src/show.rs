@@ -138,12 +138,14 @@ impl ShowFacts {
 }
 
 pub(crate) fn analyze(
-    program: &Program<'_>,
+    module: &solid_syntax::Module<'_>,
     spelled: bool,
     scoping: &Scoping,
     module_name: &str,
     built_ins: &[&str],
+    static_marker: &str,
 ) -> ShowFacts {
+    let program = &module.program;
     let imports = solid_imports(program, module_name);
     let mut collector = Collector {
         program,
@@ -158,6 +160,9 @@ pub(crate) fn analyze(
         // ones).
         builtin: built_ins.contains(&"Show") && spelled,
         reads: std::cell::OnceCell::new(),
+        marker: module
+            .has_marker(static_marker)
+            .then_some((module, static_marker)),
         context: vec![Context::Statement],
         facts: ShowFacts::default(),
     };
@@ -299,6 +304,8 @@ struct Collector<'s, 'p> {
     builtin: bool,
     /// Collected when the first callback child is met.
     reads: std::cell::OnceCell<Reads>,
+    /// The module and its static marker, when a comment reads it.
+    marker: Option<(&'s solid_syntax::Module<'p>, &'s str)>,
     context: Vec<Context>,
     facts: ShowFacts,
 }
@@ -517,6 +524,7 @@ impl Collector<'_, '_> {
             ArrowFunctionBody::FunctionBody(_) => return None,
             body => unwrap(body.as_expression()?),
         };
+        let body_start = oxc_span::GetSpan::span(body).start;
         let body = match body {
             Expression::JSXElement(element) => element.node_id(),
             Expression::JSXFragment(fragment) => fragment.node_id(),
@@ -549,6 +557,24 @@ impl Collector<'_, '_> {
         reads.visit_arrow_function_expression(arrow);
         let found = reads.calls.len() + reads.bare.len();
         if reads.bad || found != self.scoping.get_resolved_reference_ids(symbol).len() {
+            return None;
+        }
+        // The component is kept where lowering would change what the callback reads: a bare
+        // read of the parameter anywhere but as a component prop's whole value (it would be
+        // `() => when`, a new function each time), a `u()` whose shape decides something
+        // unless `when` has that shape (a getter call), and a static marker before `when` or
+        // the body (the ternary would track what the marker keeps static).
+        let call_shaped = matches!(when, Expression::CallExpression(call)
+            if call.arguments.is_empty() && matches!(call.callee, Expression::Identifier(_)));
+        let marked = |start: u32| {
+            self.marker
+                .is_some_and(|(module, marker)| module.is_marked(start, marker))
+        };
+        if !reads.bare_props
+            || !call_shaped && !reads.neutral
+            || marked(oxc_span::GetSpan::span(when).start)
+            || marked(body_start)
+        {
             return None;
         }
         Some(ShowCallback {

@@ -365,10 +365,8 @@ pub(crate) fn append<'p>(
                 ChildPropertyValue::Hole(insert, *nullish, object.as_deref()),
             );
         }
+        // An object is written as it is (legacy's server transform folded its values in place).
         Value::Runtime(AttrSlot::Children(children)) => {
-            if children.object {
-                return Err(Unsupported::new(children.span, "SSR children object").into());
-            }
             let insert = children
                 .child
                 .as_ref()

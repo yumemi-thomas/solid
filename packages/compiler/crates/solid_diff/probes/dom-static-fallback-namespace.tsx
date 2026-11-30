@@ -1,4 +1,4 @@
-// Legacy lets a `var` escape a namespace body; scoping does not, so the module falls back.
+// A `var` stays in its namespace body (legacy let it escape and folded it): `escapes` is read.
 namespace Space {
   var escapes = "namespace var";
 }
