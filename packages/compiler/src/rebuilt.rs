@@ -169,8 +169,7 @@ fn import_option(option: &DirectiveImportOption) -> solid_compile::ImportOption<
 
 /// The JSX transform on the rebuild, for the modules it implements: `None` when the module (or
 /// an option) is outside what is ported, and the caller must compile it with legacy.
-/// `generate: "dom"`, `"ssr"`, `"universal"` and `"dynamic"` (not dev output without hydration)
-/// are ported.
+/// `generate: "dom"`, `"ssr"`, `"universal"` and `"dynamic"` are ported.
 pub fn try_transform(
     code: &str,
     options: Option<&TransformOptions>,
@@ -246,11 +245,7 @@ pub fn transform_or_reason(
     let wrap_conditionals = options.wrap_conditionals.unwrap_or(true);
     let validate = options.validate.unwrap_or(true);
     let generate = if let Some(renderer) = dynamic {
-        // Legacy's dynamic DOM transform never names bindings or components, and writes no
-        // stateful-property checks in dev output (hydratable output writes none either).
-        if dev && !options.hydratable.unwrap_or(false) {
-            return Err("dynamic option");
-        }
+        // The DOM half compiles as `generate: "dom"` does under the same options.
         let delegated_events = options.delegated_events.as_deref().unwrap_or_default();
         solid_compile::Generate::Dynamic(solid_compile::DynamicOptions {
             dom: solid_compile::DomOptions {
@@ -269,9 +264,9 @@ pub fn transform_or_reason(
                 delegate_events: options.delegate_events.unwrap_or(true),
                 delegated_events,
                 memo_wrapper,
-                binding_names: false,
-                location_base: None,
-                component_names: false,
+                binding_names: bindings,
+                location_base: location_base.as_deref(),
+                component_names: components,
             },
             module_name,
             elements: &renderer.elements,

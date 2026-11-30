@@ -171,8 +171,12 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             "dom-static-child-marker-reused.tsx",
         ]
         .contains(&input.filename.as_str());
+    // Step 19: dynamic mode's DOM half compiles as `generate: "dom"` does: dev checks without
+    // hydration, and source names in dev (legacy wrote neither).
+    let dynamic_dev = task.name.starts_with("jsx/dynamic") && task.name.contains("dev");
     tsrx_spans
         || tsrx_shadowing
+        || dynamic_dev
         || module_declaration
         || several_values
         || objects
