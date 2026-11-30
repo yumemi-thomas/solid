@@ -216,7 +216,12 @@ pub struct Element {
     /// merging) is the emitter's.
     pub attrs: Vec<AttrSlot>,
     pub spread: Option<Spread>,
+    /// Values that fold to the empty string are not children: they render nothing.
     pub children: Vec<PlanNode>,
+    /// Where the last value that folds to the empty string was written: the number of
+    /// `children` before it. Babel's `findLastElement` still counts it as content that ends
+    /// the template, so no child before it is the last one.
+    pub empty_value_at: Option<usize>,
     pub children_source: ChildrenSource,
     pub flags: ElementFlags,
     /// The first `xmlns` attribute's string value, which decides the namespace a root is

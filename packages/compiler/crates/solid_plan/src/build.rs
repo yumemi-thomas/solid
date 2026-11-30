@@ -771,7 +771,11 @@ impl Builder<'_, '_> {
         } else {
             ChildrenSource::Jsx
         };
+        // The raw sibling before the current child, skipping the children that render nothing.
+        let mut previous = None;
+        let mut empty_value_at = None;
         for (index, child) in element.children.iter().enumerate() {
+            let before = std::mem::replace(&mut previous, Some(index));
             match child {
                 JSXChild::Text(text) => {
                     let span = text.span;
@@ -784,17 +788,22 @@ impl Builder<'_, '_> {
                     let Some(expression) = container.expression.as_expression() else {
                         continue;
                     };
-                    let follows_expression = self.follows_expression(&element.children, index);
-                    children.push(PlanNode::Insert(self.hole(
-                        container,
-                        expression,
-                        follows_expression,
-                        universal,
-                    )?));
+                    let follows_expression = self.follows_expression(&element.children, before);
+                    let insert = self.hole(container, expression, follows_expression, universal)?;
+                    // A value that folds to the empty string renders nothing: it is no child at
+                    // all (Babel's `transformNode` returns nothing for it), so the holes around it
+                    // are adjacent, in every mode.
+                    if matches!(&insert.folded, Some(StaticValue::String(text)) if text.is_empty())
+                    {
+                        previous = before;
+                        empty_value_at = Some(children.len());
+                        continue;
+                    }
+                    children.push(PlanNode::Insert(insert));
                 }
                 JSXChild::Element(child) => match self.lowered_show(child) {
                     Some(lowering) => {
-                        let follows = self.follows_expression(&element.children, index);
+                        let follows = self.follows_expression(&element.children, before);
                         children.push(PlanNode::Insert(
                             self.show_insert(child, lowering, follows, universal)?,
                         ));
@@ -835,6 +844,7 @@ impl Builder<'_, '_> {
             attrs,
             spread,
             children,
+            empty_value_at,
             children_source,
             flags,
             xmlns,
@@ -2197,17 +2207,16 @@ fn input_may_be_checkable(attributes: &[JSXAttributeItem<'_>]) -> bool {
 }
 
 impl Builder<'_, '_> {
-    /// Whether the raw sibling before `index` is a non-empty expression container (a lowered
-    /// `<Show>` is one by then).
-    fn follows_expression(&self, children: &[JSXChild<'_>], index: usize) -> bool {
-        index > 0
-            && match &children[index - 1] {
-                JSXChild::ExpressionContainer(container) => {
-                    !matches!(container.expression, JSXExpression::EmptyExpression(_))
-                }
-                JSXChild::Element(element) => self.lowered_show(element).is_some(),
-                _ => false,
+    /// Whether the raw sibling `before` the child (skipping the values that render nothing) is a
+    /// non-empty expression container (a lowered `<Show>` is one by then).
+    fn follows_expression(&self, children: &[JSXChild<'_>], before: Option<usize>) -> bool {
+        before.is_some_and(|before| match &children[before] {
+            JSXChild::ExpressionContainer(container) => {
+                !matches!(container.expression, JSXExpression::EmptyExpression(_))
             }
+            JSXChild::Element(element) => self.lowered_show(element).is_some(),
+            _ => false,
+        })
     }
 }
 
