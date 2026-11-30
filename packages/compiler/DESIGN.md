@@ -25,7 +25,9 @@ The corpus ledger (`corpus/`) records today's native output for 3,566 real-world
 13 tasks. The rebuild is held to it:
 
 1. While a component is being rebuilt, its output must hash to what the ledger holds. The old
-   code stays in the tree as the oracle until the new code matches it.
+   code stayed in the tree as the oracle until the new code matched it; it is deleted
+   (`docs/legacy-removal.md`), and the snapshot (`crates/solid_diff/snapshot.tsv`) holds every
+   in-repo outcome beside the ledger.
 2. An intended output change is its own commit: one kind of change (for example "templates are
    declared in source order"), applied with `corpus.mjs run --update`, with the ledger diff
    showing every file it touched. Behavior changes never ride along with a refactor.
@@ -41,7 +43,7 @@ above it in this table, never on a sibling in its own row. `tests/structure.rs` 
 | ---------------------------------------------------------- | -------------------------------------------- | ------------------------------ |
 | `solid_kernel`                                             | documents, spans, diagnostics, names, output | oxc_span, oxc_allocator        |
 | `solid_html`                                               | HTML: elements, stateful properties, escaping, markup validation | kernel, html5ever |
-| `solid_tsrx`                                               | the TSRX engine call and diagnostics, tape walker, semantic IR, the scaffold lowering to an oxc tree (shared with legacy) | tsrx_parser_engine, tsrx_tape_schema, tsrx_syntax, oxc |
+| `solid_tsrx`                                               | the TSRX engine call and diagnostics, tape walker, semantic IR, the scaffold lowering to an oxc tree | tsrx_parser_engine, tsrx_tape_schema, tsrx_syntax, oxc |
 | `solid_style`                                              | scoped CSS: parse, scope, hash a `<style>` block | nothing                    |
 | `solid_syntax`                                             | parsing TSX/JSX and TSRX into one tree       | kernel, oxc*parser, tsrx*\*    |
 | `solid_tsrx_typecheck`                                     | TSRX's typecheck projection: projected TSX to the virtual TSX type checkers read, and its maps | kernel, syntax, oxc_codegen, oxc_semantic, oxc_sourcemap |
@@ -60,10 +62,10 @@ stateful properties and the attribute dedupe after it (generic over each mode's 
 them out of `solid_emit_dom` is what lets `solid_emit_ssr` use them without depending on a
 sibling.
 
-`solid_style` is TSRX's scoped-CSS engine, moved out of legacy unchanged: a frontend describes the
-elements a `<style>` block governs (`Element`, with caller-owned ids) and gets back the scoped
-stylesheet, its `tsrx-` hash, the sorted class map and the elements to annotate. It reads no tree,
-so legacy (as `solid_legacy::style`) and the rebuild's TSRX lowering call the same code.
+`solid_style` is TSRX's scoped-CSS engine: a frontend describes the elements a `<style>` block
+governs (`Element`, with caller-owned ids) and gets back the scoped stylesheet, its `tsrx-` hash,
+the sorted class map and the elements to annotate. It reads no tree, so the TSRX lowering and
+other frontends (the host re-exports it as `solidjs_compiler::style`) call the same code.
 
 `solid_tsrx_typecheck` is `projectTsrxForTypecheck`, a separate product from `transform`. Its
 front half (`project.rs`, moved from legacy) runs `solid_tsrx`'s engine (recovering what tooling
@@ -71,7 +73,8 @@ tolerates), semantic IR and style plan and projects the authored TSRX to TSX, re
 authored ranges it copies in a `ProjectionMap`; the back half renames the generated Solid helpers
 to `__tsrx_*` imports, prints once, and composes the source map and the exact mappings back to
 the TSRX; `utf16::to_utf16` converts the offsets for the napi host (`src/typecheck.rs`, which
-calls the crate directly). Legacy's `project_tsrx_for_typecheck` only wraps it.
+calls the crate directly). The Rust API's `project_tsrx_for_typecheck` (`src/api.rs`) only wraps
+it.
 
 Universal output is the `universal` module of `solid_emit_dom`, not a crate of its own: its
 components, fragments, holes and conditions, `<Show>` ternaries, refs, `Sources`, shapes and the
@@ -177,7 +180,7 @@ pub struct Module<'a> {
   module once and its `FlatTape` becomes the semantic IR; the parser's legal-TSX scaffold is
   parsed once with oxc 0.160 and becomes the tree, each control-flow construct, template site
   and scoped-style scaffold replaced by the Solid JSX legacy builds. That lowering is legacy's,
-  moved whole into `solid_tsrx::lower` (legacy calls it). Authored nodes keep authored spans;
+  moved whole into `solid_tsrx::lower`. Authored nodes keep authored spans;
   generated ones get legacy's map-mode spans (empty ones `(0, 0)`). No NodeId-keyed table is
   needed: `Module::is_tsrx` is the only TSRX fact downstream (the `input.tsrx` map name and
   `<Show>` elements the source does not spell); the stylesheet comes back beside the tree.
@@ -219,10 +222,10 @@ nothing may record a `NodeId` before analysis.
 
 **JSX classification** is computed bottom-up for every expression inside a JSX root in one
 `Visit` pass (`enter_node`/`leave_node`), so a question is a hash lookup instead of a walk.
-`solid-diff --facts` checks it against every question the legacy compiler asks while compiling
-all inputs in seven modes: 258,511 questions about source nodes, 0 disagreements. The other
-7,375 (2.8%) are about nodes legacy produced itself before classifying them, and the plan must
-decide those:
+`solid-diff --facts` checked it against every question the legacy compiler asked while compiling
+all inputs in seven modes: 258,511 questions about source nodes, 0 disagreements (the answers on
+the probes are now held to a golden file, `crates/solid_diff/tests/facts.rs`). The other 7,375
+(2.8%) were about nodes legacy produced itself before classifying them, which the plan decides:
 
 | Questions | Rewritten before classification                                        | Decided by            |
 | --------- | ---------------------------------------------------------------------- | --------------------- |
@@ -241,8 +244,8 @@ The classification rules move here from `shared/classify.rs`; the hand-written s
 imports and the syntax around them. The plan writes the ternary as `PlanExpr::Show` (or
 `FragmentChild::Show`), its consequent as the nested root `RootKey::ShowBody` planned from the
 element's children, and classifies the ternary from its parts' contributions
-(`solid_semantic::show::dynamics`, a nested fragment opaque); `solid-diff --facts` checks those
-answers against what legacy asks about the nodes it built (6,765 questions, 0 disagreements).
+(`solid_semantic::show::dynamics`, a nested fragment opaque); `solid-diff --facts` checked those
+answers against what legacy asked about the nodes it built (6,765 questions, 0 disagreements).
 The JSX facts use the same answer for a `<Show>` lowered in place: as `{ternary}` it
 contributes what the ternary reads to the element or fragment holding it, which legacy
 classifies after the rewrite.
@@ -864,8 +867,8 @@ them as it removes code, in rounds on the tree; it never re-analyzes or prints i
 
 ## Hosts
 
-`solid_node` decodes napi options into `CompileOptions` and calls `compile`. The existing exports
-stay, each as a pipeline with one pass:
+The napi host (`src/exports.rs`) runs each export on the pipeline, each as a pipeline with one
+pass:
 
 | Export                | Passes                                               |
 | --------------------- | ---------------------------------------------------- |
@@ -874,26 +877,16 @@ stay, each as a pipeline with one pass:
 | `transformDirectives` | `server_fns`, `dce`                                  |
 | `transform`           | `jsx`, plus any requested in the new `passes` option |
 
-The napi option and result types belong to the host (`src/options.rs`): `src/rebuilt.rs` decodes
-them for `solid_compile`, and `src/legacy.rs` for legacy, which takes plain Rust options and does
-not depend on napi. Of legacy's Rust API the host re-exports only what the README documents
-(`compile`, `compile_program`, `CompileOptions` and its field types, `CompileOutput`,
-`CompileError`, `style`, and without `node` `project_tsrx_for_typecheck`). At the cutover those
-come from the rebuild or go, and `src/legacy.rs` goes with legacy.
+The napi option and result types belong to the host (`src/options.rs`), and `src/rebuilt.rs`
+decodes them for `solid_compile`. `transform` decodes its options into the Rust API's
+`CompileOptions` (`src/api.rs`, the README's `compile`, `compile_program`, `CompileOptions` and
+its field types, `CompileOutput`, `CompileError`, `style`, and without `node`
+`project_tsrx_for_typecheck`), which `compile` runs too; the napi export alone accepts an empty
+`moduleName`, takes `passes`, and reports a `generate` mode it does not implement after the
+module's parse error. A broken invariant is the internal compile error `solid/internal`.
 
-`projectTsrxForTypecheck` is not a pipeline: the host (`src/typecheck.rs`) runs legacy's TSRX
-frontend and projection, then `solid_tsrx_typecheck`, and converts the offsets to UTF-16.
-
-Every export defaults to the rebuild (the cutover, `docs/cutover.md`). For `transform`,
-`SOLID_COMPILER_PIPELINE` unset or `new` compiles every `dom`, `ssr` (hydratable or not),
-`universal` or `dynamic` (not dev without hydration) module the rebuild implements on the
-rebuild and the rest (refusals) on legacy (a broken invariant is the internal compile error
-`solid/internal`, never a fallback); `legacy` compiles every module on legacy (the
-rollback switch); `both` does what `new` does and fails when a module the rebuild compiles
-differs from legacy in code, map, `css` or `cssHash`. With `SOLID_COMPILER_STATS` also
-set, the host counts per generate mode how many `transform` calls the rebuild compiled and how
-many fell back, with the refusal reasons, and reports them when the process exits: to stderr
-for `1`, otherwise as one JSON line appended to the file the variable names.
+`projectTsrxForTypecheck` is not a pipeline: the host (`src/typecheck.rs`) runs
+`solid_tsrx_typecheck` and converts the offsets to UTF-16.
 
 The Vite plugin can then call `transform(code, { passes: { lazy, refresh }, ... })` once instead
 of three times (a change in `solidjs/solid-vite-plugin`, after this lands).
@@ -922,14 +915,18 @@ of three times (a change in `solidjs/solid-vite-plugin`, after this lands).
   CSS, metadata, error message) with a snapshot: `crates/solid_diff/snapshot.tsv` (committed,
   the in-repo inputs) and `corpus/.cache/snapshot.tsv` (the corpus, recorded locally or as a CI
   artifact). `cargo run -p solid_diff --release`; `-- --record` accepts an intended change.
-  While legacy is in the tree, `-- --legacy` compares the two compilers in-process, byte for
-  byte (`docs/legacy-removal.md`).
+  `crates/solid_diff/tests/facts.rs` holds the fact layer's answers on the probes to a golden
+  file, and `solid-fuzz` checks properties of fuzzed inputs' outcomes (no panic, determinism,
+  output that parses and reprints, span independence, no internal error).
 - **Benchmarks**: `benches/compile.rs`, under CodSpeed in CI.
 - **Structure**: `tests/structure.rs` for crate dependencies and the `analyze` rule.
 
 ## Migration
 
-New crates are built beside `crates/solid_legacy` (today's code, moved unchanged). Each step ends with the corpus at zero moves.
+New crates were built beside `crates/solid_legacy` (the compiler as it was, moved unchanged), the
+oracle each step was compared with; each step ended with the corpus at zero moves. Legacy is
+deleted (`docs/legacy-removal.md`): `rebuild-22-legacy-deleted` removed it from the host, the
+harness and the tree.
 
 1. **Gates** (done, local): corpus, ledger, benchmarks.
 2. **Base**: `solid_kernel`, `solid_syntax` (TSX only), `solid_semantic` with `scoping`, `imports`,
@@ -943,8 +940,7 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
    errors as legacy does). Legacy's CSS engine has moved once into the shared leaf crate
    `solid_style`, and the typecheck projection's back end into `solid_tsrx_typecheck`; legacy
    imports both. Decided: TSRX without source maps stays refused until
-   the cutover, where its comment placement changes as an intended ledger change. Then
-   `crates/solid_legacy` is deleted. S3 is built: with source maps the rebuilt `transform`
+   the cutover, where its comment placement changes as an intended ledger change. S3 is built: with source maps the rebuilt `transform`
    compiles TSRX control flow through the lowering moved into `solid_tsrx` (see Syntax), and
    S4 its template sites (dynamic tags, shorthand attributes, raw scripts), and S6 its scoped
    styles: legacy's whole lowering, `style_projection` included, is `solid_tsrx::lower::frontend`,
