@@ -24,6 +24,9 @@ oxc_ast.workspace = true
 oxc_ast_visit.workspace = true
 oxc_span.workspace = true
 oxc_syntax.workspace = true
+oxc_sourcemap.workspace = true
+# `--passes` reprints outputs without comments.
+oxc_codegen.workspace = true
 rustc-hash.workspace = true
 # `noop` stubs the Node-API symbols so the harness runs as a plain binary.
 napi = { version = "3.12", default-features = false, features = ["napi4", "noop"] }

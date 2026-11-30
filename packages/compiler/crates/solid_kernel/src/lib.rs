@@ -100,3 +100,47 @@ pub fn print(program: &oxc_ast::ast::Program<'_>, source_map_path: Option<&str>)
         map: build.map.map(|map| map.to_json_string()),
     }
 }
+
+/// The map of two transforms run one after the other: `outer` maps the final code to the code
+/// `inner` produced, which `inner` maps to the sources. Each mapped position of `outer` takes
+/// the source position of the `inner` segment at or before it on its line, as bundlers compose
+/// a plugin chain's maps; a position `inner` does not cover is left unmapped. `None` when either
+/// map is not a valid map.
+pub fn compose_maps(outer: &str, inner: &str) -> Option<String> {
+    let outer = oxc_sourcemap::SourceMap::from_json_string(outer).ok()?;
+    let inner = oxc_sourcemap::SourceMap::from_json_string(inner).ok()?;
+    let table = inner.generate_lookup_table();
+    let mut builder = oxc_sourcemap::SourceMapBuilder::default();
+    let sources: Vec<u32> = (0..inner.get_sources().len() as u32)
+        .map(|id| {
+            builder.add_source_and_content(
+                inner.get_source(id).unwrap_or_default(),
+                inner.get_source_content(id).unwrap_or_default(),
+            )
+        })
+        .collect();
+    for token in outer.get_tokens() {
+        let (line, column) = (token.get_dst_line(), token.get_dst_col());
+        let traced = token
+            .get_source_id()
+            .and_then(|_| inner.lookup_token(&table, token.get_src_line(), token.get_src_col()));
+        let Some(traced) = traced.filter(|traced| traced.get_dst_line() == token.get_src_line())
+        else {
+            continue;
+        };
+        let name = traced
+            .get_name_id()
+            .and_then(|id| inner.get_name(id))
+            .or_else(|| token.get_name_id().and_then(|id| outer.get_name(id)))
+            .map(|name| builder.add_name(name));
+        builder.add_token(
+            line,
+            column,
+            traced.get_src_line(),
+            traced.get_src_col(),
+            traced.get_source_id().map(|id| sources[id as usize]),
+            name,
+        );
+    }
+    Some(builder.into_sourcemap().to_json_string())
+}

@@ -36,9 +36,10 @@ pub use exports::{
 };
 #[cfg(feature = "node")]
 pub use options::{
-    DirectiveImportOption, RendererOption, ServerFunctionMeta, SourceNamesOption,
-    TransformDirectivesOptions, TransformDirectivesResult, TransformLazyOptions, TransformOptions,
-    TransformRefreshOptions, TransformResult, TransformSourceNamesOptions,
+    DirectiveImportOption, RefreshPassOption, RendererOption, ServerFunctionMeta,
+    SourceNamesOption, TransformDirectivesOptions, TransformDirectivesResult, TransformLazyOptions,
+    TransformOptions, TransformPassesOption, TransformRefreshOptions, TransformResult,
+    TransformSourceNamesOptions,
 };
 #[cfg(all(feature = "node", feature = "tsrx"))]
 pub use typecheck::{

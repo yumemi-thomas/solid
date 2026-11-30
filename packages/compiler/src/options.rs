@@ -108,6 +108,31 @@ pub struct TransformOptions {
     /// Default `["For", "Show", "Switch", "Match", "Loading", "Reveal", "Portal", "Repeat", "Dynamic", "Errored"]`.
     pub built_ins: Option<Vec<String>>,
     pub renderers: Option<Vec<RendererOption>>,
+    /// Passes to run before the JSX transform, on the same parse and print:
+    /// what `transformLazy` and then `transformRefresh` (with this call's
+    /// `filename` and `sourceMap`) would have done to the module.
+    pub passes: Option<TransformPassesOption>,
+}
+
+/// `transform`'s `passes`: each one present runs, in the order lazy, refresh.
+#[napi(object)]
+#[derive(Default, Clone)]
+pub struct TransformPassesOption {
+    /// The `lazy()` module-URL pass (nothing without a `filename`).
+    pub lazy: Option<bool>,
+    /// The solid-refresh pass, with `transformRefresh`'s options (`jsx: false`).
+    pub refresh: Option<RefreshPassOption>,
+}
+
+/// `transformRefresh`'s options other than `filename`, `sourceMap` and `jsx`, which `transform`
+/// gives.
+#[napi(object)]
+#[derive(Default, Clone)]
+pub struct RefreshPassOption {
+    pub bundler: Option<String>,
+    pub fix_render: Option<bool>,
+    pub granular: Option<bool>,
+    pub import_source: Option<String>,
 }
 
 #[napi(object)]

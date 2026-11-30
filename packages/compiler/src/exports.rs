@@ -191,21 +191,44 @@ pub fn transform_source_names(
 
 // The JSX transform. The rebuild compiles every module it implements, and legacy the ones it
 // refuses; `SOLID_COMPILER_PIPELINE=legacy` compiles every module on legacy.
+//
+// With `passes`, the rebuild runs them and the JSX pass on one parse. Legacy has no such
+// pipeline: where it compiles the module, the passes run as their own exports first (`chained`).
 #[napi]
 pub fn transform(code: String, options: Option<TransformOptions>) -> Result<TransformResult> {
     let pipeline = pipeline();
+    let passes = options.as_ref().is_some_and(|o| o.passes.is_some());
     if pipeline == Pipeline::Legacy {
-        return legacy::transform(code, options);
+        return if passes {
+            chained(code, options.unwrap_or_default())
+        } else {
+            legacy::transform(code, options)
+        };
     }
     let rebuilt = rebuilt::transform_or_reason(&code, options.as_ref());
     stats::record(options.as_ref(), rebuilt.as_ref().err().copied());
     let Ok(rebuilt) = rebuilt else {
-        return legacy::transform(code, options);
+        return if passes {
+            chained(code, options.unwrap_or_default())
+        } else {
+            legacy::transform(code, options)
+        };
     };
     if pipeline == Pipeline::New {
         return rebuilt;
     }
     let filename = options.as_ref().and_then(|o| o.filename.clone());
+    if passes {
+        // One map against three composed: the code must match, the maps need not.
+        let expected = chained(code, options.unwrap_or_default());
+        return checked(
+            "transform",
+            filename.as_deref(),
+            rebuilt,
+            expected,
+            |a, b| a.code == b.code && a.css == b.css && a.css_hash == b.css_hash,
+        );
+    }
     let expected = legacy::transform(code, options);
     checked(
         "transform",
@@ -214,4 +237,53 @@ pub fn transform(code: String, options: Option<TransformOptions>) -> Result<Tran
         expected,
         same_result,
     )
+}
+
+/// `transform` with `passes` as the Vite plugin chained it before the option: `transformLazy`,
+/// then `transformRefresh`, then `transform` without `passes`, with their maps composed.
+fn chained(code: String, mut options: TransformOptions) -> Result<TransformResult> {
+    let passes = options.passes.take().unwrap_or_default();
+    let filename = options.filename.clone();
+    let source_map = options.source_map;
+    let mut code = code;
+    let mut maps = Vec::new();
+    if passes.lazy == Some(true) {
+        let lazy = transform_lazy(
+            code,
+            Some(TransformLazyOptions {
+                filename: filename.clone(),
+                source_map,
+            }),
+        )?;
+        code = lazy.code;
+        maps.extend(lazy.map);
+    }
+    if let Some(refresh) = passes.refresh {
+        let refreshed = transform_refresh(
+            code,
+            Some(TransformRefreshOptions {
+                filename,
+                bundler: refresh.bundler,
+                fix_render: refresh.fix_render,
+                granular: refresh.granular,
+                jsx: Some(false),
+                import_source: refresh.import_source,
+                source_map,
+            }),
+        )?;
+        code = refreshed.code;
+        maps.extend(refreshed.map);
+    }
+    let mut result = transform(code, Some(options))?;
+    // A step that changed nothing returns no map: the next one maps to the same code.
+    let mut composed: Option<String> = None;
+    for map in maps.into_iter().chain(result.map.take()) {
+        composed = Some(match composed {
+            None => map,
+            Some(inner) => solid_compile::compose_maps(&map, &inner)
+                .ok_or_else(|| Error::from_reason("transform: a pass returned an invalid map"))?,
+        });
+    }
+    result.map = composed;
+    Ok(result)
 }

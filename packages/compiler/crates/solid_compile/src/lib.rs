@@ -7,7 +7,7 @@ use oxc_allocator::Allocator;
 pub use solid_emit_dom::{DomOptions, DynamicOptions, UniversalOptions};
 pub use solid_emit_ssr::SsrOptions;
 pub use solid_kernel::location;
-pub use solid_kernel::{Diagnostic, Severity};
+pub use solid_kernel::{Diagnostic, Severity, compose_maps};
 use solid_kernel::{Diagnostics, Document, SourceType};
 pub use solid_passes::Bundler;
 pub use solid_passes::Generate;
@@ -146,17 +146,38 @@ pub struct RefreshOptions<'o> {
     pub source_map: bool,
 }
 
+/// The refresh pass's settings, shared by `transformRefresh` and `transform`'s `passes`.
+#[derive(Clone, Copy)]
+pub struct RefreshPass<'o> {
+    pub bundler: Bundler,
+    pub fix_render: bool,
+    pub granular: bool,
+    /// The runtime module, `solid-refresh` by default (`solid-js/refresh` ships the same ABI).
+    pub import_source: Option<&'o str>,
+}
+
+impl RefreshPass<'_> {
+    fn pass(&self, filename: Option<&str>) -> Refresh {
+        Refresh {
+            bundler: self.bundler,
+            fix_render: self.fix_render,
+            granular: self.granular,
+            location_base: filename
+                .map(|filename| solid_kernel::location::relative_path(None, filename)),
+            import_source: self.import_source.unwrap_or("solid-refresh").to_owned(),
+        }
+    }
+}
+
 /// The solid-refresh HMR pass on its own (`transformRefresh`).
 pub fn transform_refresh(source: &str, options: &RefreshOptions<'_>) -> Result<Output, Diagnostic> {
-    let refresh = Refresh {
+    let refresh = RefreshPass {
         bundler: options.bundler,
         fix_render: options.fix_render,
         granular: options.granular,
-        location_base: options
-            .filename
-            .map(|filename| solid_kernel::location::relative_path(None, filename)),
-        import_source: options.import_source.unwrap_or("solid-refresh").to_owned(),
-    };
+        import_source: options.import_source,
+    }
+    .pass(options.filename);
     let path = options.filename.unwrap_or("module.tsx");
     run(
         source,
@@ -326,6 +347,23 @@ pub struct TransformOptions<'o> {
     pub lower_show: bool,
     /// The output mode and its options.
     pub generate: Generate<'o>,
+    /// The passes to run before the JSX pass, on the same tree (`passes`).
+    pub passes: Passes<'o>,
+}
+
+/// What `transform` runs before the JSX pass: what `transformLazy` and `transformRefresh` would
+/// have done to the module, on the tree the JSX pass then lowers. One parse and one print.
+#[derive(Clone, Copy, Default)]
+pub struct Passes<'o> {
+    /// The `lazy()` module-URL pass (nothing without a `filename`, as `transformLazy`).
+    pub lazy: bool,
+    pub refresh: Option<RefreshPass<'o>>,
+}
+
+impl Passes<'_> {
+    fn any(&self) -> bool {
+        self.lazy || self.refresh.is_some()
+    }
 }
 
 /// The control-flow components imported from the runtime by default (`builtIns`).
@@ -358,6 +396,10 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
         )))
     };
     if options.tsrx {
+        // `transformLazy` and `transformRefresh` do not read TSRX.
+        if options.passes.any() {
+            return unsupported("passes on TSRX");
+        }
         #[cfg(feature = "tsrx")]
         return transform_tsrx(source, options);
         #[cfg(not(feature = "tsrx"))]
@@ -417,10 +459,44 @@ pub fn transform_module<'a>(
     mut module: Module<'a>,
     options: &TransformOptions<'_>,
 ) -> Result<Transformed, Diagnostic> {
-    if let Some(required) = options.require_import_source
-        && !module.has_jsx_import_source(required)
-    {
-        return Ok(Transformed::Output(Output::source(module.source())));
+    // As `transformLazy`: without a filename there is nothing to resolve against.
+    let lazy = (options.passes.lazy && options.filename.is_some()).then_some(Lazy);
+    let refresh = options
+        .passes
+        .refresh
+        .map(|refresh| refresh.pass(options.filename));
+    let skipped = options
+        .require_import_source
+        .is_some_and(|required| !module.has_jsx_import_source(required));
+    // Refresh hoists and wraps component declarations, and the JSX facts are positional (what
+    // legacy has learned when it reaches a root): the JSX pass analyzes the tree refresh left.
+    // Lazy only appends arguments, which no JSX fact reads, so without refresh it shares the
+    // JSX pass's analysis of the untouched tree.
+    let mut before: Vec<&dyn Pass> = Vec::with_capacity(2);
+    if refresh.is_some() || skipped {
+        before.extend(lazy.as_ref().map(|lazy| lazy as &dyn Pass));
+        before.extend(refresh.as_ref().map(|refresh| refresh as &dyn Pass));
+    }
+    let with_jsx = lazy.as_ref().filter(|_| before.is_empty());
+    let passed = run_passes(allocator, &mut module, &before, refresh.as_ref())?;
+    if skipped {
+        if !passed {
+            return Ok(Transformed::Output(Output::source(module.source())));
+        }
+        // What the passes left, as their own export would print it.
+        let printed = solid_kernel::print(
+            &module.program,
+            options
+                .source_map
+                .then_some(options.filename.unwrap_or("module.tsx")),
+        );
+        return Ok(Transformed::Output(Output {
+            code: printed.code,
+            map: printed.map,
+            diagnostics: Vec::new(),
+            server_functions: ServerFunctions::default(),
+            css: None,
+        }));
     }
     // The mode's options the plan reads, and when the transform learns a statement's bindings:
     // the DOM and universal after the statement, SSR before it.
@@ -494,13 +570,17 @@ pub fn transform_module<'a>(
         lower_show: plan_options.lower_show,
         ..Options::default()
     };
-    let facts = solid_semantic::analyze(&module, jsx.needs(), &analysis);
+    let needs = with_jsx.map_or(jsx.needs(), |lazy| jsx.needs() | lazy.needs());
+    let facts = solid_semantic::analyze(&module, needs, &analysis);
     let plans = match solid_plan::build(&module, &facts, &plan_options) {
         Ok(plans) => plans,
         Err(unsupported) => return Ok(Transformed::Unsupported(unsupported)),
     };
     let mut diagnostics = Diagnostics::default();
     let mut cx = PassCx::new(allocator, &facts, &mut diagnostics).with_plans(&plans);
+    if let Some(lazy) = with_jsx {
+        lazy.run(&mut module, &mut cx);
+    }
     jsx.run(&mut module, &mut cx);
     if let Some(unsupported) = cx.unsupported.take() {
         return Ok(Transformed::Unsupported(unsupported));
@@ -524,4 +604,34 @@ pub fn transform_module<'a>(
         server_functions: ServerFunctions::default(),
         css: None,
     }))
+}
+
+/// Runs `passes` on the parsed module, on facts of the untouched tree; whether they changed it.
+fn run_passes<'a>(
+    allocator: &'a Allocator,
+    module: &mut Module<'a>,
+    passes: &[&dyn Pass],
+    refresh: Option<&Refresh>,
+) -> Result<bool, Diagnostic> {
+    if passes.is_empty() {
+        return Ok(false);
+    }
+    let needs = passes
+        .iter()
+        .fold(Needs::default(), |needs, pass| needs | pass.needs());
+    let analysis = Options {
+        refresh: refresh.map(Refresh::analysis).unwrap_or_default(),
+        ..Options::default()
+    };
+    let facts = solid_semantic::analyze(module, needs, &analysis);
+    let mut diagnostics = Diagnostics::default();
+    let mut cx = PassCx::new(allocator, &facts, &mut diagnostics);
+    for pass in passes {
+        pass.run(module, &mut cx);
+    }
+    let changed = cx.changed();
+    if let Some(error) = diagnostics.iter().find(|d| d.severity == Severity::Error) {
+        return Err(error.clone());
+    }
+    Ok(changed)
 }
