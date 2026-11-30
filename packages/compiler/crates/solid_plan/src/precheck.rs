@@ -53,6 +53,31 @@ pub fn precheck(module: &Module<'_>, _options: &PlanOptions<'_>) -> Result<Prech
     }
 }
 
+/// The compile error for the first member tag that does not start with a value (`<class.v>`),
+/// for passes that print JSX without running [`precheck`] (refresh keeps JSX as written).
+pub fn member_tag_error(module: &Module<'_>) -> Option<Diagnostic> {
+    struct MemberTags<'s>(Precheck<'s>);
+    impl<'a> Visit<'a> for MemberTags<'_> {
+        fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
+            if self.0.error.is_none() {
+                self.0.member_tag(&element.opening_element.name);
+                oxc_ast_visit::walk::walk_jsx_element(self, element);
+            }
+        }
+    }
+    let mut check = MemberTags(Precheck {
+        source: module.source(),
+        lists: 0,
+        module_block: false,
+        module_item: false,
+        found: None,
+        error: None,
+        seen: Prechecked::default(),
+    });
+    check.visit_program(&module.program);
+    check.0.error
+}
+
 struct Precheck<'s> {
     source: &'s str,
     /// How many statement lists the walk is inside.
