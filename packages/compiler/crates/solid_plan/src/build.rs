@@ -865,8 +865,8 @@ impl Builder<'_, '_> {
         {
             // Of several, the last one wins, as it does in the markup.
             return attributes
-                .filter(|(name, _)| *name == "value")
-                .last()
+                .rev()
+                .find(|(name, _)| *name == "value")
                 .map(|(_, attribute)| {
                     Ok(Selection::Select {
                         slot,
