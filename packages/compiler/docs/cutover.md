@@ -244,6 +244,9 @@ outside the package).
 
 All of these disappear when numbering follows source order (`simplification.md` step 26), except
 `binding the transform may not see`, which goes when static values follow scope (step 23).
+Batch 5 (C2, C4) removed the order.rs ones and `this as a nested root's own tag`; `JSX in a
+copied expression` is now the plan's (an `<option>`'s value, `selected` or sole text with JSX,
+which the server reads twice). The four plan guards remain (batch 5's optional C5a-d).
 
 | Reason | Where |
 | --- | --- |

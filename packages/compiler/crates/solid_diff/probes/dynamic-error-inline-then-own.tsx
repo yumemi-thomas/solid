@@ -1,5 +1,5 @@
-// Dynamic mode: an error in a root a universal element lowers inline stops the walk and is
-// reported (legacy recorded it and reported the element's own later error instead).
+// Dynamic mode: the element's own error is reported, its root coming first in source order
+// (legacy too; until batch 5 the rebuild lowered the nested roots inline and reported theirs).
 export const a = (
   <view s={<div classList={{ a: 1 }} />} t={<p classList={{ t: 1 }} />}>
     {<b classList={{ b: 1 }} />}

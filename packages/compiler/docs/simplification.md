@@ -413,6 +413,12 @@ Babel drops a compile error, and kept the assignment of a ref target holding JSX
 
 ### 26. Numbering and template order in legacy's lowering order, and `shape.rs` mirroring `build.rs`
 
+**Done in batch 5** (`docs/batch-5-numbering-design.md`, "Implementation"): roots are laid out in
+source order (`Plans::order`), captures decided by the plan (`Plans::captures`); `traverse`,
+order.rs, both shape.rs, `universal::shape` and the walk-order flags are deleted. Class D's
+order.rs refusals went; the four plan guards (declaration pattern, class property key, class
+property arrow parameters, class inside a root) remain, for C5a-d.
+
 - **Where.** `solid_plan::traverse` and its state (`crates/solid_plan/src/order.rs`, 1,725 lines),
   with the `Lower` and `Inline` traits (`:179, 201`). Each emitter's description of its output:
   `crates/solid_emit_dom/src/shape.rs` (614 lines, "each function here mirrors the one in
