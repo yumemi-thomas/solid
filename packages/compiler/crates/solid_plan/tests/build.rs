@@ -135,10 +135,8 @@ fn anything_dynamic_is_unsupported() {
         "JSX in a declaration pattern"
     );
     plans("const a = <p ref={r[<b />]} />;").expect("a ref holding JSX plans");
-    assert_eq!(
-        reason("const a = <p>{new (class { x = <b />; })().x}</p>;"),
-        "JSX in a class inside a root"
-    );
+    plans("const a = <p>{new (class { x = <b />; })().x}</p>;")
+        .expect("a class inside a root plans");
     // A fragment class arrow's `this` is captured like any other root's (simplification step 6).
     let fragment = plans("class K { x = () => <>{this.y}</>; }").expect("planned");
     assert_eq!(fragment.this_capturers.len(), 1);

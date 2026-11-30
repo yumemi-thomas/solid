@@ -2445,15 +2445,6 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
         self.visit_expression(value);
     }
 
-    fn visit_class(&mut self, class: &Class<'a>) {
-        // The transform reaches a class inside a root with the deferred walk, which lowers its
-        // property values out of source order.
-        if !self.stack.is_empty() && contains_jsx(|find| find.visit_class(class)) {
-            return self.fail(Unsupported::new(class.span, "JSX in a class inside a root"));
-        }
-        oxc_ast_visit::walk::walk_class(self, class);
-    }
-
     fn visit_function(&mut self, function: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
         self.functions += 1;
         oxc_ast_visit::walk::walk_function(self, function, flags);

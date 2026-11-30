@@ -271,8 +271,13 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             || input
                 .path
                 .ends_with("babel-plugin/test/__universal_fixtures__/components/code.js"));
+    // Batch 5, C5d: a class inside a root compiles; `this` in its members is the instance
+    // (legacy lowered its property values with the deferred walk, out of source order, and read
+    // a `_self$` declared elsewhere or not at all).
+    let class_inside_root = input.filename == "dom-class-inside-root.tsx";
     tsrx_spans
         || tsrx_shadowing
+        || class_inside_root
         || ref_optional
         || show_kept
         || children_object
@@ -818,10 +823,10 @@ fn rebuilt_transform_falls_back_per_module() {
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
-    assert_eq!(
-        coverage("dom-nested-class.tsx"),
-        Coverage::Fallback("JSX in a class inside a root")
-    );
+    // C5d: a class inside a root compiles.
+    for probe in ["dom-nested-class.tsx", "dom-class-inside-root.tsx"] {
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
+    }
     // Batch 5: with roots laid out in source order, a function in a computed method key is a
     // function like any other.
     assert_eq!(coverage("dom-this-computed-key.tsx"), Coverage::Templates);
