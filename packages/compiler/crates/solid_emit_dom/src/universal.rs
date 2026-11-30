@@ -689,7 +689,9 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                     planned.push(Planned::Node(NodeLayout::Fragment(layout), fragment.span));
                 }
                 PlanNode::Foreign(_) => {
-                    return Err(Unsupported::new(element.span, "foreign child").into());
+                    return Err(
+                        Unsupported::internal(element.span, "foreign child of an element").into(),
+                    );
                 }
             }
         }

@@ -17,7 +17,10 @@ const KNOWN: &[(u64, &str)] = &[];
 /// `docs/simplification.md`. Goes with legacy.
 const KNOWN_LEGACY: &[(u64, &str)] = &[
     // Step 5: the first compile error stops the walk.
-    (781, "5eed-781-first-error.tsx"),
+    (253, "5eed-253-first-error.tsx"),
+    (519, "5eed-519-first-error.tsx"),
+    (833, "5eed-833-first-error.tsx"),
+    (1201, "5eed-1201-first-error.tsx"),
     // Step 8: a hole claims no node inside its run as its marker.
     (340, "5eed-340-claimed-marker.tsx"),
     // Step 9: a nested one-part SSR template keeps its ref temp.
@@ -26,24 +29,15 @@ const KNOWN_LEGACY: &[(u64, &str)] = &[
     (1218, "5eed-1218-nested-ref.tsx"),
     (1338, "5eed-1338-nested-ref.tsx"),
     (1392, "5eed-1392-nested-ref.tsx"),
+    (1881, "5eed-1881-nested-ref.tsx"),
     // Step 16: an SSR statement root's temps are declared before its statement.
-    (397, "5eed-397-ssr-temps.tsx"),
     (706, "5eed-706-ssr-temps.tsx"),
-    (1315, "5eed-1315-ssr-temps.tsx"),
-    (1319, "5eed-1319-ssr-temps.tsx"),
-    (1751, "5eed-1751-ssr-temps.tsx"),
-    (1857, "5eed-1857-ssr-temps.tsx"),
-    // Batch 3, step 2: the printer keeps the parentheses of a comparison operand.
-    (187, "5eed-187-parenthesized.tsx"),
     // Batch 3, step 3: a value folded through a binding is template text.
-    (607, "5eed-607-folded-text.tsx"),
     (1184, "5eed-1184-folded-text.tsx"),
     (1320, "5eed-1320-folded-text.tsx"),
     (1372, "5eed-1372-folded-text.tsx"),
     (1626, "5eed-1626-folded-text.tsx"),
     (1704, "5eed-1704-folded-text.tsx"),
-    // Batch 4: a boolean textarea default value is empty content.
-    (1819, "5eed-1819-textarea.tsx"),
 ];
 
 #[test]

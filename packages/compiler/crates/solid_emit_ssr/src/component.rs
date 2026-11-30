@@ -4,7 +4,7 @@
 
 use solid_plan::{
     Callee, Component, ComponentChild, ComponentRef, Fragment, FragmentChild, Hole, PlanNode,
-    PropEntry, PropForm, Unsupported,
+    PropEntry, PropForm,
 };
 
 use crate::lower::Lowering;
@@ -74,18 +74,6 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         }
         // Babel wraps a dynamic child by the children `filterChildren` keeps.
         let wrap = component.several_children;
-        // Without the memo helper, the getter of one wrapped child takes the body of any call
-        // whose first argument is a function, which the shape does not tell.
-        if wrap
-            && options.memo_wrapper.is_none()
-            && matches!(
-                component.children.as_slice(),
-                [ComponentChild::Expression { dynamic: true, .. }
-                    | ComponentChild::Spread { dynamic: true, .. }]
-            )
-        {
-            return Err(Unsupported::new(component.span, "SSR one child without a memo").into());
-        }
         let mut children = Vec::new();
         for child in &component.children {
             match child {

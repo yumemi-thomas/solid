@@ -2,14 +2,11 @@
 //! names a binding of the module, in which case the transform leaves it alone instead of
 //! importing the built-in.
 //!
-//! The legacy transform asks Babel's `scope.hasBinding`, which registers every declaration of a
-//! scope up front, so a declaration later in the same scope still counts. Oxc's scoping answers
-//! the same question: the tag's reference resolves. Two cases answer [`Shadowing::Unknown`]
-//! because the legacy scan disagrees with scoping there: a tag that resolves only to an enum or
-//! a namespace (legacy does not register those), and a tag that does not resolve while a
-//! binding of that name exists in an enclosing scope (a type-only import, which legacy does
-//! register). A lexical declaration in a `switch` case also differs (legacy does not register
-//! it); no input has one, and it reads as shadowed here.
+//! Scoping answers: the tag shadows the built-in when its reference resolves to a value (a
+//! variable, function, class, value import, enum or instantiated namespace), and not when it
+//! resolves to nothing or to a type alone (`import type { Show }`, an interface). Legacy asked
+//! Babel's `scope.hasBinding`, which registers type-only imports and not enums or namespaces:
+//! `<Show>` after `import type { Show }` was written bare, and the import erased.
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
@@ -21,7 +18,6 @@ use rustc_hash::FxHashMap;
 pub enum Shadowing {
     Shadowed,
     Unshadowed,
-    Unknown,
 }
 
 /// The answer for every JSX tag identifier spelled like a built-in, keyed by the tag's
@@ -71,32 +67,17 @@ impl<'a> Visit<'a> for Scan<'_> {
 
 impl Scan<'_> {
     fn answer(&self, identifier: &IdentifierReference<'_>) -> Shadowing {
-        let Some(reference) = identifier.reference_id.get() else {
-            return Shadowing::Unknown;
-        };
-        let reference = self.scoping.get_reference(reference);
-        if let Some(symbol) = reference.symbol_id() {
-            let flags = self.scoping.symbol_flags(symbol);
-            let legacy_registers = flags.intersects(
-                SymbolFlags::Variable
-                    | SymbolFlags::CatchVariable
-                    | SymbolFlags::Function
-                    | SymbolFlags::Class
-                    | SymbolFlags::Import
-                    | SymbolFlags::TypeImport,
-            );
-            return if legacy_registers {
-                Shadowing::Shadowed
-            } else {
-                Shadowing::Unknown
-            };
-        }
-        let declared = self
-            .scoping
-            .scope_ancestors(reference.scope_id())
-            .any(|scope| self.scoping.get_binding(scope, identifier.name).is_some());
-        if declared {
-            Shadowing::Unknown
+        let value = identifier
+            .reference_id
+            .get()
+            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
+            .is_some_and(|symbol| {
+                self.scoping.symbol_flags(symbol).intersects(
+                    SymbolFlags::Value | SymbolFlags::CatchVariable | SymbolFlags::Import,
+                )
+            });
+        if value {
+            Shadowing::Shadowed
         } else {
             Shadowing::Unshadowed
         }

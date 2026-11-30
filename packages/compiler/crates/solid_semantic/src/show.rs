@@ -396,6 +396,14 @@ impl Collector<'_, '_> {
         if !self.is_show(element) {
             return None;
         }
+        // A static marker before the element would mark the ternary, which would then read
+        // `when` once: the component keeps reading it, as written.
+        if self
+            .marker
+            .is_some_and(|(module, marker)| module.is_marked(element.span.start, marker))
+        {
+            return None;
+        }
         let mut when = None;
         let mut fallback = None;
         for item in &element.opening_element.attributes {

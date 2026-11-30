@@ -7,7 +7,7 @@ publish = false
 description = "The pipeline: parse once, analyze once, run the passes on one tree, print once."
 
 [features]
-# The TSRX frontend; without it TSRX sources are refused (legacy reports its own error).
+# The TSRX frontend; without it a TSRX source is a configuration error (in legacy's words).
 tsrx = ["solid_syntax/tsrx"]
 
 [dependencies]

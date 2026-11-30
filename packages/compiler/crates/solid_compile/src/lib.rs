@@ -382,6 +382,15 @@ pub fn default_built_ins() -> Vec<String> {
         .collect()
 }
 
+/// A module the rebuild stopped on: compiled some other way, or an internal compile error when
+/// an invariant broke.
+fn refused(unsupported: Unsupported) -> Result<Transformed, Diagnostic> {
+    match unsupported.internal_error() {
+        Some(error) => Err(error),
+        None => Ok(Transformed::Unsupported(unsupported)),
+    }
+}
+
 /// What the rebuilt JSX transform makes of a module.
 pub enum Transformed {
     Output(Output),
@@ -393,21 +402,24 @@ pub enum Transformed {
 /// rebuild implements. A parse error is the compile error the parser reports, and an unknown
 /// extension is a configuration error (`solid/configuration`).
 pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transformed, Diagnostic> {
-    let unsupported = |reason| {
-        Ok(Transformed::Unsupported(Unsupported::new(
-            Default::default(),
-            reason,
-        )))
+    let configuration = |message: &str| {
+        Err(Diagnostic::error(
+            "solid/configuration",
+            solid_kernel::Span::default(),
+            message,
+        ))
     };
     if options.tsrx {
         // `transformLazy` and `transformRefresh` do not read TSRX.
         if options.passes.any() {
-            return unsupported("passes on TSRX");
+            return configuration("`passes` do not apply to TSRX sources");
         }
         #[cfg(feature = "tsrx")]
         return transform_tsrx(source, options);
         #[cfg(not(feature = "tsrx"))]
-        return unsupported("TSRX syntax");
+        return configuration(
+            "TSRX sources require a @solidjs/compiler build with the `tsrx` feature",
+        );
     }
     let path = options.filename.unwrap_or("");
     let source_type = solid_syntax::source_type(path)?;
@@ -573,9 +585,7 @@ pub fn transform_module<'a>(
     // not JavaScript.
     match solid_plan::precheck(&module, &plan_options) {
         Ok(_) => {}
-        Err(solid_plan::Rejected::Unsupported(unsupported)) => {
-            return Ok(Transformed::Unsupported(unsupported));
-        }
+        Err(solid_plan::Rejected::Unsupported(unsupported)) => return refused(unsupported),
         Err(solid_plan::Rejected::Error(error)) => return Err(error),
     }
     let jsx = Jsx {
@@ -601,7 +611,7 @@ pub fn transform_module<'a>(
     let facts = solid_semantic::analyze(&module, needs, &analysis);
     let plans = match solid_plan::build(&module, &facts, &plan_options) {
         Ok(plans) => plans,
-        Err(unsupported) => return Ok(Transformed::Unsupported(unsupported)),
+        Err(unsupported) => return refused(unsupported),
     };
     let mut diagnostics = Diagnostics::default();
     let mut cx = PassCx::new(allocator, &facts, &mut diagnostics).with_plans(&plans);
@@ -610,7 +620,7 @@ pub fn transform_module<'a>(
     }
     jsx.run(&mut module, &mut cx);
     if let Some(unsupported) = cx.unsupported.take() {
-        return Ok(Transformed::Unsupported(unsupported));
+        return refused(unsupported);
     }
     if let Some(error) = diagnostics
         .iter()

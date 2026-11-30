@@ -410,7 +410,8 @@ pub enum AttributeForm<'p> {
         value: ExprRef,
         object: &'p ObjectValue,
     },
-    /// `_$ssrStyle(v)` for a `style` object with a spread (its values folded), between quotes.
+    /// `_$ssrStyle(v)` for a `style` object with a spread or a key with no text (its values
+    /// folded), between quotes.
     StyleSpread {
         value: ExprRef,
         object: &'p ObjectValue,
@@ -422,8 +423,8 @@ pub enum AttributeForm<'p> {
         value: ExprRef,
         object: &'p ObjectValue,
     },
-    /// `_$ssrClassName(v)` for a `class` object with a spread (its values folded), between
-    /// quotes.
+    /// `_$ssrClassName(v)` for a `class` object with a spread or a key with no text (its values
+    /// folded), between quotes.
     ClassSpread {
         value: ExprRef,
         object: &'p ObjectValue,

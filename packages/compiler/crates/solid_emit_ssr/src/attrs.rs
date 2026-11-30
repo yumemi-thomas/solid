@@ -2,7 +2,7 @@
 //! what each planned attribute writes into the template (`transformAttributes`).
 
 use oxc_span::Span;
-use solid_plan::{AttrSlot, Confident, Element, InlineValue, ObjectKey, PlanExpr, Unsupported};
+use solid_plan::{AttrSlot, Confident, Element, InlineValue, ObjectKey, PlanExpr};
 use solid_semantic::static_value::format_number;
 
 use crate::lower::Lowering;
@@ -91,16 +91,6 @@ pub(crate) fn plan<'e>(
             ),
         };
         if bound.contains(&index) {
-            // Legacy folds an object's values into `_$ssrSelect`'s argument.
-            if bound.last() == Some(&index)
-                && let AttrSlot::Write {
-                    object: Some(object),
-                    ..
-                } = slot
-                && object.folds()
-            {
-                return Err(Unsupported::new(span, "SSR folded select value").into());
-            }
             continue;
         }
         let key = if key == "$key" { "_key" } else { key };
@@ -429,22 +419,14 @@ fn write<'p>(
     link: Option<String>,
     parts: &mut Parts,
 ) -> Result<(), Refusal> {
-    let spread = object.is_some_and(|object| {
+    // A spread, or a key with no text (a BigInt, a string with a lone surrogate), leaves no
+    // property list to write: the object is written whole, for the runtime to read.
+    let whole = object.is_some_and(|object| {
         object
             .properties
             .iter()
-            .any(|property| property.key == ObjectKey::Spread)
+            .any(|property| matches!(property.key, ObjectKey::Spread | ObjectKey::Unnamed { .. }))
     });
-    if let Some(object) = object
-        && !spread
-        && object
-            .properties
-            .iter()
-            .any(|property| matches!(property.key, ObjectKey::Unnamed { .. }))
-        && matches!(key, "class" | "style")
-    {
-        return Err(Unsupported::new(span, "SSR object key without text").into());
-    }
     let form = match (key, object) {
         // A nullish `class` or `style` omits the attribute.
         ("class" | "style", None) => {
@@ -458,7 +440,7 @@ fn write<'p>(
                 value,
             }
         }
-        ("style", Some(object)) if spread => {
+        ("style", Some(object)) if whole => {
             lowering.request("ssrStyle");
             AttributeForm::StyleSpread { value, object }
         }
@@ -472,7 +454,7 @@ fn write<'p>(
             });
             AttributeForm::StyleObject { value, object }
         }
-        ("class", Some(object)) if spread => {
+        ("class", Some(object)) if whole => {
             lowering.request("ssrClassName");
             AttributeForm::ClassSpread { value, object }
         }
