@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use napi::Either;
 use solidjs_compiler::{RendererOption, SourceNamesOption};
 
+pub mod canonical;
 pub mod errors;
 pub mod facts;
 pub mod inputs;
@@ -19,6 +20,7 @@ pub mod passes;
 pub mod snapshot;
 pub mod tasks;
 
+pub use canonical::{Canonicalized, canonical, canonical_equal};
 pub use inputs::{Input, InputKind};
 pub use tasks::{Coverage, Exports, LEGACY, REBUILT, Task, all_tasks, rebuild_coverage};
 
