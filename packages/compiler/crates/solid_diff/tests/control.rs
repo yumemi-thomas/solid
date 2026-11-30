@@ -97,7 +97,21 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     // read its `_self$` as an assignable binding, and assigned the `const`).
     let this_ref =
         ["dom-this-ref.tsx", "dom-this-ref-forms.tsx"].contains(&input.filename.as_str());
-    tsrx_spans || tsrx_shadowing || first_error || fragment_arrow || ssr_temps || this_ref
+    // Step 8: a hole claims no node inside its run as its marker (legacy claimed a folded value
+    // the run inserts, and never declared it).
+    let claimed_marker = [
+        "dom-marker-claim-component.tsx",
+        "dom-marker-claim-run.tsx",
+        "dom-static-child-marker-reused.tsx",
+    ]
+    .contains(&input.filename.as_str());
+    tsrx_spans
+        || tsrx_shadowing
+        || first_error
+        || fragment_arrow
+        || ssr_temps
+        || this_ref
+        || claimed_marker
 }
 
 /// Step 4: legacy's DOM spans a fragment's array like its first child, the rebuild like the

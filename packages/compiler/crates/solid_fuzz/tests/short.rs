@@ -15,10 +15,14 @@ const ITERATIONS: u64 = 2_000;
 const KNOWN: &[(u64, &str)] = &[
     // Step 16: an SSR statement root's temps are declared before its statement.
     (311, "5eed-311-ssr-temps.tsx"),
+    // Step 8: a hole claims no node inside its run as its marker.
+    (340, "5eed-340-claimed-marker.tsx"),
     // Step 6: a fragment class arrow's `this` capture goes in the arrow.
     (361, "5eed-361-fragment-arrow.tsx"),
     // Step 16, as 311.
     (706, "5eed-706-ssr-temps.tsx"),
+    // Step 8, as 340.
+    (1366, "5eed-1366-claimed-marker.tsx"),
     // Step 5: the first of several compile errors is reported, not the last.
     (1499, "5eed-1499-first-error.tsx"),
 ];
