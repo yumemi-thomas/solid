@@ -53,25 +53,6 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
         }
     };
 
-    // A component ref's method reads `Array.isArray`, and a spread element's call or an option's
-    // `undefined`, which `hoistProps` takes for the globals: a binding of that name anywhere in
-    // the module could be what legacy reads there.
-    let shadowed = |global: &str| cx.facts.scoping.symbol_names().any(|name| name == global);
-    if options.hoist_props && imports.contains("applyRef") && shadowed("Array") {
-        cx.unsupported = Some(solid_plan::Unsupported::new(
-            Default::default(),
-            "SSR hoisted ref with a shadowed Array",
-        ));
-        return;
-    }
-    if options.hoist_props && shadowed("undefined") {
-        cx.unsupported = Some(solid_plan::Unsupported::new(
-            Default::default(),
-            "SSR hoisted props with a shadowed undefined",
-        ));
-        return;
-    }
-
     let memo = options.memo_wrapper.map(|memo| format!("_${memo}"));
     let mut wont_escape = rustc_hash::FxHashSet::default();
     // The lowered `<Show>` elements whose children are a root of their own, and the callback

@@ -112,6 +112,14 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             .path
             .ends_with("web/test/hydration/ref-snapshot-read-5232.spec.tsx")
             || input.filename == "ssr-nested-ref-one-part.tsx");
+    // Step 10: `hoistProps` never captures the `Array` and `undefined` the builder generates
+    // (legacy captured a binding of that name, or kept the literal for it).
+    let generated_globals = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
+        && [
+            "ssr-hoist-props-array.tsx",
+            "ssr-hoist-props-shadowed-undefined.tsx",
+        ]
+        .contains(&input.filename.as_str());
     tsrx_spans
         || tsrx_shadowing
         || first_error
@@ -120,6 +128,7 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         || this_ref
         || claimed_marker
         || nested_ref
+        || generated_globals
 }
 
 /// Step 4: legacy's DOM spans a fragment's array like its first child, the rebuild like the
@@ -989,10 +998,13 @@ fn rebuilt_ssr_transform_probes() {
             "{probe}"
         );
     }
-    assert_eq!(
-        coverage("ssr-hoist-props-array.tsx"),
-        Coverage::Fallback("SSR hoisted ref with a shadowed Array")
-    );
+    // A generated `Array.isArray` or `undefined` is never a capture (simplification step 10).
+    for probe in [
+        "ssr-hoist-props-array.tsx",
+        "ssr-hoist-props-shadowed-undefined.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Components, "{probe}");
+    }
     let input = inputs
         .iter()
         .find(|input| input.path.ends_with("probes/ssr-nested-stolen-setup.tsx"))
