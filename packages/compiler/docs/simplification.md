@@ -514,3 +514,8 @@ outcome moves: the snapshot and the ledger hold, and new tasks record the new pa
 | Count | 6 files in 3 Rust crates plus the host and the JS types; 0 emitter files | 9 or more files, including refactoring two pass entry points, a shared name allocator and the three mode transforms' binding scans |
 
 Record the actual list in the commit that lands it. That list is the proof.
+
+Done as a prototype on `rebuild-feature-passes`: `docs/feature-cost-proof.md` has the actual
+list, the correctness check against the chain and the measurements. Two rows above turned out
+wrong: the JSX pass needs a second analysis after refresh, and legacy's binding scans help it
+here rather than hurt it.

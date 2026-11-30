@@ -93,7 +93,10 @@ source ─▶ parse ─▶ analyze ─▶ plan ─▶ passes (in order, one tree
 Two phases, enforced by types:
 
 1. **Analyze.** `analyze(&Module, &Needs) -> Facts` and `plan(&Module, &Facts) -> Plans` run once,
-   on the untouched tree, before any change. They take `&Module` only.
+   on the untouched tree, before any change. They take `&Module` only. A pass that moves
+   declarations (`refresh` hoists and wraps components) ends a stage: the JSX facts are
+   positional, so the passes after it run on an analysis of the tree it left (one parse, two
+   analyses, one print; `docs/feature-cost-proof.md`).
 2. **Change.** Passes take `&mut Module` and `&Facts`. They never call `analyze`;
    `solid_passes` does not depend on the functions that build facts, only on the fact types
    (the structure test checks the `use` paths).
