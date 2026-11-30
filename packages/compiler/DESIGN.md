@@ -704,9 +704,9 @@ for a node that does not declare it (legacy hands the name to whatever it walks 
 root if need be: a claim taken by another node, left untaken, or any insert marker the finished
 root does not declare); an `<option>` with two `value` or `selected` attributes; in SSR, a
 module-level declaration where one declarator's root is wrapped in the `this` capture and
-another's has setup, and a wrapped root holding a lowered `<Show>`. Matched: the `this`
-capture's arrow around a root is a function legacy's deferred walk enters (the traversal walks
-the root's value inside it); generated arrows (the dummy node) are never source callees in the
+another's has setup. Matched: the `this` capture's arrow around a root is a function legacy's
+deferred walk enters (the traversal walks the root's value inside it, a lowered `<Show>`'s body
+and fallback in the order that walk meets them); generated arrows (the dummy node) are never source callees in the
 SSR splicer; a `children` expression that stays an attribute (beside JSX children, or on a void
 element) counts for `detectExpressions`; the
 taken names leave out what lowering `<Show>` removes (a lowered callback's parameter and its

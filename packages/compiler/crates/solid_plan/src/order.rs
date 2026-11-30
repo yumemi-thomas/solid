@@ -921,21 +921,6 @@ impl<'p, L: Lower> State<'p, L> {
             && self.frames.is_empty()
             && !inline
             && matches!(placement, Placement::InPlace | Placement::Hoisted);
-        // SSR: legacy's walk of the capture's arrow around a module-level root meets a lowered
-        // `<Show>`'s body and its fallback in an order the traversal does not replay (a
-        // module-level `this` is `undefined` in a module anyway).
-        if wrapped
-            && self.mode == Mode::Ssr
-            && self.plans.root(key).nested.iter().any(|nested| {
-                matches!(
-                    nested,
-                    RootKey::ShowBody { .. } | RootKey::ShowCallbackBody { .. }
-                )
-            })
-        {
-            self.unsupported(span, "SSR this capture around a Show");
-            return None;
-        }
         // SSR: the capture's arrow around a declarator's root at module level is a function body
         // legacy's walk enters before the statement's setup is placed, which then takes the
         // setup of the statement's other declarators, before or after it.
