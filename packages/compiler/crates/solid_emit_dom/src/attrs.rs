@@ -641,11 +641,9 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
             .collect();
         let label = options.binding_names.then(|| Label {
             name: element.tag.clone(),
-            loc: options.location_base.map(|base| {
-                let (line, column) =
-                    solid_kernel::location::line_column(self.source, spread.offset);
-                format!("{base}:{line}:{}", column + 1)
-            }),
+            loc: options
+                .location_base
+                .map(|base| self.loc(base, spread.offset)),
         });
         self.operations.push(Operation::Spread(SpreadCall {
             element: element_id.to_owned(),
@@ -719,11 +717,9 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                 })
                 .collect::<Vec<_>>()
                 .join(", "),
-            loc: options.location_base.map(|base| {
-                let (line, column) =
-                    solid_kernel::location::line_column(self.source, slots[0].offset);
-                format!("{base}:{line}:{}", column + 1)
-            }),
+            loc: options
+                .location_base
+                .map(|base| self.loc(base, slots[0].offset)),
         });
         self.operations.push(Operation::Effect(EffectCall {
             span: slots[0].span,

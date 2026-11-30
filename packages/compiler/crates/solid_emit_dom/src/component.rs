@@ -83,11 +83,9 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
         let options = self.emitter.options;
         let label = options.component_names.then(|| Label {
             name: component.label.clone(),
-            loc: options.location_base.map(|base| {
-                let (line, column) =
-                    solid_kernel::location::line_column(self.source, component.opening_span.start);
-                format!("{base}:{line}:{}", column + 1)
-            }),
+            loc: options
+                .location_base
+                .map(|base| self.loc(base, component.opening_span.start)),
         });
         Ok(ComponentLayout {
             plan: component,

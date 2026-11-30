@@ -26,6 +26,53 @@ pub fn line_column(source: &str, offset: u32) -> (usize, usize) {
     (line, column)
 }
 
+/// The line starts of a source, for [`line_column`]'s answers without rescanning the source
+/// before each offset.
+#[derive(Debug)]
+pub struct Lines {
+    /// The offset after each line terminator, in order.
+    starts: Vec<u32>,
+}
+
+impl Lines {
+    pub fn new(source: &str) -> Self {
+        let mut starts = Vec::new();
+        let mut chars = source.char_indices().peekable();
+        while let Some((position, ch)) = chars.next() {
+            let next = match ch {
+                '\r' => match chars.next_if(|&(_, next)| next == '\n') {
+                    Some((next_position, _)) => next_position + 1,
+                    None => position + 1,
+                },
+                '\n' => position + 1,
+                '\u{2028}' | '\u{2029}' => position + ch.len_utf8(),
+                _ => continue,
+            };
+            starts.push(next as u32);
+        }
+        Self { starts }
+    }
+
+    /// [`line_column`] of `source`, the source these lines were read from.
+    pub fn line_column(&self, source: &str, offset: u32) -> (usize, usize) {
+        let offset = offset.min(source.len() as u32);
+        let mut line = self.starts.partition_point(|&start| start <= offset);
+        let mut line_start = match line {
+            0 => 0,
+            line => self.starts[line - 1],
+        };
+        // Between the two halves of `\r\n` the `\r` alone ends the line.
+        let bytes = source.as_bytes();
+        let at = offset as usize;
+        if at > 0 && bytes[at - 1] == b'\r' && bytes.get(at) == Some(&b'\n') {
+            line += 1;
+            line_start = offset;
+        }
+        let column = source[line_start as usize..at].encode_utf16().count();
+        (line + 1, column)
+    }
+}
+
 /// Node's `path.relative(root, file)` with `/` separators; `root` defaults to the working
 /// directory.
 pub fn relative_path(root: Option<&str>, file: &str) -> String {
@@ -68,7 +115,7 @@ fn normalize(cwd: &Path, path: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::line_column;
+    use super::{Lines, line_column};
 
     #[test]
     fn counts_javascript_line_terminators_and_utf16_columns() {
@@ -89,5 +136,19 @@ mod tests {
         }
         assert_eq!(line_column("a\r\nb", 2), (2, 0));
         assert_eq!(line_column("", 0), (1, 0));
+    }
+
+    #[test]
+    fn lines_answer_as_line_column_does() {
+        let source = "é🚀\na\r\nb\rc\u{2028}d\u{2029}e🚀\r\n\n\rz";
+        let lines = Lines::new(source);
+        for (offset, _) in source.char_indices().chain([(source.len(), ' ')]) {
+            assert_eq!(
+                lines.line_column(source, offset as u32),
+                line_column(source, offset as u32),
+                "offset {offset}"
+            );
+        }
+        assert_eq!(Lines::new("").line_column("", 0), (1, 0));
     }
 }

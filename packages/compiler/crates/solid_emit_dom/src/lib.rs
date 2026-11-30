@@ -706,6 +706,7 @@ impl<'o> DomEmitter<'o> {
             source,
             layout: Layout::default(),
             recorded: None,
+            lines: std::cell::OnceCell::new(),
         };
         let mode = if self.is_universal() {
             solid_plan::Mode::Universal
@@ -763,6 +764,8 @@ pub(crate) struct RootLowering<'e, 'o, 'n, 't, 'p> {
     /// and goes on laying out the parent, whose own error replaces it; its walk does nothing
     /// more (no further root is lowered inline).
     pub(crate) recorded: Option<Diagnostic>,
+    /// The source's line starts, read when the first dev `loc` is written.
+    pub(crate) lines: std::cell::OnceCell<solid_kernel::location::Lines>,
 }
 
 impl Lower for RootLowering<'_, '_, '_, '_, '_> {
