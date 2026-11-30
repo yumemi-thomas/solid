@@ -789,16 +789,16 @@ impl<'p, L: Lower> State<'p, L> {
         self.pending
     }
 
-    /// Leaves a function: a capture made inside goes at its top (a class method's went before
-    /// its statements).
-    fn leave_function(&mut self, entry: Option<usize>, node: Option<NodeId>, span: Span) {
-        let frame = self.frames.pop().expect("entered");
-        if frame == Frame::ClassMethod || self.pending == entry {
+    /// Leaves a function: a capture made inside and not placed yet goes at its top (a class
+    /// method's usually went before a statement already). A generated function takes none: the
+    /// capture goes to the source function around it, or around the root.
+    fn leave_function(&mut self, entry: Option<usize>, node: Option<NodeId>) {
+        self.frames.pop().expect("entered");
+        if self.pending == entry {
             return;
         }
-        match node {
-            Some(node) => self.place(CapturePlacement::FunctionTop(node)),
-            None => self.unsupported(span, "this captured in a generated function"),
+        if let Some(node) = node {
+            self.place(CapturePlacement::FunctionTop(node));
         }
     }
 
@@ -1097,7 +1097,7 @@ impl<'p, L: Lower> State<'p, L> {
                             self.function_body(lower, body, containers);
                         }
                     }
-                    self.leave_function(entry, None, Span::default());
+                    self.leave_function(entry, None);
                     self.marked.insert(key);
                 }
             }
@@ -1199,7 +1199,6 @@ impl<'p, L: Lower> State<'p, L> {
                 Item::Declarators(..) | Item::Setup(_) => unreachable!("not a list entry"),
             }
         }
-        let pending = self.pending;
         for item in &list {
             if self.error.is_some() {
                 return;
@@ -1226,13 +1225,6 @@ impl<'p, L: Lower> State<'p, L> {
                     }
                 }
             }
-        }
-        // Legacy places a class method's capture only after a statement.
-        if self.pending != pending && self.frames.last() == Some(&Frame::ClassMethod) {
-            self.unsupported(
-                Span::default(),
-                "this captured at the end of a class method list",
-            );
         }
     }
 
@@ -1449,7 +1441,7 @@ impl<'p, L: Lower> State<'p, L> {
             if let Some(body) = arrow.get_expression() {
                 let entry = self.enter_function(Frame::Function);
                 self.walk_expression(lower, body, false);
-                self.leave_function(entry, Some(arrow.node_id()), arrow.span);
+                self.leave_function(entry, Some(arrow.node_id()));
                 self.marked.insert(FunctionKey::Source(arrow.node_id()));
             }
             return;
@@ -1641,8 +1633,7 @@ impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, L> {
         };
         let entry = self.state.enter_function(frame);
         walk::walk_function(self, function, flags);
-        self.state
-            .leave_function(entry, Some(function.node_id()), function.span);
+        self.state.leave_function(entry, Some(function.node_id()));
         self.state
             .marked
             .insert(FunctionKey::Source(function.node_id()));
@@ -1677,8 +1668,7 @@ impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, L> {
                 self.state.walk_expression(self.lower, body, true);
             }
         }
-        self.state
-            .leave_function(entry, Some(arrow.node_id()), arrow.span);
+        self.state.leave_function(entry, Some(arrow.node_id()));
         self.state
             .marked
             .insert(FunctionKey::Source(arrow.node_id()));

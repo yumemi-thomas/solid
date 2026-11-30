@@ -834,8 +834,6 @@ pub enum ComponentChild {
 #[derive(Debug)]
 pub struct Fragment {
     pub span: Span,
-    /// The first JSX child's span (whitespace text included), which an array carries.
-    pub array_span: Span,
     pub children: Vec<FragmentChild>,
 }
 

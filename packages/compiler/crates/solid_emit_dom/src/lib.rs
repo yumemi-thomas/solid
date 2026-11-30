@@ -521,9 +521,6 @@ pub struct ComponentLayout<'p> {
 pub struct FragmentLayout<'p> {
     pub plan: &'p Fragment,
     pub children: Vec<NodeLayout<'p>>,
-    /// What an array of several children is spanned like: the first child (the DOM), or the
-    /// fragment (universal output).
-    pub array_span: oxc_span::Span,
 }
 
 impl RootLayout<'_> {

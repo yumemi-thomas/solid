@@ -305,7 +305,7 @@ pub struct Component { pub node: NodeId, pub callee: Callee, pub label: String,
                        pub props: Vec<PropEntry>,          // source order: bare, text, value
                        pub children: Vec<ComponentChild> } // (static, getter, inline condition,
                                                            // inlined call), spread, ref
-pub struct Fragment { pub children: Vec<FragmentChild>, pub array_span: Span }
+pub struct Fragment { pub span: Span, pub children: Vec<FragmentChild> }
 
 pub struct Insert { pub value: PlanExpr, pub kind: InsertKind }  // Static | Dynamic{condition} | …
 
@@ -476,8 +476,9 @@ names depend on changes; it decides only whether `_$escape` is imported, which t
 as it wraps (imports print in a fixed rank order, so when a request comes does not matter). It
 leaves a native element as it is (Babel's `wontEscape`: the element is a root of its own, lowered
 later) and so a fragment of one native element; it records the elements it left, and a template of
-one part is built there as its name alone, `_tmpl$N`, with no `_$ssr` call and without its temps (a
-ref's: legacy writes the name before placing them, and a server render never calls a ref). That
+one part is built there as its name alone, `_tmpl$N`, with no `_$ssr` call; its temps (a ref's)
+are assigned in a sequence before the name and declared bare in the scope around it, as any root's
+in an expression (`var _ref$; … (_ref$ = r, _tmpl$2)`, simplification step 9). That
 answer is still the builder's, not the layout's: the template is registered either way, so only the
 `ssr` import depends on it, and the builder requests that import as it writes a call.
 
@@ -664,11 +665,8 @@ statement holds. (Legacy's walk lets the first function body it enters before th
 done take them, declaring them where the root cannot read them: issue 08. The rebuild refused
 those modules until `simplification.md` step 16.) A root wrapped in its own `this` capture arrow
 at module level keeps its temps inside that arrow, where the capture is declared.
-Also refused: a nested template of one part whose temps hold a root (a select value's) where
-escaping may leave it, which legacy writes as its name without ever lowering the temps; one
-dynamic component child wrapped without a memo helper, whose getter takes the body of any call
-with a function first argument; under `hoistProps`, a component ref (whose ref method reads
-`Array.isArray`) in a module with a binding named `Array`; a `children` object literal
+Also refused: one dynamic component child wrapped without a memo helper, whose getter takes the
+body of any call with a function first argument; a `children` object literal
 (`ChildrenAttribute::object`, whose confident values legacy folds in place). A hydratable
 `textContent` known to be `null` or `undefined` (`Write::nullish`) is the space Babel evaluates
 `value || " "` to. A lowered `<Show>` that is a root of its own is its wrapper fragment to the
@@ -768,11 +766,10 @@ module behind `DomEmitter::universal`. Components, fragments, holes and conditio
 and built by the DOM's code under the options universal shares (`UniversalOptions::shared`: its
 module and wrappers, every DOM-only option off), with universal's helper ranks
 (`createTextNode`, `memo`, `effect`, `createComponent`, `mergeProps`, `spread`, `insert`,
-`insertNode`, `setProp`, `ref`, `applyRef`, `createElement`, then built-ins) and three of its
-quirks: a fragment's array is spanned like the fragment (`FragmentLayout::array_span`), a
-component ref the protocol drops (`ComponentRef::Dropped`, or written without an expression)
-still names a `_ref$` and imports `applyRef`, and a class property's root lowers as any
-expression. A native element is a `NativeLayout`: the root's subtree flattened as legacy merges
+`insertNode`, `setProp`, `ref`, `applyRef`, `createElement`, then built-ins) and two of its
+quirks: a component ref the protocol drops (`ComponentRef::Dropped`, or written without an
+expression) still names a `_ref$` and imports `applyRef`, and a class property's root lowers as
+any expression. A native element is a `NativeLayout`: the root's subtree flattened as legacy merges
 each element's results into its parent's, the declarations (`var _el$ =
 _$createElement("tag", { props })`, text nodes) first, then the calls (`insertNode` for each text
 run and nested element, each element's refs with the last written first, its `setProp`s and

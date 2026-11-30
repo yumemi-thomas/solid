@@ -16,13 +16,18 @@ const KNOWN: &[(u64, &str)] = &[];
 /// The same for the comparison with legacy, which also differs on the intended output changes of
 /// `docs/simplification.md`. Goes with legacy.
 const KNOWN_LEGACY: &[(u64, &str)] = &[
+    // Step 8: a hole claims no node inside its run as its marker.
+    (340, "5eed-340-claimed-marker.tsx"),
+    (1366, "5eed-1366-claimed-marker.tsx"),
+    (1997, "5eed-1997-claimed-marker.tsx"),
+    // Step 9: a nested one-part SSR template keeps its ref temp.
+    (700, "5eed-700-nested-ref.tsx"),
+    (1152, "5eed-1152-nested-ref.tsx"),
+    (1218, "5eed-1218-nested-ref.tsx"),
+    (1338, "5eed-1338-nested-ref.tsx"),
+    (1392, "5eed-1392-nested-ref.tsx"),
     // Step 16: an SSR statement root's temps are declared before its statement.
-    (67, "5eed-67-ssr-temps.tsx"),
     (706, "5eed-706-ssr-temps.tsx"),
-    (907, "5eed-907-ssr-temps-capture.tsx"),
-    (995, "5eed-995-ssr-temps-hydration-key.tsx"),
-    // Step 6: a fragment class arrow's `this` capture goes in the arrow.
-    (903, "5eed-903-fragment-arrow-this.tsx"),
 ];
 
 #[test]
