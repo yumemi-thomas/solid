@@ -136,7 +136,12 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
         in_class_field: false,
     };
     splicer.visit_program(&mut module.program);
-    debug_assert_eq!(splicer.spliced, plans.roots.len(), "every root is spliced");
+    // A root the output drops is never laid out.
+    debug_assert_eq!(
+        splicer.spliced,
+        layout.roots.len(),
+        "every root laid out is spliced"
+    );
     let program_vars = splicer.program_vars();
     drop(splicer);
 

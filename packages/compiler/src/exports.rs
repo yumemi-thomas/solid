@@ -4,7 +4,7 @@
 //!
 //! `transform` is ported only in part, so it stays on legacy unless the variable says `new` or
 //! `both`. Then `generate: "dom"`, `"ssr"` (hydratable or not), `"universal"` and `"dynamic"`
-//! (without hydration or dev output) take the rebuild for every module it implements, and legacy
+//! (not dev output without hydration) take the rebuild for every module it implements, and legacy
 //! compiles the modules (and options) it refuses; under `both` a module the rebuild compiles
 //! must match legacy.
 

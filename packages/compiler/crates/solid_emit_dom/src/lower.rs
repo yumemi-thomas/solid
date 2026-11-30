@@ -178,12 +178,17 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         let wrapper = solid_html::xml_wrapper(tag, element.xmlns.as_deref());
         let skip_xmlns = wrapper.is_some() || tag == "svg" || tag == "math";
         let mut template = TemplateHtml::open(tag);
-        let placeholder =
+        let (placeholder, content) =
             self.element_attributes(element, &element_id, skip_xmlns, &mut template.html)?;
         self.owner_context(element, &element_id);
         template.push_both(">");
+        // Legacy checks the root as it replaced its children (a nested element as written).
+        let replaced = content.is_some();
         if !is_void_element(tag) {
-            if placeholder && !element.flags.has_jsx_children {
+            if let Some(content) = content {
+                // A textarea's default value replaces its children.
+                template.push_both(&content);
+            } else if placeholder && !element.flags.has_jsx_children {
                 // A dynamic `textContent` writes into a single-space text node.
                 template.html.push(' ');
             } else if tag != "noscript" {
@@ -236,9 +241,14 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         }) {
             return Err(Unsupported::new(element.span, "DOM marker never declared").into());
         }
+        let import_node = if replaced {
+            element.flags.custom_element || element.flags.lazy_media
+        } else {
+            needs_import_node(element)
+        };
         let flag = if wrapper.is_some() {
             Some(2)
-        } else if needs_import_node(element) {
+        } else if import_node {
             Some(1)
         } else {
             None
@@ -764,11 +774,14 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         let element_id = claimed.unwrap_or_else(|| self.cx.names.fresh("_el$"));
         let position = self.declarations.len();
         let mut template = TemplateHtml::open(tag);
-        let placeholder =
+        let (placeholder, content) =
             self.element_attributes(element, &element_id, false, &mut template.html)?;
         self.owner_context(element, &element_id);
         template.push_both(">");
-        if placeholder && !element.flags.has_jsx_children {
+        if let Some(content) = content {
+            // A textarea's default value replaces its children.
+            template.push_both(&content);
+        } else if placeholder && !element.flags.has_jsx_children {
             template.html.push(' ');
         } else if tag != "noscript" {
             self.children(element, &element_id, context, &mut template)?;
@@ -1043,11 +1056,14 @@ impl DomEmitter<'_> {
             return Ok(None);
         }
         let mut template = TemplateHtml::open(tag);
-        if !self.static_attributes(element, &mut template.html)? {
+        let Some(content) = self.static_attributes(element, &mut template.html)? else {
             return Ok(None);
-        }
+        };
         template.push_both(">");
-        if tag != "noscript" {
+        if let Some(content) = content {
+            // A textarea's default value replaces its children.
+            template.push_both(&content);
+        } else if tag != "noscript" {
             let child_context = self.child_close_context(tag, context);
             let children = &element.children;
             let last = find_last_element(children, self.options.hydratable);

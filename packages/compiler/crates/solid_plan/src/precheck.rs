@@ -16,10 +16,10 @@ use crate::{PlanOptions, Unsupported};
 /// What the walk saw that an output mode may refuse on syntax alone.
 #[derive(Debug, Default)]
 pub struct Prechecked {
-    /// The first native textarea without a spread whose default value is a literal as written
-    /// (the first `defaultValue`, else the first `value`): content the DOM moves out of its
-    /// attributes.
-    pub literal_textarea: Option<oxc_span::Span>,
+    /// The first native textarea without a spread whose default value (the first
+    /// `defaultValue`, else the first `value`) is bare or a boolean as written: content the DOM
+    /// moves out of its attributes as a hole.
+    pub boolean_textarea: Option<oxc_span::Span>,
 }
 
 /// The first construct the builder will reject on syntax alone, or what the walk saw.
@@ -64,15 +64,15 @@ impl Precheck<'_> {
             return;
         }
         let attributes = &element.opening_element.attributes;
-        if self.seen.literal_textarea.is_none()
+        if self.seen.boolean_textarea.is_none()
             && matches!(&element.opening_element.name,
                 JSXElementName::Identifier(tag) if tag.name.eq_ignore_ascii_case("textarea"))
             && !attributes
                 .iter()
                 .any(|item| matches!(item, JSXAttributeItem::SpreadAttribute(_)))
-            && literal_textarea_value(attributes)
+            && boolean_textarea_value(attributes)
         {
-            self.seen.literal_textarea = Some(element.span);
+            self.seen.boolean_textarea = Some(element.span);
         }
         for item in &element.opening_element.attributes {
             let attribute = match item {
@@ -128,9 +128,9 @@ impl Precheck<'_> {
     }
 }
 
-/// Whether a textarea's default value is a literal as written: the first `defaultValue`, or
-/// the first `value` when there is no `defaultValue`.
-fn literal_textarea_value(attributes: &[JSXAttributeItem<'_>]) -> bool {
+/// Whether a textarea's default value is bare or a boolean as written: the first
+/// `defaultValue`, or the first `value` when there is no `defaultValue`.
+fn boolean_textarea_value(attributes: &[JSXAttributeItem<'_>]) -> bool {
     let first = |key: &str| {
         attributes.iter().find_map(|item| match item {
             JSXAttributeItem::Attribute(attribute) => matches!(
@@ -141,20 +141,21 @@ fn literal_textarea_value(attributes: &[JSXAttributeItem<'_>]) -> bool {
             JSXAttributeItem::SpreadAttribute(_) => None,
         })
     };
-    let literal = |attribute: Option<&JSXAttribute<'_>>| {
+    let boolean = |attribute: Option<&JSXAttribute<'_>>| {
         attribute.is_some_and(|attribute| match &attribute.value {
-            None | Some(JSXAttributeValue::StringLiteral(_)) => true,
-            Some(JSXAttributeValue::ExpressionContainer(container)) => matches!(
-                container.expression,
-                JSXExpression::StringLiteral(_)
-                    | JSXExpression::NumericLiteral(_)
-                    | JSXExpression::BooleanLiteral(_)
-            ),
-            Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => false,
+            None => true,
+            Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                matches!(container.expression, JSXExpression::BooleanLiteral(_))
+            }
+            Some(
+                JSXAttributeValue::StringLiteral(_)
+                | JSXAttributeValue::Element(_)
+                | JSXAttributeValue::Fragment(_),
+            ) => false,
         })
     };
     let default = first("defaultValue");
-    literal(default) || (default.is_none() && literal(first("value")))
+    boolean(default) || (default.is_none() && boolean(first("value")))
 }
 
 #[derive(Default)]

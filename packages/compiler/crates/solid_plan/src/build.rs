@@ -1374,6 +1374,8 @@ impl Builder<'_, '_> {
         children: &[JSXChild<'_>],
         marked: bool,
     ) -> Result<bool, Unsupported> {
+        // Each child's value alone, and as an element of the array of several (where legacy
+        // reads no marker: a marked child left raw counts as written).
         let mut values = Vec::with_capacity(children.len());
         for child in children {
             values.push(match child {
@@ -1381,32 +1383,37 @@ impl Builder<'_, '_> {
                     if trim_jsx_text(&text.value).is_empty() {
                         continue;
                     }
-                    false
+                    (false, false)
                 }
                 JSXChild::ExpressionContainer(container) => {
                     let Some(expression) = container.expression.as_expression() else {
                         continue;
                     };
-                    self.lowered_child_dynamic(
-                        expression,
-                        self.dynamic(expression)?.is_dynamic(false, true),
-                    )?
+                    let fact = self.dynamic(expression)?;
+                    let marked_raw = fact.marked && !fact.is_dynamic(false, true);
+                    let value =
+                        self.lowered_child_dynamic(expression, fact.is_dynamic(false, true))?;
+                    (value, value || (marked_raw && fact.is_dynamic(true, false)))
                 }
                 JSXChild::Spread(spread) => {
                     let expression = &spread.expression;
-                    self.lowered_child_dynamic(
+                    let value = self.lowered_child_dynamic(
                         expression,
                         self.dynamic(expression)?.is_dynamic(false, false),
-                    )?
+                    )?;
+                    (value, value)
                 }
-                JSXChild::Element(_) => true,
-                JSXChild::Fragment(fragment) => self.lowered_fragment_dynamic(fragment, false)?,
+                JSXChild::Element(_) => (true, true),
+                JSXChild::Fragment(fragment) => {
+                    let value = self.lowered_fragment_dynamic(fragment, false)?;
+                    (value, value)
+                }
             });
         }
         Ok(match values.as_slice() {
             [] => false,
-            [value] => *value,
-            values => !marked && values.contains(&true),
+            [(value, _)] => *value,
+            values => !marked && values.iter().any(|(_, element)| *element),
         })
     }
 

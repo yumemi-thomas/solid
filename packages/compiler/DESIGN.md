@@ -248,9 +248,13 @@ the JSX facts classify each `u()` as its `when`, so everything above it answers 
 rewritten body does; the body is the root `RootKey::ShowCallbackBody`; the builder moves the
 callback out and builds the body from a `Sources` of its own that replaces each planned `u()`
 by a copy of the moved `when` (keeping the call's node id) before its nested roots are spliced.
-Refused: a `when` that folds or reads a binding static evaluation reaches, a marked `when`, a
-bare read of the parameter, and a `u()` whose shape the plan reads unless `when` is a getter
-call too.
+A bare read of the parameter that is a component prop's whole value (not `ref` or `children`,
+not on a lowered `<Show>`) is written as legacy writes it, `() => { return when; }` spanned like
+the read: a static prop, as the identifier is, so nothing the plan decides changes.
+Refused: a `when` that folds or reads a binding static evaluation reaches, a marked `when` or
+body (legacy reads the marker before the body as the consequent's), a bare read of the parameter
+anywhere else, and a `u()` whose shape the plan reads unless `when`
+is a getter call too.
 
 ## The render plan
 
@@ -354,12 +358,13 @@ an attribute's, else planned as a child), and plans the value of each runtime `i
 renders nodes, whether it is a function). The DOM emitter skips `AttrSlot::Children`. A
 textarea's `value` and `defaultValue` are planned as attributes like any other, the runtime one
 with its value planned as a child expression too (`Write::child`, folded as a child's is), and
-each emitter decides from the slots, after its own special case: the DOM refuses a literal
-default (which Babel moves into the content), the server moves any default but `null` into the
-content. The plan's textarea refusal is gone; the DOM emitter's stays, and the DOM pipeline
-refuses a literal one before analysis from the plan's syntactic precheck
-(`Prechecked::literal_textarea`, a fact about the syntax; `solid_emit_dom::precheck`), so those
-modules still cost a parse and one walk.
+each emitter decides from the slots, after its own special case: the DOM moves a literal
+default into the content (a string as the JSX text Babel makes of it, escaped then trimmed; a
+folded string or number as a static expression's text), the server any default but `null`; the
+element's children (and a `children` attribute the DOM would promote) are dropped, the roots in
+them never lowered (the traversal's dropped roots). Refused in the DOM: a bare or boolean default
+(a `{true}` child is a hole), which the DOM pipeline refuses before analysis from the plan's
+syntactic precheck (`Prechecked::boolean_textarea`; `solid_emit_dom::precheck`).
 
 **Removed 1.x attributes** (as built: `classList`, `on:`, `oncapture:`, `attr:`, `bool:`,
 `use:` on native elements) are not refusals: an element records the first of its own
@@ -525,8 +530,7 @@ A textarea's default value (its `defaultValue`, else its `value`, not `null`) re
 children (Babel's `transformSpecialCaseAttributes` replacement, which the SSR special case
 returns): a string as the JSX text Babel makes of it (escaped, then trimmed as JSX text), a value
 known at compile time as static text (escaped unless raw), any other a hole that never takes
-`_$scope`. A textarea that also has JSX children (dropped with the roots in them) and a bare or
-boolean value are refused. Legacy reads the replacement for the content and the markers (one
+`_$scope`. Its children are dropped with the roots in them; a bare or boolean value is refused. Legacy reads the replacement for the content and the markers (one
 child, never boxed) and the authored children for `has_children`, which the replacement makes
 true anyway; nothing else reads either, so no plan flag is involved.
 
@@ -650,8 +654,7 @@ component, a fragment or a root lowered in place beside it writes (`jsx_beside`)
 a bare element beside it writes in place (`elements_beside`, checked by the root that writes it).
 Also refused: a nested template of one part with temps (a ref) where escaping may leave it,
 which legacy writes as its name and drops the temps; one dynamic component child wrapped without
-a memo helper, whose getter takes the body of any call with a function first argument; a
-textarea's default value beside JSX children; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
+a memo helper, whose getter takes the body of any call with a function first argument; under `hoistProps`, a component ref (whose ref method reads `Array.isArray`) in a module
 with a binding named `Array`; a `children` object literal (`ChildrenAttribute::object`, whose
 confident values legacy folds in place). A hydratable `textContent` known to be `null` or
 `undefined` (`Write::nullish`) is the space Babel evaluates `value || " "` to. A lowered `<Show>`
@@ -675,6 +678,10 @@ one shared `Names` and `Imports`; only then does the `jsx` pass splice, a nested
 the expression holding it is moved into its parent's output. Errors are reported in that order
 too. The shape is written next to the builder that writes the code (`emit_dom/shape.rs` and
 `build.rs`), and the two must agree; `solid-diff` and its nested-root probes check that they do.
+A root the walks never reach is one legacy never lowers when its parent's shape leaves out every
+source expression holding it (SSR's handlers and `prop:` values, with the JSX in them); one an
+expression in the shape still holds (an extra element of a `[handler, data]` array, or a root the
+walks miss) is refused as "JSX dropped from the output".
 
 Neither walk, nor the splicers, finds a node by its span (as built, TSRX slice S1): a generated
 node may carry an empty one. The JSX classification pass records where each subtree that holds
@@ -718,9 +725,9 @@ for a node that does not declare it (legacy hands the name to whatever it walks 
 root if need be: a claim taken by another node, left untaken, or any insert marker the finished
 root does not declare); an `<option>` with two `value` or `selected` attributes; in SSR, a
 module-level declaration where one declarator's root is wrapped in the `this` capture and
-another's has setup, and a wrapped root holding a lowered `<Show>`. Matched: the `this`
-capture's arrow around a root is a function legacy's deferred walk enters (the traversal walks
-the root's value inside it); generated arrows (the dummy node) are never source callees in the
+another's has setup. Matched: the `this` capture's arrow around a root is a function legacy's
+deferred walk enters (the traversal walks the root's value inside it, a lowered `<Show>`'s body
+and fallback in the order that walk meets them); generated arrows (the dummy node) are never source callees in the
 SSR splicer; a `children` expression that stays an attribute (beside JSX children, or on a void
 element) counts for `detectExpressions`; the
 taken names leave out what lowering `<Show>` removes (a lowered callback's parameter and its
@@ -731,8 +738,10 @@ around it, has its output walked by that walk too (legacy's walk goes through th
 and processes the getters in it), before what follows. Legacy's `detectExpressions` reads a `children` expression attribute
 promoted to the element's child as an attribute too (a folded one still names a walk). In SSR: a
 module-level declarator's root after another's `this` capture arrow loses its temps to that arrow
-(refused), an arrow called in place keeps its temps as parameters when its body becomes a block for
-a capture, and `hoistProps` reads the `undefined` a spread element's call writes as a binding of
+(refused), the capture arrow that takes a module-level statement root's setup is walked by the
+deferred walk alone (each root met there lowered and its output walked at once, never processed
+as a statement list), an arrow called in place keeps its temps as parameters when its body
+becomes a block for a capture, and `hoistProps` reads the `undefined` a spread element's call writes as a binding of
 that name (refused when one exists). The refresh pass matches
 legacy's two quirks: a generated statement (spanned at 0) counts as a render call when one
 starts the module, and every label a jump names is taken.
@@ -772,8 +781,9 @@ recorded), a handler's dynamism and whether it is a called function (`AttrSlot::
 fold and inline condition (`SpreadValue::Expression::{fold, condition}`, with its container's
 span), and a child hole's condition decided
 on its branches as legacy has them when it decides: already lowered, an element or component a
-call, a fragment its value (`[]`, its one child's value, or an array of them; a dynamic child is a
-`memo` call, a thunk without a memo helper, `PlanOptions::memo_wrapper`; a child holding JSX,
+call, a fragment its value (`[]`, its one child's value, or an array of them, whose elements
+legacy reads with no static marker; a dynamic child is a `memo` call, a thunk without a memo
+helper, `PlanOptions::memo_wrapper`; a child holding JSX,
 left raw for the deferred walk, is its source with tags when static, the `memo` call when dynamic).
 A fragment deeper in a branch, or a dynamic fragment child holding JSX without a memo helper, is
 refused. A `children` attribute is never a universal prop: without a spread the last one, and with
@@ -825,13 +835,17 @@ context): the dropped-ref quirk and the fragment array span follow it, and so do
 (`DomEmitter::helper_import`: the universal renderer's own helpers first, as `_$name2`, then the
 DOM's order with the wrappers and built-ins from the top module). A native child of the other
 renderer directly in an element is legacy's compile error, raised by the emitter with each
-transform's indentation. Hydratable and dev output are refused.
+transform's indentation. Hydratable output (dev or not) is the DOM emitter's, matched by the
+`jsx/dynamic-hydratable` tasks; dev output without hydration is refused, since legacy's dynamic DOM
+transform writes no stateful-property checks there (a compatibility flag the DOM emitter does not
+grow).
 
 Legacy reports the last error it records, and it records some and goes on: its universal
 transform after a root lowered inline failed (laying out the parent, whose own error replaces
-it, with its walk inert), its DOM and universal transforms after a declaration's bare root
-failed (lowering the later bare ones), its DOM transform after a class property's root failed
-(lowering every later property root). `RootLowering::recorded` and
+it, with its walk inert), its DOM and universal transforms after a root in a declaration
+failed (bare, under a TypeScript wrapper or inside an initializer; lowering the later bare
+ones), its DOM transform after a class property's root failed (lowering every later property
+root). `RootLowering::recorded` and
 `State::lower_after_error` replay those; elsewhere the first error stops the walk, as there.
 
 ## Passes
@@ -878,7 +892,7 @@ frontend and projection, then `solid_tsrx_typecheck`, and converts the offsets t
 
 Until `transform` is fully ported, `SOLID_COMPILER_PIPELINE` picks its route: unset or `legacy`
 compiles on legacy; `new` compiles every `dom`, `ssr` (hydratable or not), `universal` or
-`dynamic` (not hydratable, not dev) module the rebuild implements on the rebuild and the rest
+`dynamic` (not dev without hydration) module the rebuild implements on the rebuild and the rest
 (refusals) on legacy; `both` does the
 same and fails when a module the rebuild compiles differs from legacy in code, map, `css` or
 `cssHash`. The fully ported exports default to the rebuild. With `SOLID_COMPILER_STATS` also

@@ -1,5 +1,5 @@
 // solid-fuzz finding (seed 0xc, iteration 48308): a module-level root wrapped in the `this`
-// capture, holding a lowered `<Show>`: legacy lowers the body before the fallback. Refused.
+// capture, holding a lowered `<Show>`: legacy lowers the body before the fallback.
 import { Show } from "solid-js";
 const v = (
   <h1>

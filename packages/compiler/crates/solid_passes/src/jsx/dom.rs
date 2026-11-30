@@ -70,7 +70,12 @@ pub(super) fn splice<'a>(
         universal: emitter.is_universal(),
     };
     splicer.visit_program(&mut module.program);
-    debug_assert_eq!(splicer.spliced, plans.roots.len(), "every root is spliced");
+    // A root the output drops is never laid out.
+    debug_assert_eq!(
+        splicer.spliced,
+        layout.roots.len(),
+        "every root laid out is spliced"
+    );
 
     if let Some(statement) = build_delegate_events(&cx.ast, &layout) {
         module.program.body.push(statement);
