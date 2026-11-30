@@ -1072,9 +1072,10 @@ fn rebuilt_errors_match_legacy() {
 }
 
 /// The `.tsrx` probes are TSRX inputs: they get `tsrx-projection` and neither `refresh` nor
-/// `source-names`; without a source map the rebuilt `transform` reports the error of every one
-/// the TSRX frontend rejects and refuses the rest (slice S2); with one it compiles them (slices
-/// S3 to S6) but for legacy's span-keyed collisions; and legacy's outcome on each is
+/// `source-names`; without a source map the rebuilt `transform` refuses every one, before the
+/// frontend runs (legacy runs it and reports its errors); with one it compiles them (slices S3
+/// to S6) but for legacy's span-keyed collisions, reporting the error of every one the TSRX
+/// frontend rejects; and legacy's outcome on each is
 /// either an error or a stylesheet (empty without a `<style>`), so the harness compares `css`
 /// and `css_hash` for TSRX.
 #[test]
@@ -1104,8 +1105,6 @@ fn tsrx_probes_are_tsrx_and_covered() {
             if task.name == "jsx/dom" || task.name == "jsx/ssr" {
                 match rebuild_coverage(task, probe) {
                     Some(Coverage::Fallback("TSRX without a source map")) => {}
-                    // The frontend's error, which legacy reports too.
-                    Some(Coverage::NoTemplates) if legacy.error.is_some() => reported += 1,
                     other => panic!("{} on {}: {other:?}", task.name, probe.filename),
                 }
             }
@@ -1117,7 +1116,9 @@ fn tsrx_probes_are_tsrx_and_covered() {
                         "{} on {}",
                         task.name, probe.filename
                     ),
-                    // An error, or the `requireImportSource` skip.
+                    // The frontend's error, which legacy reports too.
+                    Some(Coverage::NoTemplates) if legacy.error.is_some() => reported += 1,
+                    // The `requireImportSource` skip.
                     Some(Coverage::NoTemplates) => {}
                     other => panic!("{} on {}: {other:?}", task.name, probe.filename),
                 }
@@ -1129,7 +1130,7 @@ fn tsrx_probes_are_tsrx_and_covered() {
             (None, None) => panic!("{}: a TSRX output without css", probe.filename),
         }
     }
-    assert!(reported >= 18, "only {reported} frontend errors reported");
+    assert!(reported >= 14, "only {reported} frontend errors reported");
     assert!(
         compiled >= 12,
         "only {compiled} TSRX probes compiled with a source map"

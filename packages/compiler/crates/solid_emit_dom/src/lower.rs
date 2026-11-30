@@ -94,6 +94,16 @@ pub(crate) struct Lowering<'r, 'e, 'o, 'n, 't, 'p> {
 }
 
 impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
+    /// A dev label's `loc`: `base:line:column` of `offset`, the column 1-based.
+    pub(crate) fn loc(&self, base: &str, offset: u32) -> String {
+        let lines = self
+            .cx
+            .lines
+            .get_or_init(|| solid_kernel::location::Lines::new(self.source));
+        let (line, column) = lines.line_column(self.source, offset);
+        format!("{base}:{line}:{}", column + 1)
+    }
+
     pub(crate) fn new(
         cx: &'r mut RootLowering<'e, 'o, 'n, 't, 'p>,
         inline: Option<&'r mut dyn Inline<RootLowering<'e, 'o, 'n, 't, 'p>>>,
@@ -730,11 +740,9 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         });
         let label = (options.binding_names && accessor).then(|| Label {
             name: format!("{}.children", element.tag),
-            loc: options.location_base.map(|base| {
-                let (line, column) =
-                    solid_kernel::location::line_column(self.source, insert.span.start);
-                format!("{base}:{line}:{}", column + 1)
-            }),
+            loc: options
+                .location_base
+                .map(|base| self.loc(base, insert.span.start)),
         });
         let value = match &insert.value {
             solid_plan::PlanExpr::Source(value) => crate::HoleValue::Source(*value),

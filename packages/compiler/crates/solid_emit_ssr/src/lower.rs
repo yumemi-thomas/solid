@@ -595,6 +595,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             }
             attrs::Value::Runtime(AttrSlot::Write {
                 child: Some(insert),
+                object,
                 ..
             }) => match &insert.folded {
                 Some(folded) => folded.clone().into_text(),
@@ -602,8 +603,9 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                     let PlanExpr::Source(source) = &insert.value else {
                         unreachable!("an attribute value comes from source");
                     };
-                    let init =
-                        self.child_with(insert, ChildValue::Source(*source), raw, false, select)?;
+                    let init = self
+                        .child_with(insert, ChildValue::Source(*source), raw, false, select)?
+                        .folding(object.as_deref());
                     self.hoist(parts, insert.span, init, false, false);
                     return Ok(());
                 }
@@ -652,11 +654,11 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 return Err(Unsupported::new(SPAN, "SSR boolean child property").into());
             }
             // Babel evaluates `value || " "` itself: a nullish value is the space.
-            ChildPropertyValue::Hole(_, true) if text_node => {
+            ChildPropertyValue::Hole(_, true, _) if text_node => {
                 parts.push_str(" ");
                 return Ok(());
             }
-            ChildPropertyValue::Hole(insert, _) => {
+            ChildPropertyValue::Hole(insert, _, object) => {
                 // `value || " "` would be a condition of its own.
                 if text_node && matches!(insert.hole, Hole::Condition(_)) {
                     return Err(Unsupported::new(insert.span, "SSR hydratable textContent").into());
@@ -678,7 +680,9 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 }
                 // Only a `children` attribute renders nodes the client allocates ids for.
                 let scope = property.key == ChildKey::Children;
-                let init = self.child_with(insert, value, raw, scope, select)?;
+                let init = self
+                    .child_with(insert, value, raw, scope, select)?
+                    .folding(object);
                 let group = property.key == ChildKey::TextContent;
                 self.hoist(parts, insert.span, init, group, false);
                 return Ok(());
@@ -758,6 +762,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             escape: !raw,
             select: select.map(str::to_owned),
             scope,
+            fold: None,
         })
     }
 

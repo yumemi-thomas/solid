@@ -31,6 +31,7 @@ pub fn precheck(
         source: module.source(),
         lists: 0,
         module_block: false,
+        module_item: false,
         found: None,
         seen: Prechecked::default(),
     };
@@ -47,6 +48,8 @@ struct Precheck<'m> {
     lists: u32,
     /// The next list walked is a TypeScript module block's.
     module_block: bool,
+    /// The next statement walked is an item of the program's or a module block's list.
+    module_item: bool,
     found: Option<Unsupported>,
     seen: Prechecked,
 }
@@ -180,26 +183,26 @@ impl<'a> Visit<'a> for Precheck<'_> {
     }
 
     fn visit_statements(&mut self, statements: &oxc_allocator::Vec<'a, Statement<'a>>) {
-        // The program's body is the first list walked; an import or export in any other but a
-        // TypeScript module block's is refused.
+        // The program's body is the first list walked; its items and a TypeScript module
+        // block's are where imports and exports belong.
         self.lists += 1;
-        let module_block = std::mem::take(&mut self.module_block);
-        if self.lists > 1
-            && !module_block
-            && let Some(statement) = statements
-                .iter()
-                .find(|statement| statement.is_module_declaration())
-        {
+        let top = self.lists == 1 || std::mem::take(&mut self.module_block);
+        for statement in statements {
+            self.module_item = top;
+            self.visit_statement(statement);
+        }
+        self.lists -= 1;
+    }
+
+    fn visit_statement(&mut self, statement: &Statement<'a>) {
+        // An import or export anywhere else (another list, a label's or a branch's body) is
+        // refused.
+        if !std::mem::take(&mut self.module_item) && statement.is_module_declaration() {
             self.fail(
                 oxc_span::GetSpan::span(statement),
                 "module declaration outside the module top",
             );
         }
-        oxc_ast_visit::walk::walk_statements(self, statements);
-        self.lists -= 1;
-    }
-
-    fn visit_statement(&mut self, statement: &Statement<'a>) {
         if self.found.is_none() {
             oxc_ast_visit::walk::walk_statement(self, statement);
         }

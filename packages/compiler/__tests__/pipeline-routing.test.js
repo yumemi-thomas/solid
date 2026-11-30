@@ -124,6 +124,6 @@ describeNative("SOLID_COMPILER_STATS", () => {
       "[@solidjs/compiler stats] transform: 8 rebuilt, 1 legacy fallback"
     );
     expect(spawn("new", undefined).stderr).not.toContain("@solidjs/compiler stats");
-    expect(spawn(undefined, "1").stderr).not.toContain("@solidjs/compiler stats");
+    expect(spawn("legacy", "1").stderr).not.toContain("@solidjs/compiler stats");
   });
 });

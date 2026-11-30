@@ -556,9 +556,11 @@ error probes.
 Done. Decided first: the frontend code moves, as `solid_style` will. The engine call and its
 diagnostics, the tape walker and the semantic IR moved once into the leaf crate `solid_tsrx`,
 which legacy imports (its outputs checked unchanged against a snapshot of every task). The
-rebuild's `solid_syntax::tsrx::check` (feature `tsrx`) runs the engine and the IR before
-anything else, as legacy does, and returns legacy's message on failure; a module both accept is
-still `Unsupported`. That unlocks the 4 lazy inputs and the parse and semantic error probes in
+rebuild's `solid_syntax::tsrx::check` (feature `tsrx`) ran the engine and the IR before
+anything else, as legacy does, and returned legacy's message on failure; a module both accept was
+still `Unsupported`. (The cutover removed `check`: legacy runs the engine on every module the
+rebuild refuses, so the check only parsed it twice. With a source map the rebuild's own frontend
+reports these errors.) That unlocks the 4 lazy inputs and the parse and semantic error probes in
 every ported task. Errors raised later (style planning, the transform under a TSRX tree) stay
 legacy's. `<style>` will be refused in S3 until `solid_style` lands (another lane moves it).
 
@@ -588,7 +590,7 @@ replacer, the code-block finalizer and the text sanitizer) now live in `solid_ts
 the shared steps (its outcomes checked unchanged against a snapshot of every task). The rebuild
 runs the engine once and parses the scaffold once (the engine's own projection and oxc 0.140
 parse are internal to it); its leaf lookups are still legacy's span searches, cloned. It
-refuses: TSRX without a source map (`check` still reports the frontend's errors), any template
+refuses: TSRX without a source map (before the frontend runs, since the cutover), any template
 site (dynamic tag, shorthand attribute, raw script, `<style>`), and Q9 conservatively (a
 built-in tag at offset 0 whose name the module binds anywhere, which also refuses the Q10
 import case). One rebuild prefilter needed the TSRX case: `lowerShow`'s "is `Show` spelled in

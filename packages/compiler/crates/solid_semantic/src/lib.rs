@@ -3,7 +3,7 @@
 //! Facts own their data and refer to the tree by `NodeId` and `SymbolId`, never by reference,
 //! so nothing here can observe a tree that a later pass has changed.
 
-use oxc_semantic::{Scoping, SemanticBuilder};
+use oxc_semantic::{Scoping, SemanticBuilder, Stats};
 use solid_syntax::Module;
 
 pub mod bindings;
@@ -170,6 +170,15 @@ impl Facts {
     }
 }
 
+/// Capacities for the semantic builder, from the source length: about the 90th percentile of
+/// the corpus's counts per byte (nodes 0.20, scopes 0.009, symbols 0.017, references 0.028).
+/// They only size the tables, so a denser module grows them instead; counting exactly would
+/// cost one more walk of the whole tree.
+fn estimated_stats(source_len: usize) -> Stats {
+    let per = |bytes: usize| u32::try_from(source_len / bytes + 16).unwrap_or(u32::MAX);
+    Stats::new(per(5), per(110), per(60), per(36))
+}
+
 /// Computes the facts `needs` asks for. Scopes are built unless the server fact is the only one
 /// asked for and this file gives it nothing to read them for; node ids then stay the parser's,
 /// which are just as unique.
@@ -180,6 +189,7 @@ pub fn analyze(module: &Module<'_>, needs: Needs, options: &Options<'_>) -> Fact
     } else {
         SemanticBuilder::new()
             .with_build_nodes(false)
+            .with_stats(estimated_stats(module.source().len()))
             .build(&module.program)
             .semantic
             .into_scoping()

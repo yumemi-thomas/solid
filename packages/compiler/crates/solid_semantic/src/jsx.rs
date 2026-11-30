@@ -49,7 +49,10 @@ impl Dynamic {
 
 #[derive(Default)]
 pub struct JsxFacts {
-    nodes: FxHashMap<NodeId, Dynamic>,
+    /// By node id (semantic analysis numbers nodes densely from 0); `None` outside JSX.
+    nodes: Vec<Option<Dynamic>>,
+    /// How many nodes have an answer.
+    answered: usize,
     extents: Extents,
 }
 
@@ -76,7 +79,17 @@ impl Extents {
 
 impl JsxFacts {
     pub fn get(&self, node: NodeId) -> Option<Dynamic> {
-        self.nodes.get(&node).copied()
+        self.nodes.get(node.index()).copied().flatten()
+    }
+
+    fn insert(&mut self, node: NodeId, dynamic: Dynamic) {
+        let index = node.index();
+        if index >= self.nodes.len() {
+            self.nodes.resize(index + 1, None);
+        }
+        if self.nodes[index].replace(dynamic).is_none() {
+            self.answered += 1;
+        }
     }
 
     pub fn extents(&self) -> &Extents {
@@ -84,11 +97,11 @@ impl JsxFacts {
     }
 
     pub fn len(&self) -> usize {
-        self.nodes.len()
+        self.answered
     }
 
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+        self.answered == 0
     }
 }
 
@@ -102,9 +115,11 @@ pub(crate) fn analyze(
         substitutions: shows
             .map(|shows| shows.substitutions().collect())
             .unwrap_or_default(),
+        shows: shows.filter(|shows| !shows.is_empty()),
         module,
         scoping,
-        marker: options.static_marker,
+        // Most modules spell no marker: the per-node comment search is skipped then.
+        marker: Some(options.static_marker).filter(|&marker| module.has_marker(marker)),
         namespaces: namespace_imports(&module.program),
         stack: Vec::new(),
         jsx_depth: 0,
@@ -193,9 +208,12 @@ impl Bits {
 struct Collector<'m, 'a> {
     /// Each `u()` of a lowered `<Show>` callback, by the `when` legacy reads it as.
     substitutions: FxHashMap<NodeId, NodeId>,
+    /// The `<Show>` elements legacy lowers, when there are any.
+    shows: Option<&'m crate::ShowFacts>,
     module: &'m Module<'a>,
     scoping: &'m Scoping,
-    marker: &'m str,
+    /// The static marker, when a comment of the module reads it.
+    marker: Option<&'m str>,
     namespaces: FxHashSet<SymbolId>,
     /// One entry per open node: the OR of what its finished children contribute.
     stack: Vec<Bits>,
@@ -225,7 +243,7 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
             // A lowered `<Show>` callback's `u()` is a copy of `when`, classified (and
             // contributing) as `when` is; `when` is classified before the children.
             Some(when) => {
-                let when = self.facts.nodes.get(when).copied().unwrap_or_default();
+                let when = self.facts.get(*when).unwrap_or_default();
                 let bits = Bits {
                     with_tags: when.with_tags,
                     without_tags: when.without_tags,
@@ -233,7 +251,10 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
                 };
                 (bits, bits)
             }
-            None => self.classify(kind, children),
+            None => {
+                let (root, contribution) = self.classify(kind, children);
+                (root, self.lowered_show(kind).unwrap_or(contribution))
+            }
         };
         // Only a subtree that holds JSX has an extent, and only its children that hold JSX
         // extend it: the roots it holds lie in them.
@@ -249,17 +270,17 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
             }
             let root = adjusted;
             // A copy of `when` lies where no comment precedes it.
-            let marked =
-                substituted.is_none() && self.module.is_marked(kind.span().start, self.marker);
-            let opens_marked = match kind {
-                AstKind::JSXSpreadAttribute(spread) => self.module.opens_with_marker(
-                    spread.span.start + 1,
-                    spread.argument.span().start,
-                    self.marker,
-                ),
+            let marked = substituted.is_none()
+                && self
+                    .marker
+                    .is_some_and(|marker| self.module.is_marked(kind.span().start, marker));
+            let opens_marked = match (kind, self.marker) {
+                (AstKind::JSXSpreadAttribute(spread), Some(marker)) => self
+                    .module
+                    .opens_with_marker(spread.span.start + 1, spread.argument.span().start, marker),
                 _ => false,
             };
-            self.facts.nodes.insert(
+            self.facts.insert(
                 node,
                 Dynamic {
                     with_tags: root.with_tags,
@@ -289,6 +310,26 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
 }
 
 impl Collector<'_, '_> {
+    /// What a `<Show>` legacy lowers in place (`{when ? <>children</> : fallback}`, the child of
+    /// an element or fragment) contributes to its parent: what the ternary reads, not an
+    /// opaque element. Legacy classifies the parent after the rewrite.
+    fn lowered_show(&self, kind: AstKind<'_>) -> Option<Bits> {
+        let AstKind::JSXElement(element) = kind else {
+            return None;
+        };
+        let lowering = self.shows?.get(element.node_id())?;
+        if lowering.form != crate::ShowForm::Container {
+            return None;
+        }
+        let ternary = crate::show::dynamics(&self.facts, element, lowering)?.ternary;
+        Some(Bits {
+            with_tags: ternary.with_tags,
+            without_tags: ternary.without_tags,
+            jsx: true,
+            ..Bits::NONE
+        })
+    }
+
     /// The node's answer when asked about directly, and what it contributes to its parent.
     fn classify(&self, kind: AstKind<'_>, children: Bits) -> (Bits, Bits) {
         let (root, contribution) = self.classify_dynamic(kind, children);
@@ -360,7 +401,7 @@ impl Collector<'_, '_> {
                     .get(&id)
                     .copied()
                     .or_else(|| {
-                        self.facts.nodes.get(&id).map(|p| Bits {
+                        self.facts.get(id).map(|p| Bits {
                             with_tags: p.with_tags,
                             without_tags: p.without_tags,
                             ..Bits::NONE

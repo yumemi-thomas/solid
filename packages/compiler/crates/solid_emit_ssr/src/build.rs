@@ -493,12 +493,20 @@ pub(crate) fn init<'a>(cx: &mut Cx<'_, 'a>, temp: &Init<'_>, span: Span) -> Expr
             escape,
             select,
             scope,
+            fold,
         } => {
+            let take = |cx: &mut Cx<'_, 'a>, value: ExprRef| {
+                let value = cx.sources.take(value);
+                match fold {
+                    Some(object) => fold_object(ast, value, object),
+                    None => value,
+                }
+            };
             let value = match value {
-                ChildValue::Source(value) => cx.sources.take(*value),
+                ChildValue::Source(value) => take(cx, *value),
                 ChildValue::Show(ternary) => show_ternary(cx, ternary),
                 ChildValue::TextNode(value) => {
-                    let value = cx.sources.take(*value);
+                    let value = take(cx, *value);
                     let space = string(ast, *span, " ");
                     Expression::new_logical_expression(
                         *span,

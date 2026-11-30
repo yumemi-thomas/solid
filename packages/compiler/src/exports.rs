@@ -2,11 +2,11 @@
 //! the legacy compiler. `SOLID_COMPILER_PIPELINE` overrides the choice for every ported export:
 //! `legacy`, `new`, or `both` (run the two, and fail when their output differs).
 //!
-//! `transform` is ported only in part, so it stays on legacy unless the variable says `new` or
-//! `both`. Then `generate: "dom"`, `"ssr"` (hydratable or not), `"universal"` and `"dynamic"`
-//! (not dev output without hydration) take the rebuild for every module it implements, and legacy
-//! compiles the modules (and options) it refuses; under `both` a module the rebuild compiles
-//! must match legacy.
+//! `transform` defaults to the rebuild too: `generate: "dom"`, `"ssr"` (hydratable or not),
+//! `"universal"` and `"dynamic"` (not dev output without hydration) take it for every module it
+//! implements, and legacy compiles the modules (and options) it refuses. `legacy` sends every
+//! module to legacy (the rollback switch); under `both` a module the rebuild compiles must match
+//! legacy.
 
 use std::sync::OnceLock;
 
@@ -189,11 +189,11 @@ pub fn transform_source_names(
     )
 }
 
-// The JSX transform. Legacy unless `SOLID_COMPILER_PIPELINE` is `new` or `both`; then the
-// rebuild compiles every module it implements, and legacy the ones it refuses.
+// The JSX transform. The rebuild compiles every module it implements, and legacy the ones it
+// refuses; `SOLID_COMPILER_PIPELINE=legacy` compiles every module on legacy.
 #[napi]
 pub fn transform(code: String, options: Option<TransformOptions>) -> Result<TransformResult> {
-    let pipeline = chosen_pipeline().unwrap_or(Pipeline::Legacy);
+    let pipeline = pipeline();
     if pipeline == Pipeline::Legacy {
         return legacy::transform(code, options);
     }

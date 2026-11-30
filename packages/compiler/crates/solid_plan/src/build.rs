@@ -64,6 +64,7 @@ pub fn build(
         program: &module.program,
         foreign_raw_text: std::cell::OnceCell::new(),
         module_blocks: Vec::new(),
+        module_item: false,
         error: None,
     };
     builder.visit_program(&module.program);
@@ -100,6 +101,8 @@ pub(crate) struct Builder<'f, 'm> {
     foreign_raw_text: std::cell::OnceCell<rustc_hash::FxHashSet<NodeId>>,
     /// The statement lists of the TypeScript module blocks being walked, innermost last.
     module_blocks: Vec<*const ()>,
+    /// The next statement walked is an item of the program's or a module block's list.
+    module_item: bool,
     error: Option<Unsupported>,
 }
 
@@ -2342,17 +2345,23 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
             if self.error.is_some() {
                 return;
             }
-            // Not JavaScript, but parsed: legacy reads an import's bindings as locals, and walks
-            // an export's declaration as a statement of the list.
-            if !top && statement.is_module_declaration() {
-                return self.fail(Unsupported::new(
-                    statement.span(),
-                    "module declaration outside the module top",
-                ));
-            }
+            self.module_item = top;
             self.note_statement_sites(statement);
             self.visit_statement(statement);
         }
+    }
+
+    fn visit_statement(&mut self, statement: &Statement<'a>) {
+        // Not JavaScript, but parsed, in another list or as a label's or a branch's body:
+        // legacy reads an import's bindings as locals, and walks an export's declaration as a
+        // statement of the list.
+        if !std::mem::take(&mut self.module_item) && statement.is_module_declaration() {
+            return self.fail(Unsupported::new(
+                statement.span(),
+                "module declaration outside the module top",
+            ));
+        }
+        oxc_ast_visit::walk::walk_statement(self, statement);
     }
 
     fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {

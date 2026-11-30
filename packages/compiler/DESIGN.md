@@ -238,8 +238,11 @@ The classification rules move here from `shared/classify.rs`; the hand-written s
 imports and the syntax around them. The plan writes the ternary as `PlanExpr::Show` (or
 `FragmentChild::Show`), its consequent as the nested root `RootKey::ShowBody` planned from the
 element's children, and classifies the ternary from its parts' contributions
-(`solid_plan::show::dynamics`, a nested fragment opaque); `solid-diff --facts` checks those
+(`solid_semantic::show::dynamics`, a nested fragment opaque); `solid-diff --facts` checks those
 answers against what legacy asks about the nodes it built (6,765 questions, 0 disagreements).
+The JSX facts use the same answer for a `<Show>` lowered in place: as `{ternary}` it
+contributes what the ternary reads to the element or fragment holding it, which legacy
+classifies after the rewrite.
 The emitter builds the ternary from the moved `when` and `fallback` and the consequent root,
 built from the same moved expressions. A callback child (`{u => <b>{u().name}</b>}`) lowers,
 as legacy's `callback_lowerable` decides (a plain-read `when`: `const` signal and memo getters,
@@ -897,12 +900,12 @@ come from the rebuild or go, and `src/legacy.rs` goes with legacy.
 `projectTsrxForTypecheck` is not a pipeline: the host (`src/typecheck.rs`) runs legacy's TSRX
 frontend and projection, then `solid_tsrx_typecheck`, and converts the offsets to UTF-16.
 
-Until `transform` is fully ported, `SOLID_COMPILER_PIPELINE` picks its route: unset or `legacy`
-compiles on legacy; `new` compiles every `dom`, `ssr` (hydratable or not), `universal` or
-`dynamic` (not dev without hydration) module the rebuild implements on the rebuild and the rest
-(refusals) on legacy; `both` does the
-same and fails when a module the rebuild compiles differs from legacy in code, map, `css` or
-`cssHash`. The fully ported exports default to the rebuild. With `SOLID_COMPILER_STATS` also
+Every export defaults to the rebuild (the cutover, `docs/cutover.md`). For `transform`,
+`SOLID_COMPILER_PIPELINE` unset or `new` compiles every `dom`, `ssr` (hydratable or not),
+`universal` or `dynamic` (not dev without hydration) module the rebuild implements on the
+rebuild and the rest (refusals) on legacy; `legacy` compiles every module on legacy (the
+rollback switch); `both` does what `new` does and fails when a module the rebuild compiles
+differs from legacy in code, map, `css` or `cssHash`. With `SOLID_COMPILER_STATS` also
 set, the host counts per generate mode how many `transform` calls the rebuild compiled and how
 many fell back, with the refusal reasons, and reports them when the process exits: to stderr
 for `1`, otherwise as one JSON line appended to the file the variable names.
