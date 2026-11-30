@@ -200,7 +200,22 @@ pub fn transform_or_reason(
             None => (false, true, None),
             Some(renderer) => (false, false, Some(renderer)),
         },
-        Some(_) => return Err("generate mode"),
+        Some(_) => {
+            let filename = options.filename.as_deref();
+            let tsrx = match options.syntax.as_deref() {
+                Some("tsrx") => true,
+                Some("jsx") => false,
+                _ => filename.is_some_and(|name| name.ends_with(".tsrx")),
+            };
+            return Ok(solid_compile::transform_unknown_generate(
+                code,
+                filename,
+                tsrx,
+                options.require_import_source.as_deref(),
+            )
+            .map(to_napi)
+            .map_err(error));
+        }
     };
     let filename = options.filename.as_deref();
     let tsrx = match options.syntax.as_deref() {

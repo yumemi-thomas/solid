@@ -174,9 +174,13 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     // Step 19: dynamic mode's DOM half compiles as `generate: "dom"` does: dev checks without
     // hydration, and source names in dev (legacy wrote neither).
     let dynamic_dev = task.name.starts_with("jsx/dynamic") && task.name.contains("dev");
+    // An unknown `generate` mode on a TSRX module is the mode's error (legacy parsed the TSRX
+    // as TSX and reported a parse error).
+    let unknown_generate = task.name == "jsx/unsupported-generate" && input.kind == InputKind::Tsrx;
     tsrx_spans
         || tsrx_shadowing
         || dynamic_dev
+        || unknown_generate
         || module_declaration
         || several_values
         || objects
