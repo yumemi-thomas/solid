@@ -1,4 +1,4 @@
-// A bare `this` as a ref: legacy reads the `_self$` its pre-pass writes as a binding.
+// A bare `this` as a ref: a callable ref (legacy read its `_self$` as a binding and assigned it).
 export function f() {
   return <div ref={this} />;
 }

@@ -37,6 +37,19 @@ harness checks against legacy stay until step 7: `intended_change` in `tests/con
 the probes both branches added re-index the mutations, so it holds 67, 706, 907, 995 for step 16
 and 903 for step 6). The property gate's list stays empty.
 
+**Simplification batch 2 landed** on `rebuild-16-simplify2-landed`, with
+`docs/simplification-batch-2.md` (steps 3, 4, 7, 8, 9 and 10) merged in. Against `S1` it moves
+what that document lists, step by step, plus three inputs this line compiles and the batch's base
+refused: step 4's fragment span on `universal-conditions-deep-cases.tsx` (2 maps) and solid-start
+`SerovalViewer.tsx` (`jsx/dom/source-map`), and step 9's kept temps on lane 3's
+`ssr-nested-ref-dropped.tsx` and `ssr-nested-temps-dropped-root.tsx` (10 fields each; lane 3 had
+dropped the temps as legacy does, and refused the second). The snapshots are re-recorded as `S2`,
+and the ledger's 266 `vite/client-dev` map halves are updated. As for batch 1, the batch's checks
+against legacy stay until step 7: `intended_change` (with step 4's `fragment_array_spans` field
+rule) in `tests/control.rs`, `unintended` in the fuzzer's legacy check, and `KNOWN_LEGACY`, re-indexed
+again: 340, 1366, 1997 (step 8), 700, 1152, 1218, 1338, 1392 (step 9) and 706 (step 16). The property
+gate's list stays empty.
+
 **Step 5 findings.** The first long run (seed 0x1) found that SSR identified a bound
 `<select value>` attribute by span, so with spans cleared every attribute was dropped: fixed
 (5c9cc2c3b), output unchanged. The other findings are output defects legacy and the rebuild

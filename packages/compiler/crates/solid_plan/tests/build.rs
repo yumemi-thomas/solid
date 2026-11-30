@@ -184,16 +184,8 @@ fn values_fold_into_the_plan() {
 #[test]
 fn anything_dynamic_is_unsupported() {
     assert_eq!(
-        reason("const a = <div ref={(this)} />;"),
-        "this as a ref or handler"
-    );
-    assert_eq!(
         reason("const { a = <b /> } = x, c = <p />;"),
         "JSX in a declaration pattern"
-    );
-    assert_eq!(
-        reason("function f() { return <A ref={this} />; }"),
-        "this as a ref or handler"
     );
     assert_eq!(reason("const a = <p ref={r[<b />]} />;"), "JSX in a ref");
     assert_eq!(
@@ -203,10 +195,15 @@ fn anything_dynamic_is_unsupported() {
     // A fragment class arrow's `this` is captured like any other root's (simplification step 6).
     let fragment = plans("class K { x = () => <>{this.y}</>; }").expect("planned");
     assert_eq!(fragment.this_capturers.len(), 1);
-    assert_eq!(
-        reason("function f() { return <p onClick={[this, 1]} />; }"),
-        "this as a ref or handler"
-    );
+    // A bare `this` as a ref or handler is the captured value (simplification step 7).
+    for source in [
+        "const a = <div ref={(this)} />;",
+        "function f() { return <A ref={this} />; }",
+        "function f() { return <p onClick={[this, 1]} />; }",
+    ] {
+        let plans = plans(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));
+        assert_eq!(plans.this_capturers.len(), 1, "{source}");
+    }
     assert_eq!(
         reason("const a = <p title={{ a: <b /> }} />;"),
         "JSX in an object attribute"

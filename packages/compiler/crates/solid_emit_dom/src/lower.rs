@@ -205,8 +205,8 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
                 self.children(element, &element_id, &CloseContext::root(), &mut template)?;
             }
         }
-        // A marker claimed for a node that never took it: legacy leaves it undeclared and gives
-        // its name to the next element it walks to, in another root.
+        // Every claimed marker is declared by the node it was claimed for (legacy left one
+        // undeclared and gave its name to the next element walked, in another root).
         if self.pending_walk.is_some() {
             return Err(Unsupported::new(element.span, "DOM marker never declared").into());
         }
@@ -639,7 +639,10 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
             return self.hydration_marker(element, element_id, node_index, template);
         }
         if per_slot {
+            // A node inside the run (a folded value the run inserts) is a hole, not a template
+            // node: only the node after the run can declare a claimed walk.
             if !self.boxed_by_text(children, index)
+                && index + 1 >= following
                 && let Some(name) = self.claim_following_walk(children, index + 1)
             {
                 return Some(Marker::Node(name));
@@ -687,9 +690,8 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         Some(name)
     }
 
-    /// The walk parked for `node`, if any. Legacy lets whatever node is walked next take a
-    /// parked walk (in another root, if no node of this one does) and leaves the claimed one
-    /// undeclared: refused.
+    /// The walk parked for `node`, if any. Only that node may take it: legacy let whatever node
+    /// was walked next take a parked walk, and the check keeps that from coming back.
     fn take_claim(&mut self, node: &PlanNode) -> Result<Option<String>, Refusal> {
         if self.pending_walk.is_none() {
             return Ok(None);
