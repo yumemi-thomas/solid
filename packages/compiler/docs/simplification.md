@@ -57,12 +57,14 @@ suites, and the step says so.
 | 23 | Static values by walk timing and mode | medium | `binding the transform may not see` | open |
 | 24 | Refresh signatures hashed from a Babel-compatible printer | medium | | open |
 | 25 | Babel's `filterChildren` count of whitespace text | high (hydration) | | open |
-| 26 | Numbering and template order in legacy's lowering order, and `shape.rs` mirroring `build.rs` | high (volume) | class D (`cutover.md` §6.4) | open, batch 3 (structural) |
-| 27 | SSR props-builder duplication | perf only | | open, batch 3 (structural) |
-| 28 | TSRX scanned, projected and parsed twice | low (error text) | | open, batch 3 (structural) |
+| 26 | Numbering and template order in legacy's lowering order, and `shape.rs` mirroring `build.rs` | high (volume) | class D (`cutover.md` §6.4) | open: moved to a final batch, after batches 3 and 4 (batch 3 §Not in this batch) |
+| 27 | SSR props-builder duplication | perf only | | done, batch 3 (7618e44a6): the leaf builders, in `solid_props`; the layout walks stay per emitter |
+| 28 | TSRX scanned, projected and parsed twice | low (error text) | | blocked: needs an API in the pinned `tsrx-org/oxc` engine (batch 3) |
 
 28 quirks. Batch 1 (`simplification-batch-1.md`) landed six of them, batch 2
-(`simplification-batch-2.md`) six more.
+(`simplification-batch-2.md`) six more, batch 3 (`simplification-batch-3.md`) one, with three
+defects that are not on this list (dashed `prop:` names, member tags that are not values with
+the printer's operand parentheses, and DOM child order after a value folded through a binding).
 
 ## Steps
 

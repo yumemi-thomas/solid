@@ -86,6 +86,12 @@ impl Pass for Refresh {
         if facts.mode == RefreshMode::Skip {
             return;
         }
+        // Refresh keeps JSX and names component dependencies, so a member tag that does not
+        // start with a value (`<class.v>`) would print as code that does not parse.
+        if let Some(error) = solid_plan::member_tag_error(module) {
+            cx.diagnostics.push(error);
+            return;
+        }
         let source = module.source();
         // Legacy also avoids the labels `break` and `continue` name, declared or not.
         let jumps = jump_labels(&module.program);

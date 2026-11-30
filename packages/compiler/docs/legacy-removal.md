@@ -50,17 +50,28 @@ rule) in `tests/control.rs`, `unintended` in the fuzzer's legacy check, and `KNO
 again: 340, 1366, 1997 (step 8), 700, 1152, 1218, 1338, 1392 (step 9) and 706 (step 16). The property
 gate's list stays empty.
 
+**Simplification batch 3 landed** on `rebuild-18-simplify3-landed`, with
+`docs/simplification-batch-3.md` (steps 1 to 4) merged in. Against `S2` it moves what that
+document lists and nothing else: 170 outcomes on step 3's three probes (96 from the rule, 74
+header comments), 365 new on its five probes, 0 in the corpus; step 4 moves nothing. The
+snapshots are re-recorded as `S3`; the ledger does not move. `properties::known_defect` is gone
+(its `(e as T) < b` entry, added on this line, is step 2's printer fix too), so the property run
+checks every input that parses. `KNOWN_LEGACY` is batch 3's: 340, 1366 (step 8), 700, 1152,
+1218, 1338, 1392 (step 9), 43, 329 (step 10), 706 (step 16), 1184, 1320, 1372, 1626, 1704 (batch
+3 step 3); 1997 no longer comes up.
+
 **Step 5 findings.** The first long run (seed 0x1) found that SSR identified a bound
 `<select value>` attribute by span, so with spans cleared every attribute was dropped: fixed
 (5c9cc2c3b), output unchanged. The other findings are output defects legacy and the rebuild
-share, each the subject of an intended output change, not of this plan. The fuzzer leaves their
-inputs out of the output checks (`properties::known_defect`) until they are fixed:
+share, each the subject of an intended output change, not of this plan. The fuzzer left their
+inputs out of the output checks (`properties::known_defect`) until simplification batch 3
+(`simplification-batch-3.md`, steps 1 and 2) fixed all three, and `known_defect` is gone:
 
-| Class | Input | Output |
-| --- | --- | --- |
-| keyword member | `<class.v />` | `class.v`, not an expression |
-| dashed name | `<e-.m />`, `<t prop:s-={e} />` | `e-.m`; `_el$.s- = e` |
-| JSX operand | `(<a />) < b`, `(<a />)!` (TSX), `(a < b) > c`, `(e as T) < b` (TS) | printed without the parentheses (`<a /> < b`, `<a />!`, `e as T < b`), which no longer parses, or parses as JSX or type arguments |
+| Class | Input | Output then | Output now |
+| --- | --- | --- | --- |
+| keyword member | `<class.v />` | `class.v`, not an expression | compile error (`solid/parse`) |
+| dashed name | `<e-.m />`, `<t prop:s-={e} />` | `e-.m`; `_el$.s- = e` | compile error; `_el$["s-"] = e` |
+| JSX operand | `(<a />) < b`, `(<a />)!` (TSX), `(a < b) > c`, `(e as T) < b` (TS) | printed without the parentheses | printed with them |
 
 The `reprints` check compares without whitespace and comments: a static-marker comment before
 a parenthesized expression (`/*@static*/ (a, b)`) is not kept by a second print, comments inside
