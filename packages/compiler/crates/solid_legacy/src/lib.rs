@@ -1,10 +1,10 @@
 //! Solid's Oxc JSX compiler.
 //!
-//! The crate exposes two surfaces: the Node/N-API `transform()` interface
-//! (behind the default `node` feature) that `@solidjs/compiler`
-//! ships, and a host-independent Rust [`compile`] API for embedding the
-//! compiler directly. Frontends that build an Oxc AST themselves instead of
-//! source text hand it to [`compile_program`], which runs the same back ends.
+//! The crate exposes two surfaces: what the napi host's exports run ([`transform`] and the
+//! secondary passes, on plain options the host converts its napi types into), and a
+//! host-independent Rust [`compile`] API for embedding the compiler directly. Frontends that
+//! build an Oxc AST themselves instead of source text hand it to [`compile_program`], which runs
+//! the same back ends.
 //!
 //! # Stability
 //!
@@ -16,20 +16,14 @@
 //! supported public contract.
 
 mod compiler;
-#[cfg(feature = "node")]
 mod config;
-#[cfg(feature = "node")]
 mod directives;
 mod dom;
 mod error;
-#[cfg(feature = "node")]
 mod lazy;
-#[cfg(feature = "node")]
 mod node_adapter;
-#[cfg(feature = "node")]
 mod refresh;
 mod shared;
-#[cfg(feature = "node")]
 mod source_names;
 mod ssr;
 #[cfg(feature = "tsrx")]
@@ -37,8 +31,12 @@ mod tsrx;
 mod universal;
 
 pub use compiler::{
-    CompileOptions, CompileOutput, Generate, Renderer, SourceNames, Syntax, Wrapper, compile,
-    compile_program,
+    CompileOptions, CompileOutput, DEFAULT_MODULE_NAME, Generate, Renderer, SourceNames, Syntax,
+    Wrapper, compile, compile_program, default_built_ins,
+};
+pub use config::PassOutput;
+pub use directives::{
+    DirectiveImport, DirectivesOptions, DirectivesOutput, ServerFunction, transform_directives,
 };
 pub use error::{CompileError, CompileErrorKind};
 /// The scoped-CSS engine, which lives in its own crate.
@@ -49,8 +47,10 @@ pub use tsrx::{
     TsrxTypecheckProjectionOptions, project_tsrx_for_typecheck,
 };
 
-#[cfg(feature = "node")]
-pub use node_adapter::*;
+pub use lazy::{LazyOptions, transform_lazy};
+pub use node_adapter::{transform, transform_unsupported_generate};
+pub use refresh::{RefreshOptions, transform_refresh};
+pub use source_names::{SourceNamesPassOptions, transform_source_names};
 
 /// Runs `run` and returns every JSX classification decision it made:
 /// `((span start, span end, check_tags), dynamic)`, in order.
