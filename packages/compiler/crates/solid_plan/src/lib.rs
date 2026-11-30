@@ -594,6 +594,10 @@ pub enum RefKind {
     Callable,
     /// An assignable expression: called when a function, assigned otherwise.
     Assignable,
+    /// An assignable member whose object or key holds JSX (`store.refs[<u /> ? 0 : 1]`): its
+    /// object, and its key when `computed`, are evaluated once into temps, in source order, and
+    /// the member of the temps is read, then called when a function and assigned otherwise.
+    AssignableOnce { computed: bool },
     /// Anything else: called when a function.
     Other,
 }
@@ -802,6 +806,10 @@ pub enum ComponentRef {
     Call,
     /// An assignable target: `ref(r$) { var _ref$ = v; … ? applyRef : v = r$ }`.
     Assignable,
+    /// An assignable member whose object or key holds JSX: as [`ComponentRef::Assignable`],
+    /// with its object (and its key when `computed`) in temps first, so each is evaluated
+    /// once ([`RefKind::AssignableOnce`]).
+    AssignableOnce { computed: bool },
     /// Anything else (`a ? b : c`): no assignment fallback exists, so the protocol drops the
     /// prop (universal output still names a `_ref$` for it).
     Dropped,

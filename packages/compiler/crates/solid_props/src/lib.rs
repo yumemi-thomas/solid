@@ -184,6 +184,76 @@ pub fn getter_with_statements<'a>(
     )
 }
 
+/// The names of [`target_temps`]: the object's temp, then the key's when the target is
+/// computed.
+#[inline]
+pub fn target_temp_ids(computed: bool, mut fresh: impl FnMut(&str) -> String) -> Vec<String> {
+    let mut ids = vec![fresh("_ro$")];
+    if computed {
+        ids.push(fresh("_rk$"));
+    }
+    ids
+}
+
+/// A ref target holding JSX (`RefKind::AssignableOnce`), `object[key]` or `object.name`, as
+/// `var _ro$ = object;` (and `var _rk$ = key;`, `ids` naming them in that order) and the same
+/// member of the temps: the target's object and key are evaluated once, in source order, then
+/// the member is read, and assigned on fallback.
+#[allow(clippy::wildcard_enum_match_arm)]
+#[inline]
+pub fn target_temps<'a>(
+    ast: &AstBuilder<'a>,
+    span: Span,
+    target: Expression<'a>,
+    ids: &[String],
+) -> (Vec<Statement<'a>>, Expression<'a>) {
+    let var = |name: &str, init: Expression<'a>| {
+        let declarator = VariableDeclarator::new(
+            span,
+            BindingPattern::new_binding_identifier(span, Ident::from_str_in(name, ast), ast),
+            None,
+            Some(init),
+            false,
+            ast,
+        );
+        Statement::VariableDeclaration(VariableDeclaration::boxed(
+            span,
+            VariableDeclarationKind::Var,
+            ArenaVec::from_value_in(declarator, ast),
+            false,
+            ast,
+        ))
+    };
+    match (target, ids) {
+        (Expression::ComputedMemberExpression(member), [object, key]) => {
+            let member = member.unbox();
+            let read = Expression::new_computed_member_expression(
+                span,
+                identifier(ast, span, object),
+                identifier(ast, span, key),
+                false,
+                ast,
+            );
+            (
+                vec![var(object, member.object), var(key, member.expression)],
+                read,
+            )
+        }
+        (Expression::StaticMemberExpression(member), [object]) => {
+            let member = member.unbox();
+            let read = Expression::new_static_member_expression(
+                span,
+                identifier(ast, span, object),
+                member.property,
+                false,
+                ast,
+            );
+            (vec![var(object, member.object)], read)
+        }
+        _ => unreachable!("planned only for a member, with a temp for its object and key"),
+    }
+}
+
 /// `ref(r$) { ...statements }`.
 #[inline]
 pub fn ref_method<'a>(

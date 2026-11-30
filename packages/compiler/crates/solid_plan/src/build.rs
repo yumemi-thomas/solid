@@ -1555,10 +1555,12 @@ impl Builder<'_, '_> {
         if name == "ref" {
             let mut kind = self.ref_kind(expression)?;
             // An assignable target is read twice (its value, then the assignment): one holding
-            // JSX is read once, and applied when it is callable.
+            // JSX has its object and key evaluated once, into temps.
             if kind == RefKind::Assignable && contains_jsx(|find| find.visit_expression(expression))
             {
-                kind = RefKind::Other;
+                kind = RefKind::AssignableOnce {
+                    computed: computed_target(expression),
+                };
             }
             return Ok(AttrSlot::Ref(RefShape {
                 value,
@@ -1960,6 +1962,19 @@ fn string_value(value: Option<&JSXAttributeValue<'_>>) -> Option<String> {
 }
 
 /// Whether a subtree holds JSX.
+/// Whether an assignable ref target, through `!`, `as` and `satisfies`, is a computed member.
+pub(crate) fn computed_target(mut expression: &Expression<'_>) -> bool {
+    loop {
+        expression = match expression {
+            Expression::TSNonNullExpression(inner) => &inner.expression,
+            Expression::TSAsExpression(inner) => &inner.expression,
+            Expression::TSSatisfiesExpression(inner) => &inner.expression,
+            Expression::ComputedMemberExpression(_) => return true,
+            _ => return false,
+        };
+    }
+}
+
 pub(crate) fn contains_jsx(visit: impl FnOnce(&mut FindJsx)) -> bool {
     let mut find = FindJsx(false);
     visit(&mut find);

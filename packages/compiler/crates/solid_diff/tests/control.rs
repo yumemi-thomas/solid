@@ -194,8 +194,8 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         "universal-fuzz-findings.tsx",
     ]
     .contains(&input.filename.as_str());
-    // An assignable ref target holding JSX is read once and applied when callable (legacy read
-    // it twice, building its JSX twice, to assign it).
+    // An assignable ref target holding JSX has its object and key evaluated once, into temps,
+    // and keeps its assignment (legacy read it twice, building its JSX twice, to assign it).
     let ref_jsx = input.filename == "dom-nested-ref-assignable.tsx";
     // A JSX element written as an attribute value is the container it means (legacy raised
     // "JSX attribute values are not implemented yet").

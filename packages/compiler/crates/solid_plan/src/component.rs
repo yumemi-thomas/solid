@@ -225,12 +225,14 @@ impl Builder<'_, '_> {
                 if is_ref {
                     let mut entry = self.component_ref(expression, span)?;
                     // An assignable target is read twice (its value, then the assignment): one
-                    // holding JSX is read once, and applied when it is callable.
+                    // holding JSX has its object and key evaluated once, into temps.
                     if let Some(PropEntry::Ref { kind, .. }) = &mut entry
                         && *kind == ComponentRef::Assignable
                         && crate::build::contains_jsx(|find| find.visit_expression(expression))
                     {
-                        *kind = ComponentRef::Call;
+                        *kind = ComponentRef::AssignableOnce {
+                            computed: crate::build::computed_target(expression),
+                        };
                     }
                     return Ok(entry);
                 }

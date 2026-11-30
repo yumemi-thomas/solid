@@ -44,6 +44,17 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                     self.request("applyRef");
                     ref_ids.push(self.cx.names.fresh("_ref$"));
                 }
+                // `_ref$`, then the target's temps.
+                PropEntry::Ref {
+                    kind: ComponentRef::AssignableOnce { computed },
+                    ..
+                } => {
+                    self.request("applyRef");
+                    ref_ids.push(self.cx.names.fresh("_ref$"));
+                    ref_ids.extend(solid_props::target_temp_ids(*computed, |base| {
+                        self.cx.names.fresh(base)
+                    }));
+                }
                 PropEntry::Bare { .. }
                 | PropEntry::Text { .. }
                 | PropEntry::Value { .. }
