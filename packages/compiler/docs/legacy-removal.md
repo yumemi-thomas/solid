@@ -47,7 +47,7 @@ inputs out of the output checks (`properties::known_defect`) until they are fixe
 | --- | --- | --- |
 | keyword member | `<class.v />` | `class.v`, not an expression |
 | dashed name | `<e-.m />`, `<t prop:s-={e} />` | `e-.m`; `_el$.s- = e` |
-| JSX operand | `(<a />) < b`, `(<a />)!` (TSX), `(a < b) > c` | printed without the parentheses (`<a /> < b`, `<a />!`), which no longer parses, or parses as JSX |
+| JSX operand | `(<a />) < b`, `(<a />)!` (TSX), `(a < b) > c`, `(e as T) < b` (TS) | printed without the parentheses (`<a /> < b`, `<a />!`, `e as T < b`), which no longer parses, or parses as JSX or type arguments |
 
 The `reprints` check compares without whitespace and comments: a static-marker comment before
 a parenthesized expression (`/*@static*/ (a, b)`) is not kept by a second print, comments inside
