@@ -133,9 +133,9 @@ fn check_counted(
 ) -> Result<Vec<Difference>, String> {
     catch_unwind(AssertUnwindSafe(|| match check {
         Check::Properties => crate::properties::violations(input, tasks, checked),
-        // An object attribute the rebuild does not split differs from legacy's split on
-        // purpose (JSX, a method or an accessor inside); the property check still covers it.
-        Check::Legacy if unsplit_object_attribute(input) => Vec::new(),
+        // Shapes the rebuild compiles differently from legacy on purpose, too common for
+        // `KNOWN`; the property check still covers them.
+        Check::Legacy if intended_shape(input) => Vec::new(),
         Check::Legacy => unintended(
             compare(&Legacy, &Rebuilt, std::slice::from_ref(input), tasks, 1).differences,
         ),
@@ -204,12 +204,14 @@ fn unintended(differences: Vec<Difference>) -> Vec<Difference> {
         .collect()
 }
 
-/// Whether a JSX attribute's value is an object literal the rebuild passes as written: one with
-/// JSX, a method or an accessor inside, here or in a nested object.
-fn unsplit_object_attribute(input: &Input) -> bool {
+/// Whether the input holds a shape the rebuild compiles differently from legacy on purpose:
+/// a JSX attribute whose value is an object literal the rebuild passes as written (JSX, a method
+/// or an accessor inside, here or in a nested object), or an `&&` whose non-boolean left holds
+/// JSX (not memoized: legacy read the left twice).
+fn intended_shape(input: &Input) -> bool {
     use oxc_ast::ast::{
-        Expression, JSXAttribute, JSXAttributeValue, ObjectExpression, ObjectPropertyKind,
-        PropertyKind,
+        BinaryOperator, Expression, JSXAttribute, JSXAttributeValue, LogicalExpression,
+        LogicalOperator, ObjectExpression, ObjectPropertyKind, PropertyKind, UnaryOperator,
     };
     use oxc_ast_visit::Visit;
     fn plain(object: &ObjectExpression<'_>) -> bool {
@@ -265,6 +267,34 @@ fn unsplit_object_attribute(input: &Input) -> bool {
                 }
             }
             oxc_ast_visit::walk::walk_jsx_attribute(self, attribute);
+        }
+
+        fn visit_logical_expression(&mut self, logical: &LogicalExpression<'a>) {
+            let boolean = match &logical.left {
+                Expression::BinaryExpression(binary) => matches!(
+                    binary.operator,
+                    BinaryOperator::Equality
+                        | BinaryOperator::Inequality
+                        | BinaryOperator::StrictEquality
+                        | BinaryOperator::StrictInequality
+                        | BinaryOperator::LessThan
+                        | BinaryOperator::LessEqualThan
+                        | BinaryOperator::GreaterThan
+                        | BinaryOperator::GreaterEqualThan
+                        | BinaryOperator::Instanceof
+                        | BinaryOperator::In
+                ),
+                Expression::UnaryExpression(unary) => unary.operator == UnaryOperator::LogicalNot,
+                _ => false,
+            };
+            if logical.operator == LogicalOperator::And && !boolean {
+                let mut jsx = HasJsx::default();
+                jsx.visit_expression(&logical.left);
+                if jsx.0 {
+                    self.0 = true;
+                }
+            }
+            oxc_ast_visit::walk::walk_logical_expression(self, logical);
         }
     }
     if input.kind == InputKind::Tsrx {

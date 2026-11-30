@@ -186,8 +186,17 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         "dom-static-fallback-split.tsx",
     ]
     .contains(&input.filename.as_str());
+    // An `&&` whose left holds JSX is not memoized (legacy read the left twice, and built its
+    // JSX twice).
+    let copied = [
+        "dom-nested-copied.tsx",
+        "dom-static-mixed.tsx",
+        "universal-fuzz-findings.tsx",
+    ]
+    .contains(&input.filename.as_str());
     tsrx_spans
         || tsrx_shadowing
+        || copied
         || bindings
         || dynamic_dev
         || unknown_generate
@@ -604,10 +613,8 @@ fn rebuilt_transform_falls_back_per_module() {
     }
     // The validate error is the rebuild's own.
     assert_eq!(coverage("dom-static-invalid.tsx"), Coverage::NoTemplates);
-    assert_eq!(
-        coverage("dom-static-mixed.tsx"),
-        Coverage::Fallback("JSX in a copied expression")
-    );
+    // JSX in the left of a memoized `&&` keeps the `&&` as written (read once).
+    assert_eq!(coverage("dom-static-mixed.tsx"), Coverage::Templates);
     // A reassigned name never folds: it is inserted as a hole.
     assert_eq!(coverage("dom-holes-reassigned.tsx"), Coverage::Templates);
     for probe in [
@@ -711,7 +718,6 @@ fn rebuilt_transform_falls_back_per_module() {
         assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
     }
     for (probe, reason) in [
-        ("dom-nested-copied.tsx", "JSX in a copied expression"),
         ("dom-nested-ref-assignable.tsx", "JSX in a ref"),
         ("dom-nested-class.tsx", "JSX in a class inside a root"),
         (

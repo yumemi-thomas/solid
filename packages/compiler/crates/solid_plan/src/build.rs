@@ -1277,14 +1277,16 @@ impl Builder<'_, '_> {
                 _ => Condition::Unchanged,
             });
         }
+        let bool_left = is_boolean_expression(&logical.left);
+        // `_c$() ? r : l` reads `l` again: JSX in it would be built twice, so the `&&` stays as
+        // written.
         if !self.branch_dynamic(&logical.right, branches)?
             || !self.test_dynamic(&logical.left, branches)?
+            || !bool_left && contains_jsx(|find| find.visit_expression(&logical.left))
         {
             return Ok(Condition::Unchanged);
         }
-        Ok(Condition::And {
-            bool_left: is_boolean_expression(&logical.left),
-        })
+        Ok(Condition::And { bool_left })
     }
 
     fn branch(
