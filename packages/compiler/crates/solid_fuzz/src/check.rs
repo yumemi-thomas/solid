@@ -6,8 +6,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use solid_diff::{
-    Canonicalized, Compiler, Coverage, Difference, Input, InputKind, Legacy, Rebuilt, Task,
-    all_tasks, compare, rebuild_coverage,
+    Compiler, Coverage, Difference, Input, InputKind, Rebuilt, Task, all_tasks, rebuild_coverage,
 };
 
 use crate::generate::{self, Rng};
@@ -22,18 +21,8 @@ pub enum Mode {
     Both,
 }
 
-/// What an input is checked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Check {
-    /// The properties of every outcome ([`crate::properties`]).
-    Properties,
-    /// The rebuild's outcome equals legacy's, byte for byte. Goes with legacy.
-    Legacy,
-}
-
 pub struct Config<'a> {
     pub seed: u64,
-    pub check: Check,
     /// The first iteration index, and how many to run.
     pub start: u64,
     pub iterations: u64,
@@ -119,34 +108,18 @@ pub fn input(seed: u64, index: u64, mode: Mode, seeds: &[Input]) -> Input {
     }
 }
 
-/// The violations (or differences from legacy) on one input, or the panic message if a
-/// compiler panicked.
-pub fn check(check: Check, input: &Input, tasks: &[Task]) -> Result<Vec<Difference>, String> {
-    check_counted(check, input, tasks, &mut Checked::default())
+/// The violations on one input, or the panic message if a compiler panicked.
+pub fn check(input: &Input, tasks: &[Task]) -> Result<Vec<Difference>, String> {
+    check_counted(input, tasks, &mut Checked::default())
 }
 
 fn check_counted(
-    check: Check,
     input: &Input,
     tasks: &[Task],
     checked: &mut Checked,
 ) -> Result<Vec<Difference>, String> {
-    catch_unwind(AssertUnwindSafe(|| match check {
-        Check::Properties => crate::properties::violations(input, tasks, checked),
-        // Shapes the rebuild compiles differently from legacy on purpose, too common for
-        // `KNOWN`; the property check still covers them.
-        Check::Legacy if intended_shape(input) => Vec::new(),
-        // Up to numbering: the rebuild lays roots out in source order (batch 5).
-        Check::Legacy => unintended(
-            compare(
-                &Canonicalized(&Legacy),
-                &Canonicalized(&Rebuilt),
-                std::slice::from_ref(input),
-                tasks,
-                1,
-            )
-            .differences,
-        ),
+    catch_unwind(AssertUnwindSafe(|| {
+        crate::properties::violations(input, tasks, checked)
     }))
     .map_err(|payload| {
         payload
@@ -155,228 +128,6 @@ fn check_counted(
             .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
             .unwrap_or_else(|| "a panic".to_owned())
     })
-}
-
-/// The differences the intended output changes of `docs/simplification.md` do not explain,
-/// until the check compares properties instead of legacy (`docs/legacy-removal.md` §4.4). The
-/// ones too common for `KNOWN`:
-///
-/// - Step 18: in dynamic mode, the universal renderer's helpers the DOM has no helper of that
-///   name for are `_$createElement`, not `_$createElement2` (and the map follows the code).
-/// - Step 4: the DOM spans a fragment's array like the fragment, not like its first child. Only
-///   the map moves: a map difference in `jsx/dom/source-map` or `vite/client-dev` whose code
-///   agrees.
-/// - Step 13: an `import` or `export` outside the module top is a compile error, so every field
-///   of a task whose error is that one moves (mutation moves import lines into functions).
-/// - Batch 4 follow-up A: so is a component ref that is an optional chain other than `a?.b`
-///   (`solid/ref-optional-target`; mutation copies the probes' refs onto other tags).
-fn unintended(differences: Vec<Difference>) -> Vec<Difference> {
-    const ERRORS: [&str; 2] = [
-        "import and export declarations are only allowed at the top level of a module",
-        "A component ref cannot be an optional chain other than `object?.property`",
-    ];
-    let misplaced: Vec<String> = differences
-        .iter()
-        .filter(|difference| {
-            difference.field == "error"
-                && ERRORS.iter().any(|error| difference.actual.contains(error))
-        })
-        .map(|difference| difference.task.clone())
-        .collect();
-    let differences: Vec<Difference> = differences
-        .into_iter()
-        .filter(|difference| !misplaced.contains(&difference.task))
-        .collect();
-    let renamed = |difference: &Difference| {
-        difference.task.starts_with("jsx/dynamic")
-            && difference.field == "code"
-            && unsuffixed(&difference.expected) == difference.actual
-    };
-    let explained: Vec<String> = differences
-        .iter()
-        .filter(|difference| renamed(difference))
-        .map(|difference| difference.task.clone())
-        .collect();
-    let code_moved: Vec<String> = differences
-        .iter()
-        .filter(|difference| difference.field != "map")
-        .map(|difference| difference.task.clone())
-        .collect();
-    let fragment_span = |difference: &Difference| {
-        matches!(
-            difference.task.as_str(),
-            "jsx/dom/source-map" | "vite/client-dev"
-        ) && difference.field == "map"
-            && !code_moved.contains(&difference.task)
-    };
-    differences
-        .into_iter()
-        .filter(|difference| {
-            !(renamed(difference)
-                || fragment_span(difference)
-                || difference.field == "map" && explained.contains(&difference.task))
-        })
-        .collect()
-}
-
-/// Whether the input holds a shape the rebuild compiles differently from legacy on purpose:
-/// a JSX attribute whose value is an object literal the rebuild passes as written (JSX, a method
-/// or an accessor inside, here or in a nested object), an `&&` whose non-boolean left holds
-/// JSX (not memoized: legacy read the left twice), or a child property (`textContent`,
-/// `innerText`, `innerHTML`) whose value is a boolean, a logical or a conditional expression.
-fn intended_shape(input: &Input) -> bool {
-    use oxc_ast::ast::{
-        BinaryOperator, Expression, JSXAttribute, JSXAttributeValue, LogicalExpression,
-        LogicalOperator, ObjectExpression, ObjectPropertyKind, PropertyKind, UnaryOperator,
-    };
-    use oxc_ast_visit::Visit;
-    fn plain(object: &ObjectExpression<'_>) -> bool {
-        object.properties.iter().all(|property| match property {
-            ObjectPropertyKind::SpreadProperty(_) => true,
-            ObjectPropertyKind::ObjectProperty(property) => {
-                !property.method
-                    && property.kind == PropertyKind::Init
-                    && match &property.value {
-                        Expression::ObjectExpression(nested) => plain(nested),
-                        _ => true,
-                    }
-            }
-        })
-    }
-    #[derive(Default)]
-    struct HasJsx(bool);
-    impl<'a> Visit<'a> for HasJsx {
-        fn visit_jsx_element(&mut self, _: &oxc_ast::ast::JSXElement<'a>) {
-            self.0 = true;
-        }
-        fn visit_jsx_fragment(&mut self, _: &oxc_ast::ast::JSXFragment<'a>) {
-            self.0 = true;
-        }
-    }
-    #[derive(Default)]
-    struct Find(bool);
-    impl<'a> Visit<'a> for Find {
-        fn visit_jsx_attribute(&mut self, attribute: &JSXAttribute<'a>) {
-            // Batch 6: SSR writes no content for a boolean child property, and a hydratable
-            // `textContent`'s `value || " "` lowers no condition inside it.
-            if let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
-                && matches!(
-                    &attribute.name,
-                    oxc_ast::ast::JSXAttributeName::Identifier(name)
-                        if matches!(name.name.as_str(), "textContent" | "innerText" | "innerHTML")
-                )
-                && matches!(
-                    container
-                        .expression
-                        .as_expression()
-                        .map(Expression::get_inner_expression),
-                    Some(
-                        Expression::BooleanLiteral(_)
-                            | Expression::LogicalExpression(_)
-                            | Expression::ConditionalExpression(_)
-                    )
-                )
-            {
-                self.0 = true;
-            }
-            if let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
-                && let Some(expression) = container.expression.as_expression()
-            {
-                let objects: Vec<&ObjectExpression<'a>> = match expression.get_inner_expression() {
-                    Expression::ObjectExpression(object) => vec![object],
-                    Expression::ArrayExpression(array) => array
-                        .elements
-                        .iter()
-                        .filter_map(|element| match element {
-                            oxc_ast::ast::ArrayExpressionElement::ObjectExpression(object) => {
-                                Some(&**object)
-                            }
-                            _ => None,
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                for object in objects {
-                    let mut jsx = HasJsx::default();
-                    jsx.visit_object_expression(object);
-                    if jsx.0 || !plain(object) {
-                        self.0 = true;
-                    }
-                }
-            }
-            oxc_ast_visit::walk::walk_jsx_attribute(self, attribute);
-        }
-
-        fn visit_logical_expression(&mut self, logical: &LogicalExpression<'a>) {
-            let boolean = match &logical.left {
-                Expression::BinaryExpression(binary) => matches!(
-                    binary.operator,
-                    BinaryOperator::Equality
-                        | BinaryOperator::Inequality
-                        | BinaryOperator::StrictEquality
-                        | BinaryOperator::StrictInequality
-                        | BinaryOperator::LessThan
-                        | BinaryOperator::LessEqualThan
-                        | BinaryOperator::GreaterThan
-                        | BinaryOperator::GreaterEqualThan
-                        | BinaryOperator::Instanceof
-                        | BinaryOperator::In
-                ),
-                Expression::UnaryExpression(unary) => unary.operator == UnaryOperator::LogicalNot,
-                _ => false,
-            };
-            if logical.operator == LogicalOperator::And && !boolean {
-                let mut jsx = HasJsx::default();
-                jsx.visit_expression(&logical.left);
-                if jsx.0 {
-                    self.0 = true;
-                }
-            }
-            oxc_ast_visit::walk::walk_logical_expression(self, logical);
-        }
-    }
-    if input.kind == InputKind::Tsrx {
-        return false;
-    }
-    let allocator = oxc_allocator::Allocator::default();
-    let document = solid_kernel::Document::new(&input.source, &input.filename);
-    let Ok(module) = solid_syntax::parse(&allocator, &document) else {
-        return false;
-    };
-    let mut find = Find::default();
-    find.visit_program(&module.program);
-    find.0
-}
-
-/// Legacy's dynamic-mode code with `_$createElement2`, `_$createTextNode2`, `_$insertNode2` and
-/// `_$setProp2` written without the suffix.
-fn unsuffixed(code: &str) -> String {
-    const NAMES: [&str; 4] = [
-        "_$createElement2",
-        "_$createTextNode2",
-        "_$insertNode2",
-        "_$setProp2",
-    ];
-    let mut out = String::with_capacity(code.len());
-    let mut rest = code;
-    'scan: while !rest.is_empty() {
-        for name in NAMES {
-            if let Some(after) = rest.strip_prefix(name)
-                && !after
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c == '_' || c == '$' || c.is_alphanumeric())
-            {
-                out.push_str(&name[..name.len() - 1]);
-                rest = after;
-                continue 'scan;
-            }
-        }
-        let c = rest.chars().next().expect("not empty");
-        out.push(c);
-        rest = &rest[c.len_utf8()..];
-    }
-    out
 }
 
 pub struct Finding {
@@ -397,7 +148,7 @@ pub struct Stats {
     /// Inputs rejected under `jsx/dom` (by the rebuild, or legacy for the modules it refuses).
     pub errors_dom: u64,
     pub comparisons: u64,
-    /// Under [`Check::Properties`]: outputs whose code was checked, and span comparisons.
+    /// Outputs whose code was checked, and span comparisons.
     pub outputs_checked: u64,
     pub spans_compared: u64,
 }
@@ -443,7 +194,7 @@ pub fn run(config: &Config<'_>) -> (Stats, Vec<Finding>) {
                         .filter(|task| task.applies_to(&input))
                         .count() as u64;
                     let mut checked = Checked::default();
-                    let outcome = check_counted(config.check, &input, config.tasks, &mut checked);
+                    let outcome = check_counted(&input, config.tasks, &mut checked);
                     stats.outputs_checked += checked.outputs;
                     stats.spans_compared += checked.spans;
                     if outcome.as_ref().is_ok_and(Vec::is_empty) {
@@ -486,7 +237,7 @@ fn signature(outcome: &Result<Vec<Difference>, String>) -> Option<(String, &'sta
 /// A smaller input with the same finding: whole lines first, then ever smaller character
 /// chunks, kept while the first difference stays in the same task and field (or the panic
 /// stays). Only the finding's task is rerun.
-pub fn minimize(kind: Check, finding: &Finding, tasks: &[Task]) -> Input {
+pub fn minimize(finding: &Finding, tasks: &[Task]) -> Input {
     let Some(want) = signature(&finding.outcome) else {
         return finding.input.clone();
     };
@@ -510,7 +261,7 @@ pub fn minimize(kind: Check, finding: &Finding, tasks: &[Task]) -> Input {
             source: source.to_owned(),
             ..finding.input.clone()
         };
-        signature(&check(kind, &candidate, tasks)).is_some_and(|got| got == want)
+        signature(&check(&candidate, tasks)).is_some_and(|got| got == want)
     };
     let mut source = finding.input.source.clone();
     // Lines, then characters, in chunks halved down to one.

@@ -51,7 +51,7 @@ pub fn violations(input: &Input, tasks: &[Task], checked: &mut Checked) -> Vec<D
         }
         // A pass with nothing to do (or an input it cannot parse) returns the source as it is.
         // A module the rebuild refuses is legacy's output, not checked until the refusals are
-        // gone (`--legacy` compares it instead).
+        // gone.
         if outcome.error.is_none()
             && checkable
             && emits_code(task)
