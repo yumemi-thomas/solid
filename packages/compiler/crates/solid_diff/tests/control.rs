@@ -138,8 +138,12 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     // Step 12: of several `value` (or `selected`) attributes on an `<option>`, or `value`s on a
     // `<select>`, SSR selection reads the last, as its markup does (legacy read one as written
     // and another as the value).
-    let several_values =
-        task.name.starts_with("jsx/ssr") && input.filename == "ssr-option-several-values.tsx";
+    let several_values = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
+        && [
+            "ssr-option-several-values.tsx",
+            "ssr-select-several-values-runtime.tsx",
+        ]
+        .contains(&input.filename.as_str());
     // Objects: an object attribute with a method or an accessor is not split, and an object
     // handler's values are not folded (legacy split the first, and folded the second in place).
     let objects = [
@@ -197,8 +201,8 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         "universal-fuzz-findings.tsx",
     ]
     .contains(&input.filename.as_str());
-    // An assignable ref target holding JSX is read once and applied when callable (legacy read
-    // it twice, building its JSX twice, to assign it).
+    // An assignable ref target holding JSX has its object and key evaluated once, into temps,
+    // and keeps its assignment (legacy read it twice, building its JSX twice, to assign it).
     let ref_jsx = input.filename == "dom-nested-ref-assignable.tsx";
     // A JSX element written as an attribute value is the container it means (legacy raised
     // "JSX attribute values are not implemented yet").
@@ -217,8 +221,28 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         "dom-show-callback-shape.tsx",
     ]
     .contains(&input.filename.as_str());
+    // Batch 4 follow-up A: a component ref that is an optional chain other than `a?.b` is a
+    // compile error (legacy dropped the prop), and `a?.b!` keeps `a?.b`'s guarded assignment
+    // (legacy dropped it: oxc keeps the `!` in the chain). The Babel `components` fixtures
+    // write two such refs.
+    let ref_optional = (task.name.starts_with("jsx/") || task.name.starts_with("vite/"))
+        && ([
+            "dom-error-ref-optional-call.tsx",
+            "dom-error-ref-optional-computed.tsx",
+            "dom-error-ref-optional-deep.tsx",
+            "dom-error-ref-optional-nested.tsx",
+            "dom-ref-optional-kept.tsx",
+        ]
+        .contains(&input.filename.as_str())
+            || input
+                .path
+                .ends_with("babel-plugin/test/__dom_fixtures__/components/code.js")
+            || input
+                .path
+                .ends_with("babel-plugin/test/__universal_fixtures__/components/code.js"));
     tsrx_spans
         || tsrx_shadowing
+        || ref_optional
         || show_kept
         || children_object
         || textarea
@@ -703,6 +727,16 @@ fn rebuilt_transform_falls_back_per_module() {
     ] {
         assert_eq!(coverage(probe), Coverage::NoTemplates, "{probe}");
     }
+    // A component ref that is an optional chain other than `a?.b` is a compile error.
+    for probe in [
+        "dom-error-ref-optional-call.tsx",
+        "dom-error-ref-optional-computed.tsx",
+        "dom-error-ref-optional-deep.tsx",
+        "dom-error-ref-optional-nested.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::NoTemplates, "{probe}");
+    }
+    assert_eq!(coverage("dom-ref-optional-kept.tsx"), Coverage::Templates);
     // An object attribute that is not split, and an object handler, are values as written.
     for probe in [
         "dom-attrs-object-jsx.tsx",

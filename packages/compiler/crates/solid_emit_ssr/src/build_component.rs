@@ -146,6 +146,29 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
                         );
                         ref_method(ast, *span, vec![declaration, statement(ast, *span, test)])
                     }
+                    // `ref(r$) { var _ro$ = o; var _rk$ = k; var _ref$ = _ro$[_rk$]; … }`.
+                    ComponentRef::AssignableOnce { computed } => {
+                        let id = ref_ids.next().expect("a ref id for every assignable ref");
+                        let temp_ids: Vec<String> = ref_ids
+                            .by_ref()
+                            .take(if *computed { 2 } else { 1 })
+                            .cloned()
+                            .collect();
+                        let (mut statements, value) =
+                            solid_props::target_temps(ast, *span, value, &temp_ids);
+                        let fallback =
+                            assignment_fallback(ast, *span, &value, identifier(ast, *span, "r$"));
+                        statements.push(var_statement(ast, *span, id, value));
+                        let test = Expression::new_conditional_expression(
+                            *span,
+                            callable_test(ast, *span, id),
+                            apply_ref(ast, *span, id),
+                            fallback,
+                            ast,
+                        );
+                        statements.push(statement(ast, *span, test));
+                        ref_method(ast, *span, statements)
+                    }
                 });
             }
         }
@@ -600,7 +623,7 @@ fn assignment_fallback<'a>(
         ),
         // `ref={a?.b}`: `!!a && (a.b = r$)`.
         Expression::ChainExpression(chain) => {
-            let ChainElement::StaticMemberExpression(member) = &chain.expression else {
+            let Some(member) = solid_plan::guarded_ref_member(chain) else {
                 unreachable!("planned only for an optional member");
             };
             guarded(member, element)

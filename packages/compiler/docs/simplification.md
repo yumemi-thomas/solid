@@ -45,7 +45,7 @@ suites, and the step says so.
 | 11 | Built-in shadowing: type-only imports, enums, namespaces | low | `built-in the transform may see as shadowed` | open |
 | 12 | `<option>` with several values | low | `option with several values` | done, batch 4 (c578ea91e): the last wins, `<select>` too |
 | 13 | Module declarations outside the module top | low | `module declaration outside the module top` | done, batch 4 (067da7467): `solid/module-declaration-position` |
-| 14 | Optional member refs | low | `optional member ref` | refusal deleted, batch 4 (a4615b403): unreachable; the approved error is not done, since Babel compiles `ident?.prop` (batch 4, Decisions) |
+| 14 | Optional member refs | low | `optional member ref` | done, batch 4: refusal deleted (a4615b403, unreachable); follow-up A (5ba25a718): `solid/ref-optional-target` for the component refs Babel drops, `ident?.prop` keeps its guarded assignment |
 | 15 | SSR one dynamic child without a memo helper | low | `SSR one child without a memo` | open |
 | 16 | SSR statement temps taken by a later function (issue 08) | medium-low | 2 SSR setup reasons | done, batch 1 (ce3b8bf44) |
 | 17 | Universal names a `_ref$` for a ref it drops | low | | open |
@@ -68,7 +68,8 @@ the printer's operand parentheses, and DOM child order after a value folded thro
 Batch 4 (`simplification-batch-4.md`) landed steps 12, 13 and 19, deleted step 14's
 unreachable refusal, and cleared the refusals of `cutover.md` §6 outside class D: options,
 objects, `&&` copies, JSX in refs and attribute values, textareas, the SSR `children` object
-and the `<Show>` callbacks.
+and the `<Show>` callbacks. Its two follow-ups (the user's decisions) made the component refs
+Babel drops a compile error, and kept the assignment of a ref target holding JSX.
 
 ## Steps
 

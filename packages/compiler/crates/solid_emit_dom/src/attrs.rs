@@ -602,6 +602,12 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
             unreachable!("refs come from source");
         };
         let ref_id = (shape.kind != RefKind::Callable).then(|| self.cx.names.fresh("_ref$"));
+        let temp_ids = match shape.kind {
+            RefKind::AssignableOnce { computed } => {
+                solid_props::target_temp_ids(computed, |base| self.cx.names.fresh(base))
+            }
+            RefKind::Callable | RefKind::Assignable | RefKind::Other => Vec::new(),
+        };
         self.request("ref");
         Operation::Ref(RefCall {
             span: shape.span,
@@ -609,6 +615,7 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
             value: *value,
             kind: shape.kind,
             ref_id,
+            temp_ids,
         })
     }
 

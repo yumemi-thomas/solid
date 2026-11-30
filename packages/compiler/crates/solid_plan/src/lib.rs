@@ -26,13 +26,16 @@ pub mod show;
 pub mod text;
 
 pub use build::build;
-pub use component::is_component_tag;
+pub use component::{guarded_ref_member, is_component_tag};
 pub use coverage::Coverage;
 pub use order::{
     Body, Capture, CapturePlacement, EmitOrder, Inline, Lower, Mode, Out, Placement, Shape, Step,
     Stmt, Stop, traverse,
 };
-pub use precheck::{MODULE_DECLARATION_POSITION, Prechecked, Rejected, member_tag_error, precheck};
+pub use precheck::{
+    MODULE_DECLARATION_POSITION, Prechecked, REF_OPTIONAL_TARGET, Rejected, member_tag_error,
+    precheck,
+};
 
 /// Options that change what a root means (not how a mode prints it).
 #[derive(Clone, Debug, Default)]
@@ -239,10 +242,11 @@ pub struct Element {
 /// server marks them in its markup.
 #[derive(Debug)]
 pub enum Selection {
-    /// A `<select>`'s first `value` attribute: its value, and the index in `Element::attrs` of
-    /// the slot planned from it (`None` when it planned none, as an empty container does).
+    /// A `<select>`'s last `value` attribute: its value, and the indexes in `Element::attrs` of
+    /// the slots planned from every `value` attribute (none from an empty container). SSR
+    /// leaves them all out of a bound select, as if the earlier duplicates were not written.
     Select {
-        slot: Option<usize>,
+        slots: Vec<usize>,
         value: SelectionValue,
     },
     /// An `<option>`: its value, and its last `selected` attribute with a value.
@@ -596,6 +600,10 @@ pub enum RefKind {
     Callable,
     /// An assignable expression: called when a function, assigned otherwise.
     Assignable,
+    /// An assignable member whose object or key holds JSX (`store.refs[<u /> ? 0 : 1]`): its
+    /// object, and its key when `computed`, are evaluated once into temps, in source order, and
+    /// the member of the temps is read, then called when a function and assigned otherwise.
+    AssignableOnce { computed: bool },
     /// Anything else: called when a function.
     Other,
 }
@@ -804,6 +812,10 @@ pub enum ComponentRef {
     Call,
     /// An assignable target: `ref(r$) { var _ref$ = v; … ? applyRef : v = r$ }`.
     Assignable,
+    /// An assignable member whose object or key holds JSX: as [`ComponentRef::Assignable`],
+    /// with its object (and its key when `computed`) in temps first, so each is evaluated
+    /// once ([`RefKind::AssignableOnce`]).
+    AssignableOnce { computed: bool },
     /// Anything else (`a ? b : c`): no assignment fallback exists, so the protocol drops the
     /// prop (universal output still names a `_ref$` for it).
     Dropped,

@@ -466,11 +466,10 @@ fn component(layout: &ComponentLayout<'_>) -> Shape {
                 // Not written: its expression is not in the output.
                 ComponentRef::Dropped => {}
                 ComponentRef::Call => setup.push(Stmt::Var(Out::source(*value))),
-                ComponentRef::Assignable => {
-                    values.push(Out::Function(Body::Statements(vec![Stmt::Var(
-                        Out::source(*value),
-                    )])))
-                }
+                // The target's temps are part of the value, in its own order.
+                ComponentRef::Assignable | ComponentRef::AssignableOnce { .. } => values.push(
+                    Out::Function(Body::Statements(vec![Stmt::Var(Out::source(*value))])),
+                ),
             },
         }
     }

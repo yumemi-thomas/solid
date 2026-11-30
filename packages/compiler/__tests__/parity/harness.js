@@ -245,9 +245,25 @@ function readFixtureSource(mode, fixture) {
   return supportedSubset(mode, fixture, source);
 }
 
+// The component refs Babel drops without a word (`ref={binding?.[prop]}`,
+// `ref={binding.nested?.prop}`: an optional chain other than `object?.property`)
+// are a compile error here (`solid/ref-optional-target`), so the `components`
+// fixtures' lines that write them are left out of what both compilers see.
+const REJECTED_REFS = ["ref={binding?.[prop]}", "ref={binding.nested?.prop}"];
+
+function withoutRejectedRefs(source) {
+  return source
+    .split("\n")
+    .filter(line => !REJECTED_REFS.some(ref => line.includes(ref)))
+    .join("\n");
+}
+
 // Same parser-blocked subset carve-out as babel-fixtures.test.js: Oxc cannot
 // parse hyphenated JSX member segments (`<module.a-b />`).
 function supportedSubset(mode, fixture, source) {
+  if (fixture === "components") {
+    return withoutRejectedRefs(source);
+  }
   if (mode === "dom" && fixture === "namespaceElements") {
     return [
       source.slice(source.indexOf("const template ="), source.indexOf("const template4")),
@@ -690,5 +706,6 @@ module.exports = {
   compileOxc,
   normalize,
   compareFixture,
-  unifiedDiff
+  unifiedDiff,
+  withoutRejectedRefs
 };

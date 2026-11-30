@@ -354,6 +354,8 @@ pub struct RefCall {
     pub kind: solid_plan::RefKind,
     /// `_ref$` when the ref is not applied directly.
     pub ref_id: Option<String>,
+    /// The temps of a target holding JSX (`RefKind::AssignableOnce`), else none.
+    pub temp_ids: Vec<String>,
 }
 
 /// One attribute an effect keeps up to date.

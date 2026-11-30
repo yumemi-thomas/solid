@@ -443,31 +443,21 @@ impl Builder<'_, '_> {
             flags.expression_attrs = true;
             flags.claim_target = matches!(tag.as_str(), "a" | "form");
         }
-        // A `<select>`'s first `value` attribute (the one `selection` reads), and the slot planned
-        // from it: the attribute SSR leaves out of a bound select.
-        let select_value = (tag == "select" && spread.is_none())
-            .then(|| {
-                opening.attributes.iter().find_map(|item| match item {
-                    JSXAttributeItem::Attribute(attribute) => matches!(
-                        &attribute.name,
-                        JSXAttributeName::Identifier(name) if name.name == "value"
-                    )
-                    .then(|| attribute.node_id()),
-                    JSXAttributeItem::SpreadAttribute(_) => None,
-                })
-            })
-            .flatten();
-        let mut select_slot = None;
+        // A `<select>`'s `value` attributes (`selection` reads the last), and the slots planned
+        // from them: the attributes SSR leaves out of a bound select.
+        let select_values = tag == "select" && spread.is_none();
+        let mut select_slots = Vec::new();
         let mut select_start = None;
         for item in &opening.attributes {
-            // The value attribute planned a slot if the slots grew while it was planned.
+            // A value attribute planned a slot if the slots grew while it was planned.
             if let Some(start) = select_start.take()
                 && attrs.len() > start
             {
-                select_slot = Some(start);
+                select_slots.push(start);
             }
             if let JSXAttributeItem::Attribute(attribute) = item
-                && Some(attribute.node_id()) == select_value
+                && select_values
+                && matches!(&attribute.name, JSXAttributeName::Identifier(name) if name.name == "value")
             {
                 select_start = Some(attrs.len());
             }
@@ -732,14 +722,14 @@ impl Builder<'_, '_> {
         if let Some(start) = select_start
             && attrs.len() > start
         {
-            select_slot = Some(start);
+            select_slots.push(start);
         }
         if tag == "input" {
             flags.maybe_checkable = input_may_be_checkable(&opening.attributes);
         }
         let selection = match tag.as_str() {
             "select" | "option" if spread.is_none() => {
-                self.selection(element, select_slot)?.map(Box::new)
+                self.selection(element, select_slots)?.map(Box::new)
             }
             _ => None,
         };
@@ -853,12 +843,12 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// A `<select>`'s first `value` attribute (`slot`, the index of the slot planned from it),
-    /// or an `<option>`'s value and `selected`.
+    /// A `<select>`'s last `value` attribute (`slots`, the indexes of the slots planned from all
+    /// of them), or an `<option>`'s value and `selected`.
     fn selection(
         &self,
         element: &JSXElement<'_>,
-        slot: Option<usize>,
+        slots: Vec<usize>,
     ) -> Result<Option<Selection>, Unsupported> {
         let attributes = element
             .opening_element
@@ -879,7 +869,7 @@ impl Builder<'_, '_> {
                 .find(|(name, _)| *name == "value")
                 .map(|(_, attribute)| {
                     Ok(Selection::Select {
-                        slot,
+                        slots,
                         value: self.selection_value(attribute)?,
                     })
                 })
@@ -1565,10 +1555,12 @@ impl Builder<'_, '_> {
         if name == "ref" {
             let mut kind = self.ref_kind(expression)?;
             // An assignable target is read twice (its value, then the assignment): one holding
-            // JSX is read once, and applied when it is callable.
+            // JSX has its object and key evaluated once, into temps.
             if kind == RefKind::Assignable && contains_jsx(|find| find.visit_expression(expression))
             {
-                kind = RefKind::Other;
+                kind = RefKind::AssignableOnce {
+                    computed: computed_target(expression),
+                };
             }
             return Ok(AttrSlot::Ref(RefShape {
                 value,
@@ -1970,6 +1962,19 @@ fn string_value(value: Option<&JSXAttributeValue<'_>>) -> Option<String> {
 }
 
 /// Whether a subtree holds JSX.
+/// Whether an assignable ref target, through `!`, `as` and `satisfies`, is a computed member.
+pub(crate) fn computed_target(mut expression: &Expression<'_>) -> bool {
+    loop {
+        expression = match expression {
+            Expression::TSNonNullExpression(inner) => &inner.expression,
+            Expression::TSAsExpression(inner) => &inner.expression,
+            Expression::TSSatisfiesExpression(inner) => &inner.expression,
+            Expression::ComputedMemberExpression(_) => return true,
+            _ => return false,
+        };
+    }
+}
+
 pub(crate) fn contains_jsx(visit: impl FnOnce(&mut FindJsx)) -> bool {
     let mut find = FindJsx(false);
     visit(&mut find);

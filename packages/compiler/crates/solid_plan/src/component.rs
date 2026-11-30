@@ -27,6 +27,31 @@ pub fn is_component_tag(name: &JSXElementName<'_>) -> bool {
     }
 }
 
+/// The member of a component ref `a?.b`, or `a?.b!` (oxc keeps the `!` inside the chain): the
+/// one optional chain with an assignment, `!!a && (a.b = r$)`.
+pub fn guarded_ref_member<'b, 'a>(
+    chain: &'b ChainExpression<'a>,
+) -> Option<&'b oxc_allocator::Box<'a, StaticMemberExpression<'a>>> {
+    let mut expression = match &chain.expression {
+        ChainElement::StaticMemberExpression(member) => return guarded(member),
+        ChainElement::TSNonNullExpression(inner) => &inner.expression,
+        _ => return None,
+    };
+    loop {
+        expression = match expression {
+            Expression::TSNonNullExpression(inner) => &inner.expression,
+            Expression::StaticMemberExpression(member) => return guarded(member),
+            _ => return None,
+        };
+    }
+}
+
+fn guarded<'b, 'a>(
+    member: &'b oxc_allocator::Box<'a, StaticMemberExpression<'a>>,
+) -> Option<&'b oxc_allocator::Box<'a, StaticMemberExpression<'a>>> {
+    (member.optional && matches!(member.object, Expression::Identifier(_))).then_some(member)
+}
+
 impl Builder<'_, '_> {
     /// An element of either kind; `in_dom` when the nearest native element around it in its
     /// root is the DOM renderer's (the components and fragments in between are then the DOM
@@ -200,12 +225,14 @@ impl Builder<'_, '_> {
                 if is_ref {
                     let mut entry = self.component_ref(expression, span)?;
                     // An assignable target is read twice (its value, then the assignment): one
-                    // holding JSX is read once, and applied when it is callable.
+                    // holding JSX has its object and key evaluated once, into temps.
                     if let Some(PropEntry::Ref { kind, .. }) = &mut entry
                         && *kind == ComponentRef::Assignable
                         && crate::build::contains_jsx(|find| find.visit_expression(expression))
                     {
-                        *kind = ComponentRef::Call;
+                        *kind = ComponentRef::AssignableOnce {
+                            computed: crate::build::computed_target(expression),
+                        };
                     }
                     return Ok(entry);
                 }
@@ -270,13 +297,13 @@ impl Builder<'_, '_> {
             Expression::ComputedMemberExpression(member) if !member.optional => {
                 ComponentRef::Assignable
             }
-            Expression::ChainExpression(chain)
-                if matches!(&chain.expression, ChainElement::StaticMemberExpression(member)
-                    if member.optional && matches!(member.object, Expression::Identifier(_))) =>
-            {
+            // `a?.b`: `!!a && (a.b = r$)`.
+            Expression::ChainExpression(chain) if guarded_ref_member(chain).is_some() => {
                 ComponentRef::Assignable
             }
-            // No assignment fallback exists: the protocol drops the prop.
+            // No assignment fallback exists: the protocol drops the prop (`a ? b : c`). Any
+            // other optional chain does not get here: it is the precheck's compile error
+            // (`solid/ref-optional-target`).
             _ => ComponentRef::Dropped,
         };
         Ok(Some(PropEntry::Ref {

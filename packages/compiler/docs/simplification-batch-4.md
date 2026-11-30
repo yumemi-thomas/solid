@@ -102,7 +102,8 @@ in the passes that print the module as written (45). Corpus 0.
 refusal could not fire. The optional-chain arms of both emitters' assignment fallbacks stay:
 they are reached through the chain arm.
 
-**Not done: the approved compile error.** See Decisions.
+**Not done here: the approved compile error.** See Decisions. The user chose option (b), which
+landed as follow-up A (below).
 
 ## Step 12: several `<option>`/`<select>` values
 
@@ -205,7 +206,7 @@ planned as the unassignable forms are: read once, and applied when it is callabl
 
 **Behavior change (review point).** Legacy assigned the element to the member, which built the
 JSX twice. The rebuild does not assign. jsdom: `refs` before `["<div></div>", null]`, after
-`[null, null]`. See Decisions.
+`[null, null]`. See Decisions. Superseded by follow-up B (below): the assignment is kept.
 
 ## `a=<b />`
 
@@ -263,6 +264,103 @@ example `<p><b>1</b></p>` for the shape probe).
    alternative keeps the assignment by hoisting the key into a temp (an emitter change), or
    makes it a compile error with a new code.
 3. **Step 22 (DROPPED by the user)** is untouched: server-side refs are still evaluated.
+
+The user decided (b) for 1 and the temp for 2. Both landed after the batch, as follow-ups A and
+B.
+
+## Landing
+
+On `rebuild-19-simplify4-landed`, from `rebuild-18-simplify3-landed` (S3.1), with this branch
+and batch 5's step C0 (`solid-diff --canonical`, harness only) merged in (63d48c84a, 200ba99b8).
+The merged tree records byte for byte what this branch's head records, so C0 moves nothing.
+Against S3.1: 3,179 in-repo outcomes moved and 73 are new, and 5,475 corpus outcomes moved.
+The snapshots were recorded at each commit in a scratch checkout, and every commit's count is
+the table's, with two exceptions. The objects row's "158 + 73 new" is 85 + 73, because 158
+already counts the new probe. Step 19 moves 1,904 in-repo outcomes, not 1,824. All of them are in
+`jsx/dynamic/dev` (971) and `jsx/dynamic-hydratable-dev` (933), and its corpus count is exact.
+The snapshot is S4 (1e0a889cf). The ledger run moves 0 cells.
+
+### Follow-up A: optional component refs Babel drops are a compile error (5ba25a718, S4.1)
+
+`ref={a?.b}` on a component keeps Babel's `!!a && (a.b = r$)`. Every other optional chain as a
+component ref has no assignment, and Babel drops the prop without a word: `a?.[k]`, `a.b?.c`,
+`a?.b.c`, `a?.()` and deeper chains, through `!`, `as` and `satisfies`. It is now a compile
+error in every mode, raised by the precheck: "A component ref cannot be an optional chain other
+than `object?.property`: nothing can be assigned to it". A native element applies any optional
+chain when it is callable, as Babel does, and does not change.
+
+The related case is `a?.b!`. oxc keeps the `!` inside the chain, so legacy dropped the prop,
+while Babel kept the guarded assignment. It now keeps the assignment
+(`solid_plan::guarded_ref_member`).
+
+**Public surface.** New diagnostic code `solid/ref-optional-target`
+(`solid_plan::REF_OPTIONAL_TARGET`).
+
+**Outputs moved** (vs S4): 365 new outcomes on 5 probes. These are
+`dom-error-ref-optional-{computed,nested,deep,call}.tsx` and `dom-ref-optional-kept.tsx`.
+`dom-components-refs.tsx` moved 69: its `o` (`holder?.a.b`) moved into the deep probe, and its
+line is now a comment. Two existing inputs write rejected forms: Babel's
+`__dom_fixtures__/components` (template36, template37) and `__universal_fixtures__/components`
+(template29, template30). Each now fails with the error in 55 tasks, every `jsx/` and `vite/`
+task except `jsx/unsupported-generate` and `jsx/dom/require-import-source`. The corpus writes
+no rejected form: 0 moved, ledger 0.
+
+The vitest suites that compile those fixtures (parity, cross-mode parity, option matrix, the
+DOM/universal/dynamic-universal fixture reuse) leave their rejected lines out, through
+`withoutRejectedRefs` in `parity/harness.js`, next to `namespaceElements`' parser carve-out.
+Babel compiled those lines to `createComponent(Comp, {})`, so no parity expectation changes.
+Each of the three Oxc outputs loses those two lines. `KNOWN_LEGACY` is re-derived (the probes
+re-index the mutations): 923 (step 5) replaces 1999, and 637 (the `<Show>` callback kept as the
+component) comes in. Both are shrunk into `findings/`, and the legacy check treats the new error
+as it treats step 13's.
+
+### Follow-up B: a ref target holding JSX keeps its assignment (6830602ff, S4.2)
+
+An assignable ref target holding JSX (`ref={store.refs[<u /> ? 0 : 1]}`) is
+`RefKind::AssignableOnce` / `ComponentRef::AssignableOnce`. Its object, and its key when it is
+computed, go into temps in source order. The member of the temps is read, and the element is
+assigned to it when the value is not callable:
+
+```js
+var _ro$ = store.refs;
+var _rk$ = _tmpl$2() ? 0 : 1;
+var _ref$ = _ro$[_rk$];
+typeof _ref$ === "function" || Array.isArray(_ref$) ? _$ref(() => _ref$, _el$) : _ro$[_rk$] = _el$;
+```
+
+A component ref writes the same statements in its `ref(r$)` method (`solid_props::target_temps`
+for both emitters).
+
+**Runtime proof** (Node 26.13, jsdom 25.0.1): `dom-nested-ref-assignable.tsx`'s `<div>` (`a`)
+and a component that applies its ref to a `<p>` (`c`), with a store that logs its `refs` writes:
+
+| | `refs` writes | `<u>` built |
+| --- | --- | --- |
+| legacy | `refs[0] = <div>`, `refs[0] = <p>` | 4 times (each target read twice) |
+| batch 4 | none (`[null, null]`) | 2 times |
+| now | `refs[0] = <div>`, `refs[0] = <p>` | 2 times (once per target) |
+
+In SSR, `c`'s ref is assigned to `refs[0]`, as legacy did and batch 4 did not.
+
+**Outputs moved** (vs S4.1): `dom-nested-ref-assignable.tsx` only (69, with its header comment
+rewritten and its line count kept). Corpus 0.
+
+### Fix: a bound `<select>` leaves out every `value` attribute (3a71f764e, S4.3)
+
+The landing's long fuzz run (seed 0xb4, 100,000 iterations, property mode, every task) found 3
+panics, "every runtime value was taken from the root", on any `<select>` with two `value`
+attributes in SSR. They come from step 12, and this branch's head panics the same way. The plan
+left the first `value` slot out of a bound select's markup, while the selection read the last.
+The last one's expression was then taken twice. A bound select now leaves out every `value`
+slot and reads the last. That is "the output for the element with the earlier duplicates
+removed", as step 12 says. `ssr-option-several-values.tsx`'s `q` moves with it: its markup wrote
+the last value (`<select value="z">`), which a lone `value="z"` does not.
+
+**Outputs moved** (vs S4.2): `ssr-option-several-values.tsx` in its 11 SSR tasks, and 73 new on
+`ssr-select-several-values-runtime.tsx`. Corpus 0. The same run then has 0 findings.
+`KNOWN_LEGACY`, re-derived again: 781 (step 5); 397, 706, 1315, 1319, 1751, 1857 (step 16);
+340 (step 8); 840, 1152, 1218, 1338, 1392 (step 9); 187 (batch 3 step 2); 607, 1184, 1320,
+1372, 1626, 1704 (batch 3 step 3); 1819 (textarea). `KNOWN` is empty.
 
 ## Not in this batch
 

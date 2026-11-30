@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { transform } = require("../index");
+const { withoutRejectedRefs } = require("./parity/harness");
 
 const babelDomFixtures = path.resolve(__dirname, "../../babel-plugin/test/__dom_fixtures__");
 const oxcDomFixtures = path.resolve(__dirname, "fixtures/dom");
@@ -161,7 +162,7 @@ function supportedSubset(fixture) {
         source.slice(source.indexOf("const template6"))
       ].join("\n");
     case "components":
-      return source;
+      return withoutRejectedRefs(source);
     case "eventExpressions":
       return source;
     case "attributeExpressions":

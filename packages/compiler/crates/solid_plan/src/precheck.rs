@@ -7,8 +7,9 @@
 //! It only ever refuses what the builder refuses too (the builder checks everything again), so
 //! a refusal changes no outcome, only how fast it comes. The errors it raises are syntactic: a
 //! member tag that does not start with a value (`<class.v>`), which no mode can write as an
-//! expression, and an `import` or `export` outside the module top, which oxc parses but which is
-//! not JavaScript ([`MODULE_DECLARATION_POSITION`]). They are reported even where the module
+//! expression, an `import` or `export` outside the module top, which oxc parses but which is
+//! not JavaScript ([`MODULE_DECLARATION_POSITION`]), and a component `ref` that is an optional
+//! chain with no assignment ([`REF_OPTIONAL_TARGET`]). They are reported even where the module
 //! would be refused, so no fallback writes it; the builder never sees such a module.
 
 use oxc_ast::ast::*;
@@ -23,6 +24,13 @@ use crate::{PlanOptions, Unsupported};
 /// block's. Public surface.
 pub const MODULE_DECLARATION_POSITION: &str = "solid/module-declaration-position";
 
+/// The code of the compile error for a component `ref` whose value is an optional chain other
+/// than `object?.property` (`ref={a?.[k]}`, `ref={a.b?.c}`, `ref={a?.b.c}`, `ref={a?.()}`):
+/// no assignment exists for it, and Babel drops such a prop without a word. `ref={a?.b}` keeps
+/// Babel's `!!a && (a.b = r$)`, and a native element applies any chain when it is callable.
+/// Public surface.
+pub const REF_OPTIONAL_TARGET: &str = "solid/ref-optional-target";
+
 /// What the walk saw that an output mode may refuse on syntax alone: nothing today (the DOM's
 /// boolean textarea value was the last).
 #[derive(Debug, Default)]
@@ -33,8 +41,8 @@ pub struct Prechecked {}
 pub enum Rejected {
     /// The first construct the builder will refuse on syntax alone.
     Unsupported(Unsupported),
-    /// A compile error: the first member tag that does not start with a value, or module
-    /// declaration outside the module top.
+    /// A compile error: the first member tag that does not start with a value, module
+    /// declaration outside the module top, or component ref with no assignment.
     Error(Diagnostic),
 }
 
@@ -142,6 +150,7 @@ impl Precheck<'_> {
             return;
         }
         self.member_tag(&element.opening_element.name);
+        let component = crate::is_component_tag(&element.opening_element.name);
         for item in &element.opening_element.attributes {
             let attribute = match item {
                 JSXAttributeItem::Attribute(attribute) => attribute,
@@ -153,6 +162,18 @@ impl Precheck<'_> {
             match &attribute.value {
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
                     if let Some(expression) = container.expression.as_expression() {
+                        if component
+                            && self.error.is_none()
+                            && matches!(&attribute.name, JSXAttributeName::Identifier(name) if name.name == "ref")
+                            && unassignable_chain(expression)
+                        {
+                            self.error = Some(Diagnostic::error(
+                                REF_OPTIONAL_TARGET,
+                                oxc_span::GetSpan::span(expression),
+                                "A component ref cannot be an optional chain other than `object?.property`: \
+                                 nothing can be assigned to it",
+                            ));
+                        }
                         self.expression(expression, container.span);
                     }
                 }
@@ -189,6 +210,22 @@ impl Precheck<'_> {
         if find.jsx {
             self.visit_expression(expression);
         }
+    }
+}
+
+/// Whether a component ref's value, through `!`, `as` and `satisfies`, is an optional chain
+/// other than `identifier?.property` ([`crate::guarded_ref_member`]).
+fn unassignable_chain(mut expression: &Expression<'_>) -> bool {
+    loop {
+        expression = match expression {
+            Expression::TSNonNullExpression(inner) => &inner.expression,
+            Expression::TSAsExpression(inner) => &inner.expression,
+            Expression::TSSatisfiesExpression(inner) => &inner.expression,
+            Expression::ChainExpression(chain) => {
+                return crate::guarded_ref_member(chain).is_none();
+            }
+            _ => return false,
+        };
     }
 }
 

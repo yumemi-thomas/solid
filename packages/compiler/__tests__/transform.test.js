@@ -159,14 +159,20 @@ describe("@solidjs/compiler transform", () => {
     expect(result.code).toContain("_$applyRef(_ref$, r$)");
   });
 
-  it("drops optional component refs without emitting applyRef", () => {
-    const result = transform("const view = <Child ref={binding?.[key]} />;", {
+  it("rejects optional component refs it cannot assign, and keeps `a?.b`", () => {
+    for (const ref of ["binding?.[key]", "binding.nested?.key", "binding?.a.b", "binding?.()"]) {
+      expect(() =>
+        transform(`const view = <Child ref={${ref}} />;`, {
+          filename: "input.jsx",
+          moduleName: "r-dom"
+        })
+      ).toThrow(/A component ref cannot be an optional chain other than `object\?\.property`/);
+    }
+    const { code } = transform("const view = <Child ref={binding?.key} />;", {
       filename: "input.jsx",
       moduleName: "r-dom"
     });
-
-    expect(result.code).not.toContain("_$applyRef");
-    expect(result.code).toContain("_$createComponent(Child, {})");
+    expect(code).toContain("!!binding && (binding.key = r$)");
   });
 
   it("keeps component refs written behind TypeScript casts", () => {
