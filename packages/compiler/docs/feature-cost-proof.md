@@ -34,8 +34,9 @@ transform(code, {
 - The passes run in the order lazy, refresh, then JSX. The order is fixed, as in `DESIGN.md`
   ("Passes").
 - The result is `transform`'s result: one code string and one map against the source.
-- Without `passes`, nothing changes: the committed snapshot shows 0 of 95,632 outcomes moved,
-  and the corpus shows 0 differences against legacy.
+- Without `passes`, nothing changes: on the main line (after simplification batches 1 and 2),
+  snapshot S2 shows 0 of 95,971 outcomes moved in the repository inputs and 0 of 263,735 in
+  the corpus.
 
 The Vite plugin's transform hook would replace its three calls with one:
 
@@ -107,7 +108,7 @@ boundary.
 ## Correctness
 
 `solid-diff --passes` (`crates/solid_diff/src/passes.rs`) runs every input the `vite/*` tasks
-take: the fixtures, this repository's Solid 2 code and the fetched corpus, 4,839 inputs. It
+take: the fixtures, this repository's Solid 2 code and the fetched corpus, 4,844 inputs. It
 compares the one call with the chain for both Vite configurations. The chain is the three
 rebuilt exports as the host routes them, with their maps composed into one, as the bundler
 composes them. Code, CSS and errors must be the same bytes, or the difference must fall in a
@@ -117,7 +118,7 @@ comparison on the committed inputs (`cargo test -p solid_diff`).
 
 | verdict | `vite/client-dev` | `vite/ssr` |
 | --- | ---: | ---: |
-| Same bytes, maps included | 1,839 | 4,825 |
+| Same bytes, maps included | 1,844 | 4,830 |
 | Same code; maps give every position the same source position | 156 | 5 |
 | Same code; maps differ only in column, or by one line (below) | 201 | 9 |
 | Only dev locations differ, each of the chain's traced through the passes' map to the one call's | 2,508 (19,399 locations) | 0 |
@@ -127,6 +128,11 @@ comparison on the committed inputs (`cargo test -p solid_diff`).
 | The chain's intermediate print dropped a `/*@static*/` marker | 2 | 0 |
 | The same error at its position in the source | 17 | 0 |
 | **Unexplained** | **0** | **0** |
+
+These are the numbers on the main line after the merge. The prototype branch ran 4,839 inputs;
+the 5 inputs added on the main line since are all the same bytes in both configurations, and
+every other row is unchanged. The timing and the one-analysis experiment below were measured
+on the prototype branch.
 
 Every class of difference comes from one fact: the chain prints after each pass and parses that
 output again.
