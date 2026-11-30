@@ -1536,6 +1536,8 @@ dependencies = [
  "oxc_allocator 0.160.0",
  "oxc_ast 0.160.0",
  "oxc_ast_visit 0.160.0",
+ "oxc_codegen",
+ "oxc_sourcemap",
  "oxc_span 0.160.0",
  "oxc_syntax 0.160.0",
  "rustc-hash",
@@ -1619,6 +1621,7 @@ version = "0.0.0"
 dependencies = [
  "oxc_ast 0.160.0",
  "oxc_codegen",
+ "oxc_sourcemap",
  "oxc_span 0.160.0",
  "rustc-hash",
 ]

@@ -2,8 +2,8 @@
 
 use crate::options::{
     DirectiveImportOption, ServerFunctionMeta, TransformDirectivesOptions,
-    TransformDirectivesResult, TransformLazyOptions, TransformOptions, TransformRefreshOptions,
-    TransformResult, TransformSourceNamesOptions,
+    TransformDirectivesResult, TransformLazyOptions, TransformOptions, TransformPassesOption,
+    TransformRefreshOptions, TransformResult, TransformSourceNamesOptions,
 };
 use napi::{Either, Error, Result};
 
@@ -41,15 +41,7 @@ pub fn transform_refresh(
     code: &str,
     options: Option<&TransformRefreshOptions>,
 ) -> Result<TransformResult> {
-    let bundler = match options.and_then(|o| o.bundler.as_deref()) {
-        None | Some("standard") => solid_compile::Bundler::Standard,
-        Some("vite") => solid_compile::Bundler::Vite,
-        Some(other) => {
-            return Err(Error::from_reason(format!(
-                "transformRefresh `bundler` option must be \"vite\" or \"standard\", got {other:?}"
-            )));
-        }
-    };
+    let bundler = bundler(options.and_then(|o| o.bundler.as_deref()))?;
     if options.and_then(|o| o.jsx) == Some(true) {
         return Err(Error::from_reason(
             "transformRefresh does not support `jsx: true` (JSX-granularity mode); pass `jsx: false` like vite-plugin-solid does",
@@ -66,6 +58,36 @@ pub fn transform_refresh(
     solid_compile::transform_refresh(code, &options)
         .map(to_napi)
         .map_err(error)
+}
+
+fn bundler(bundler: Option<&str>) -> Result<solid_compile::Bundler> {
+    match bundler {
+        None | Some("standard") => Ok(solid_compile::Bundler::Standard),
+        Some("vite") => Ok(solid_compile::Bundler::Vite),
+        Some(other) => Err(Error::from_reason(format!(
+            "transformRefresh `bundler` option must be \"vite\" or \"standard\", got {other:?}"
+        ))),
+    }
+}
+
+/// `transform`'s `passes`, with `transformRefresh`'s defaults.
+fn passes(option: Option<&TransformPassesOption>) -> Result<solid_compile::Passes<'_>> {
+    let Some(option) = option else {
+        return Ok(solid_compile::Passes::default());
+    };
+    let refresh = match &option.refresh {
+        None => None,
+        Some(refresh) => Some(solid_compile::RefreshPass {
+            bundler: bundler(refresh.bundler.as_deref())?,
+            fix_render: refresh.fix_render.unwrap_or(true),
+            granular: refresh.granular.unwrap_or(true),
+            import_source: refresh.import_source.as_deref(),
+        }),
+    };
+    Ok(solid_compile::Passes {
+        lazy: option.lazy.unwrap_or(false),
+        refresh,
+    })
 }
 
 pub fn transform_source_names(
@@ -296,6 +318,10 @@ pub fn transform_or_reason(
             component_names: components,
         })
     };
+    let passes = match passes(options.passes.as_ref()) {
+        Ok(passes) => passes,
+        Err(error) => return Ok(Err(error)),
+    };
     let transform_options = solid_compile::TransformOptions {
         filename,
         require_import_source: options.require_import_source.as_deref(),
@@ -305,6 +331,7 @@ pub fn transform_or_reason(
         built_ins,
         lower_show: options.lower_show.unwrap_or(!dev),
         generate,
+        passes,
     };
     match solid_compile::transform(code, &transform_options) {
         Ok(solid_compile::Transformed::Output(output)) => Ok(Ok(to_napi(output))),
