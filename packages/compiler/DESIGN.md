@@ -760,8 +760,9 @@ recorded), a handler's dynamism and whether it is a called function (`AttrSlot::
 fold and inline condition (`SpreadValue::Expression::{fold, condition}`, with its container's
 span), and a child hole's condition decided
 on its branches as legacy has them when it decides: already lowered, an element or component a
-call, a fragment its value (`[]`, its one child's value, or an array of them; a dynamic child is a
-`memo` call, a thunk without a memo helper, `PlanOptions::memo_wrapper`; a child holding JSX,
+call, a fragment its value (`[]`, its one child's value, or an array of them, whose elements
+legacy reads with no static marker; a dynamic child is a `memo` call, a thunk without a memo
+helper, `PlanOptions::memo_wrapper`; a child holding JSX,
 left raw for the deferred walk, is its source with tags when static, the `memo` call when dynamic).
 A fragment deeper in a branch, or a dynamic fragment child holding JSX without a memo helper, is
 refused. A `children` attribute is never a universal prop: without a spread the last one, and with
