@@ -799,7 +799,8 @@ static-value checks to `--facts` (§6).
     plan fact keeps such a module off the fast path.
 - **Host routing:** `generate: "universal"` goes through the rebuild under
   `SOLID_COMPILER_PIPELINE=new|both` (`src/rebuilt.rs`, since slice 0), with legacy as the
-  fallback and the default; `dynamic` goes the same way since slice 10. Under `both` with
+  fallback (and the default until the cutover, which made the rebuild the default);
+  `dynamic` goes the same way since slice 10. Under `both` with
   `SOLID_CORPUS_BOTH=1`, the corpus ledger holds (0 moved; `jsx/universal` 3541 of 3542 calls
   rebuilt, the other a `<Show>` callback limit the DOM shares) and so does the vitest suite.
 - **Fuzzing (universal and dynamic tasks added to the gate):** two findings, both matched

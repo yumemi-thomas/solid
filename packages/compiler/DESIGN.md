@@ -900,12 +900,12 @@ come from the rebuild or go, and `src/legacy.rs` goes with legacy.
 `projectTsrxForTypecheck` is not a pipeline: the host (`src/typecheck.rs`) runs legacy's TSRX
 frontend and projection, then `solid_tsrx_typecheck`, and converts the offsets to UTF-16.
 
-Until `transform` is fully ported, `SOLID_COMPILER_PIPELINE` picks its route: unset or `legacy`
-compiles on legacy; `new` compiles every `dom`, `ssr` (hydratable or not), `universal` or
-`dynamic` (not dev without hydration) module the rebuild implements on the rebuild and the rest
-(refusals) on legacy; `both` does the
-same and fails when a module the rebuild compiles differs from legacy in code, map, `css` or
-`cssHash`. The fully ported exports default to the rebuild. With `SOLID_COMPILER_STATS` also
+Every export defaults to the rebuild (the cutover, `docs/cutover.md`). For `transform`,
+`SOLID_COMPILER_PIPELINE` unset or `new` compiles every `dom`, `ssr` (hydratable or not),
+`universal` or `dynamic` (not dev without hydration) module the rebuild implements on the
+rebuild and the rest (refusals) on legacy; `legacy` compiles every module on legacy (the
+rollback switch); `both` does what `new` does and fails when a module the rebuild compiles
+differs from legacy in code, map, `css` or `cssHash`. With `SOLID_COMPILER_STATS` also
 set, the host counts per generate mode how many `transform` calls the rebuild compiled and how
 many fell back, with the refusal reasons, and reports them when the process exits: to stderr
 for `1`, otherwise as one JSON line appended to the file the variable names.
