@@ -398,7 +398,7 @@ pub fn traverse<L: Lower>(
         return Err(Unsupported::new(Span::default(), "this capture left unplaced").into());
     }
     if state.order.len() != plans.roots.len()
-        && let Some(span) = state.unreached_root()
+        && let Some(span) = state.unreached_root(program)
     {
         return Err(Unsupported::new(span, "JSX dropped from the output").into());
     }
@@ -687,59 +687,78 @@ impl<'p, L: Lower> State<'p, L> {
     /// expression the output keeps, such as an extra element of a `[handler, data]` array, or
     /// one the traversal does not reach in legacy's order). A root in a source expression its
     /// parent's output leaves out entirely (an SSR handler) is one legacy never lowers either.
-    fn unreached_root(&self) -> Option<Span> {
-        self.plans
+    fn unreached_root(&self, program: &Program<'_>) -> Option<Span> {
+        // The nearest lowered root around each root left unlowered.
+        let unreached: Vec<(&crate::Root, Option<RootKey>)> = self
+            .plans
             .roots
             .iter()
             .filter(|(key, _)| !self.lowered.contains_key(key))
-            .filter(|(_, root)| {
-                // The outermost root left unlowered decides for the ones it holds.
-                let mut root = *root;
-                loop {
-                    let Some(parent) = root.parent else {
-                        return true;
-                    };
-                    match self.lowered.get(&parent) {
-                        Some(lowered) => {
-                            return lowered
-                                .setup
-                                .iter()
-                                .any(|statement| self.stmt_holds(statement, root.jsx))
-                                || self.out_holds(&lowered.value, root.jsx);
-                        }
-                        None => root = self.plans.root(parent),
-                    }
+            .map(|(_, root)| {
+                let mut holder = root.parent;
+                while let Some(parent) = holder
+                    && !self.lowered.contains_key(&parent)
+                {
+                    holder = self.plans.root(parent).parent;
                 }
+                (root, holder)
             })
-            .map(|(_, root)| root.span)
+            .collect();
+        // What each of those writes, a part of an expression resolved to that part on its source
+        // JSX (found by one walk; a lowered `<Show>` body's parts are taken whole).
+        let mut held: FxHashMap<RootKey, Vec<(NodeId, NodeId)>> = FxHashMap::default();
+        let mut sources = Vec::new();
+        for (_, holder) in &unreached {
+            let Some(holder) = *holder else { continue };
+            if held.contains_key(&holder) {
+                continue;
+            }
+            match holder {
+                RootKey::Jsx(node) => {
+                    held.insert(holder, Vec::new());
+                    sources.push(node);
+                }
+                RootKey::ShowBody { .. } | RootKey::ShowCallbackBody { .. } => {
+                    held.insert(holder, self.held_by(holder, None));
+                }
+            }
+        }
+        if !sources.is_empty() {
+            let mut find = HeldBy {
+                state: self,
+                sources: &sources,
+                held: &mut held,
+            };
+            find.visit_program(program);
+        }
+        unreached
+            .into_iter()
+            .filter(|(root, holder)| {
+                // The outermost root left unlowered decides for the ones it holds.
+                let Some(holder) = holder else { return true };
+                held.get(holder).is_some_and(|held| {
+                    held.iter()
+                        .any(|(first, last)| *first <= root.jsx && root.jsx <= *last)
+                })
+            })
+            .map(|(root, _)| root.span)
             .min_by_key(|span| span.start)
     }
 
-    /// Whether a source expression `out` moves or copies holds the JSX node `jsx`.
-    fn out_holds(&self, out: &Out, jsx: NodeId) -> bool {
-        let holds = |expression: ExprRef| {
-            expression.0 == jsx
-                || self
-                    .extents
-                    .of(expression.0)
-                    .is_some_and(|last| expression.0 <= jsx && jsx <= last)
-        };
-        match out {
-            Out::Source(expression, _) | Out::Clone(expression, _) => holds(*expression),
-            Out::Function(Body::Expression(value)) => self.out_holds(value, jsx),
-            Out::Function(Body::Statements(statements)) => statements
-                .iter()
-                .any(|statement| self.stmt_holds(statement, jsx)),
-            Out::Function(Body::Inlined(call)) => holds(*call),
-            Out::Seq(items) => items.iter().any(|item| self.out_holds(item, jsx)),
-            Out::Root(_) => false,
+    /// The source subtrees a lowered root's output writes.
+    fn held_by(
+        &self,
+        key: RootKey,
+        containers: Option<&Containers<'_, '_>>,
+    ) -> Vec<(NodeId, NodeId)> {
+        let mut held = Vec::new();
+        if let Some(lowered) = self.lowered.get(&key) {
+            for statement in &lowered.setup {
+                self.stmt_held(statement, containers, &mut held);
+            }
+            self.out_held(&lowered.value, containers, &mut held);
         }
-    }
-
-    fn stmt_holds(&self, statement: &Stmt, jsx: NodeId) -> bool {
-        match statement {
-            Stmt::Return(out) | Stmt::Var(out) | Stmt::Expression(out) => self.out_holds(out, jsx),
-        }
+        held
     }
 
     /// Whether a root still to lower lies within `node`'s subtree (not a JSX node's).
@@ -1020,6 +1039,54 @@ impl<'p, L: Lower> State<'p, L> {
         }
         self.lowered.insert(key, lowered.clone());
         Some(lowered)
+    }
+
+    /// The source subtrees `out` writes, a part resolved where the containers can.
+    fn out_held(
+        &self,
+        out: &Out,
+        containers: Option<&Containers<'_, '_>>,
+        held: &mut Vec<(NodeId, NodeId)>,
+    ) {
+        let mut push = |node: NodeId| held.push((node, self.extents.of(node).unwrap_or(node)));
+        match out {
+            Out::Source(expression, steps) | Out::Clone(expression, steps) => {
+                let resolved = if steps.is_empty() {
+                    None
+                } else {
+                    containers
+                        .and_then(|containers| containers.resolve(*expression, steps))
+                        .map(|expression| expression.node_id())
+                };
+                push(resolved.unwrap_or(expression.0));
+            }
+            Out::Function(Body::Expression(value)) => self.out_held(value, containers, held),
+            Out::Function(Body::Statements(statements)) => {
+                for statement in statements {
+                    self.stmt_held(statement, containers, held);
+                }
+            }
+            Out::Function(Body::Inlined(call)) => push(call.0),
+            Out::Seq(items) => {
+                for item in items {
+                    self.out_held(item, containers, held);
+                }
+            }
+            Out::Root(_) => {}
+        }
+    }
+
+    fn stmt_held(
+        &self,
+        statement: &Stmt,
+        containers: Option<&Containers<'_, '_>>,
+        held: &mut Vec<(NodeId, NodeId)>,
+    ) {
+        match statement {
+            Stmt::Return(out) | Stmt::Var(out) | Stmt::Expression(out) => {
+                self.out_held(out, containers, held);
+            }
+        }
     }
 
     /// A root met by a walk outside a statement position: lowered in place if it is not yet,
@@ -1721,5 +1788,36 @@ impl<'a, L: Lower> Visit<'a> for Walker<'_, '_, L> {
         if let Some(value) = &property.value {
             self.state.class_field(self.lower, value);
         }
+    }
+}
+
+/// Finds the source roots [`State::unreached_root`] asks about and records what each writes.
+struct HeldBy<'s, 'p, L: Lower> {
+    state: &'s State<'p, L>,
+    sources: &'s [NodeId],
+    held: &'s mut FxHashMap<RootKey, Vec<(NodeId, NodeId)>>,
+}
+
+impl<L: Lower> HeldBy<'_, '_, L> {
+    fn found(&mut self, jsx: Jsx<'_, '_>) {
+        let key = jsx.key();
+        if let RootKey::Jsx(node) = key
+            && self.sources.contains(&node)
+        {
+            let containers = jsx.containers(&self.state.plans.show_callbacks);
+            let held = self.state.held_by(key, Some(&containers));
+            self.held.insert(key, held);
+        }
+    }
+}
+
+impl<'a, L: Lower> Visit<'a> for HeldBy<'_, '_, L> {
+    fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
+        self.found(Jsx::Element(element));
+        walk::walk_jsx_element(self, element);
+    }
+    fn visit_jsx_fragment(&mut self, fragment: &JSXFragment<'a>) {
+        self.found(Jsx::Fragment(fragment));
+        walk::walk_jsx_fragment(self, fragment);
     }
 }

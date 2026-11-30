@@ -1,7 +1,8 @@
 //! A syntactic pass that finds, before any analysis, the constructs [`build`](crate::build)
-//! rejects whatever the facts say (JSX attribute values, coverage pragmas, and the positions
-//! legacy reaches out of source order, in every root, nested ones included), and what an
-//! output mode refuses on syntax alone ([`Prechecked`]). A module that holds one costs a parse and this walk, not an analysis.
+//! rejects whatever the facts say (JSX attribute values and the positions legacy reaches out of
+//! source order, in every root, nested ones included), and what an output mode refuses on
+//! syntax alone ([`Prechecked`]). A module that holds one costs a parse and this walk, not an
+//! analysis.
 //!
 //! It only ever rejects what the builder rejects too (the builder checks everything again), so
 //! it changes no outcome, only how fast the refusal comes.
@@ -10,7 +11,6 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use solid_syntax::Module;
 
-use crate::component::has_coverage_pragma;
 use crate::{PlanOptions, Unsupported};
 
 /// What the walk saw that an output mode may refuse on syntax alone.
@@ -28,7 +28,6 @@ pub fn precheck(
     _options: &PlanOptions<'_>,
 ) -> Result<Prechecked, Unsupported> {
     let mut check = Precheck {
-        source: module.source(),
         lists: 0,
         module_block: false,
         module_item: false,
@@ -42,8 +41,7 @@ pub fn precheck(
     }
 }
 
-struct Precheck<'m> {
-    source: &'m str,
+struct Precheck {
     /// How many statement lists the walk is inside.
     lists: u32,
     /// The next list walked is a TypeScript module block's.
@@ -54,7 +52,7 @@ struct Precheck<'m> {
     seen: Prechecked,
 }
 
-impl Precheck<'_> {
+impl Precheck {
     fn fail(&mut self, span: oxc_span::Span, reason: &'static str) {
         if self.found.is_none() {
             self.found = Some(Unsupported::new(span, reason));
@@ -106,13 +104,8 @@ impl Precheck<'_> {
                 JSXChild::Element(child) => self.element(child),
                 JSXChild::Fragment(fragment) => self.children(&fragment.children),
                 JSXChild::ExpressionContainer(container) => {
-                    match container.expression.as_expression() {
-                        Some(expression) => self.expression(expression, container.span),
-                        None => {
-                            if has_coverage_pragma(self.source, container.span) {
-                                self.fail(container.span, "coverage pragma");
-                            }
-                        }
+                    if let Some(expression) = container.expression.as_expression() {
+                        self.expression(expression, container.span);
                     }
                 }
                 JSXChild::Spread(spread) => self.expression(&spread.expression, spread.span),
@@ -175,7 +168,7 @@ impl<'a> Visit<'a> for Find {
     }
 }
 
-impl<'a> Visit<'a> for Precheck<'_> {
+impl<'a> Visit<'a> for Precheck {
     fn visit_ts_module_block(&mut self, block: &TSModuleBlock<'a>) {
         self.module_block = true;
         oxc_ast_visit::walk::walk_ts_module_block(self, block);
