@@ -436,11 +436,7 @@ impl Builder<'_, '_> {
                 }
             }
         }
-        Ok(Fragment {
-            span,
-            array_span: source.first().map_or(Span::new(0, 0), GetSpan::span),
-            children,
-        })
+        Ok(Fragment { span, children })
     }
 
     /// A coverage pragma (`{/* c8 ignore next */}`) moves its comment onto a children getter;

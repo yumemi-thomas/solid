@@ -96,6 +96,28 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     tsrx_spans || tsrx_shadowing || first_error || fragment_arrow || ssr_temps
 }
 
+/// Step 4: legacy's DOM spans a fragment's array like its first child, the rebuild like the
+/// fragment (as universal and SSR output already did). Only the map moves, so in these tasks the
+/// code, and every field but the map, must still agree.
+fn fragment_array_spans(task: &Task) -> bool {
+    task.name == "jsx/dom/source-map" || task.name == "vite/client-dev"
+}
+
+/// The rebuild's outcome is legacy's, except where [`intended_change`] says it moved, and except
+/// for the maps of [`fragment_array_spans`].
+fn assert_agrees(task: &Task, input: &Input) {
+    if intended_change(task, input) {
+        return;
+    }
+    let mut rebuilt = solid_diff::Rebuilt.run(task, input);
+    let mut legacy = Legacy.run(task, input);
+    if fragment_array_spans(task) {
+        rebuilt.map = None;
+        legacy.map = None;
+    }
+    assert_eq!(rebuilt, legacy, "{} on {:?}", task.name, input.path);
+}
+
 fn differences(mutant: Mutant) -> Vec<(String, &'static str)> {
     compare(&Legacy, &mutant, &inputs(), &all_tasks(), 1)
         .differences
@@ -405,15 +427,7 @@ fn rebuilt_transform_compiles_real_inputs() {
                     if matches!(coverage, Coverage::Fallback(_)) {
                         continue;
                     }
-                    if !intended_change(task, input) {
-                        assert_eq!(
-                            solid_diff::Rebuilt.run(task, input),
-                            Legacy.run(task, input),
-                            "{} on {:?}",
-                            task.name,
-                            input.path
-                        );
-                    }
+                    assert_agrees(task, input);
                     let probe = input.path.components().any(|c| c.as_os_str() == "probes");
                     if coverage == Coverage::Templates && !probe {
                         templates += 1;
@@ -808,15 +822,7 @@ fn rebuilt_ssr_transform_compiles_real_inputs() {
                     if matches!(coverage, Coverage::Fallback(_)) {
                         continue;
                     }
-                    if !intended_change(task, input) {
-                        assert_eq!(
-                            solid_diff::Rebuilt.run(task, input),
-                            Legacy.run(task, input),
-                            "{} on {:?}",
-                            task.name,
-                            input.path
-                        );
-                    }
+                    assert_agrees(task, input);
                     let probe = input.path.components().any(|c| c.as_os_str() == "probes");
                     if coverage == Coverage::Templates && !probe {
                         templates += 1;
@@ -992,15 +998,7 @@ fn rebuilt_universal_transform_compiles_real_inputs() {
                     if matches!(coverage, Coverage::Fallback(_)) {
                         continue;
                     }
-                    if !intended_change(task, input) {
-                        assert_eq!(
-                            solid_diff::Rebuilt.run(task, input),
-                            Legacy.run(task, input),
-                            "{} on {:?}",
-                            task.name,
-                            input.path
-                        );
-                    }
+                    assert_agrees(task, input);
                     let probe = input.path.components().any(|c| c.as_os_str() == "probes");
                     if coverage == Coverage::Templates && !probe {
                         elements += 1;

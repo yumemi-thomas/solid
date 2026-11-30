@@ -320,7 +320,6 @@ impl Builder<'_, '_> {
         let span = element.span;
         Ok(Fragment {
             span,
-            array_span: span,
             children: vec![self.show_child(element, lowering)?],
         })
     }

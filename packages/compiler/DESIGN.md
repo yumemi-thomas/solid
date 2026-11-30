@@ -302,7 +302,7 @@ pub struct Component { pub node: NodeId, pub callee: Callee, pub label: String,
                        pub props: Vec<PropEntry>,          // source order: bare, text, value
                        pub children: Vec<ComponentChild> } // (static, getter, inline condition,
                                                            // inlined call), spread, ref
-pub struct Fragment { pub children: Vec<FragmentChild>, pub array_span: Span }
+pub struct Fragment { pub span: Span, pub children: Vec<FragmentChild> }
 
 pub struct Insert { pub value: PlanExpr, pub kind: InsertKind }  // Static | Dynamic{condition} | …
 
@@ -752,11 +752,10 @@ module behind `DomEmitter::universal`. Components, fragments, holes and conditio
 and built by the DOM's code under the options universal shares (`UniversalOptions::shared`: its
 module and wrappers, every DOM-only option off), with universal's helper ranks
 (`createTextNode`, `memo`, `effect`, `createComponent`, `mergeProps`, `spread`, `insert`,
-`insertNode`, `setProp`, `ref`, `applyRef`, `createElement`, then built-ins) and three of its
-quirks: a fragment's array is spanned like the fragment (`FragmentLayout::array_span`), a
-component ref the protocol drops (`ComponentRef::Dropped`, or written without an expression)
-still names a `_ref$` and imports `applyRef`, and a class property's root lowers as any
-expression. A native element is a `NativeLayout`: the root's subtree flattened as legacy merges
+`insertNode`, `setProp`, `ref`, `applyRef`, `createElement`, then built-ins) and two of its
+quirks: a component ref the protocol drops (`ComponentRef::Dropped`, or written without an
+expression) still names a `_ref$` and imports `applyRef`, and a class property's root lowers as
+any expression. A native element is a `NativeLayout`: the root's subtree flattened as legacy merges
 each element's results into its parent's, the declarations (`var _el$ =
 _$createElement("tag", { props })`, text nodes) first, then the calls (`insertNode` for each text
 run and nested element, each element's refs with the last written first, its `setProp`s and
