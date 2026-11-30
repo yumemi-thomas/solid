@@ -59,7 +59,6 @@ pub fn build(
         stack: Vec::new(),
         stack_functions: Vec::new(),
         functions: 0,
-        class_arrow_fragments: Default::default(),
         program: &module.program,
         foreign_raw_text: std::cell::OnceCell::new(),
         module_blocks: Vec::new(),
@@ -90,8 +89,6 @@ pub(crate) struct Builder<'f, 'm> {
     stack_functions: Vec<u32>,
     /// How many non-arrow functions the walk is inside.
     functions: u32,
-    /// The fragment bodies of class property arrows.
-    class_arrow_fragments: rustc_hash::FxHashSet<NodeId>,
     program: &'m Program<'m>,
     /// The `<script>`/`<style>` elements in SVG or MathML content, found when the first of
     /// those tags is planned.
@@ -335,14 +332,6 @@ impl Builder<'_, '_> {
         };
         visit(&mut sites);
         if sites.found {
-            // Legacy replaces this body's `this` while the class field is read, with no function
-            // around, and never declares the capture.
-            if let RootKey::Jsx(node) = key
-                && self.class_arrow_fragments.contains(&node)
-            {
-                let span = self.plans.roots[&key].span;
-                return self.fail(Unsupported::new(span, "this in a fragment class arrow"));
-            }
             self.plans.this_capturers.insert(key);
         }
     }
@@ -2384,9 +2373,6 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
             // The DOM leaves any other expression body (a fragment included) for the deferred
             // walk after the class statement, which lowers its roots in place.
             Expression::ArrowFunctionExpression(arrow) => {
-                if let Some(Expression::JSXFragment(fragment)) = arrow.get_expression() {
-                    self.class_arrow_fragments.insert(fragment.node_id());
-                }
                 if !matches!(arrow.get_expression(), Some(Expression::JSXElement(_)))
                     && contains_jsx(|find| find.visit_arrow_function_expression(arrow))
                 {

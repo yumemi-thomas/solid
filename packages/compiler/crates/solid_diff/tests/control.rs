@@ -59,7 +59,16 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             "dynamic-error-inline-then-own.tsx",
         ]
         .contains(&input.filename.as_str());
-    tsrx_spans || tsrx_shadowing || first_error
+    // Step 6: a fragment class arrow's `this` capture goes in the arrow (legacy never declared
+    // it, or declared it in a later method).
+    let fragment_arrow = task.name.starts_with("jsx/dom") || task.name == "vite/client-dev";
+    let fragment_arrow = fragment_arrow
+        && [
+            "dom-this-fragment-arrow.tsx",
+            "dom-this-fragment-arrows-method.tsx",
+        ]
+        .contains(&input.filename.as_str());
+    tsrx_spans || tsrx_shadowing || first_error || fragment_arrow
 }
 
 fn differences(mutant: Mutant) -> Vec<(String, &'static str)> {
@@ -537,10 +546,6 @@ fn rebuilt_transform_falls_back_per_module() {
         ("dom-attrs-object-handler-fold.tsx", "folded object handler"),
         ("dom-attrs-object-method.tsx", "object method attribute"),
         ("dom-this-ref.tsx", "this as a ref or handler"),
-        (
-            "dom-this-fragment-arrow.tsx",
-            "this in a fragment class arrow",
-        ),
         (
             "dom-this-computed-key.tsx",
             "function in a computed method key",

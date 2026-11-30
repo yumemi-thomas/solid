@@ -14,9 +14,7 @@ const ITERATIONS: u64 = 2_000;
 /// intended output changes of `docs/simplification.md` are listed here too.
 const KNOWN: &[(u64, &str)] = &[
     // Step 5: the first of several compile errors is reported, not the last.
-    (349, "5eed-349-first-error.tsx"),
-    (1081, "5eed-1081-first-error.tsx"),
-    (1529, "5eed-1529-first-error.tsx"),
+    (603, "5eed-603-first-error.tsx"),
 ];
 
 #[test]
