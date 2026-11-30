@@ -96,14 +96,14 @@ impl SourceNames {
 
 /// Default runtime import path — same as `@solidjs/babel-plugin` and the
 /// deleted `babel-preset-solid`.
-pub(crate) const DEFAULT_MODULE_NAME: &str = "@solidjs/web";
+pub const DEFAULT_MODULE_NAME: &str = "@solidjs/web";
 
 /// Control-flow components auto-imported from [`DEFAULT_MODULE_NAME`].
 pub(crate) const DEFAULT_BUILT_INS: &[&str] = &[
     "For", "Show", "Switch", "Match", "Loading", "Reveal", "Portal", "Repeat", "Dynamic", "Errored",
 ];
 
-pub(crate) fn default_built_ins() -> Vec<String> {
+pub fn default_built_ins() -> Vec<String> {
     DEFAULT_BUILT_INS
         .iter()
         .map(|name| (*name).to_string())
@@ -219,7 +219,6 @@ pub fn compile(source: &str, options: &CompileOptions) -> Result<CompileOutput, 
 
 /// Preserve the Node transform's established acceptance of an explicitly
 /// empty `moduleName` without weakening the Rust-native interface.
-#[cfg(feature = "node")]
 pub(crate) fn compile_for_node_adapter(
     source: &str,
     options: &CompileOptions,

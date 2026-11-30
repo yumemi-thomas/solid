@@ -19,64 +19,43 @@
 mod signature;
 mod transform;
 
-use napi::bindgen_prelude::*;
-use napi_derive::napi;
 use oxc_allocator::Allocator;
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::{ParseOptions, Parser};
 
-use crate::config::{TransformResult, secondary_source_type};
+use crate::config::{PassOutput, secondary_source_type};
 use transform::{Bundler, RefreshConfig, RefreshTransform};
 
 pub const DEFAULT_IMPORT_SOURCE: &str = "solid-refresh";
 
-#[napi(object)]
+/// `transformRefresh`'s options, as the napi host received them (see its
+/// `TransformRefreshOptions` for each field).
 #[derive(Default)]
-pub struct TransformRefreshOptions {
-    /// Used for `location` metadata (cwd-relative, like the Babel plugin)
-    /// and to pick the parser dialect. Without it no locations are emitted.
+pub struct RefreshOptions {
     pub filename: Option<String>,
-    /// `"vite" | "standard"` (default `"standard"`) — the runtime modes
-    /// `solid-js/refresh` knows: `import.meta.hot`, or the `module.hot` /
-    /// `import.meta.webpackHot` shape (webpack, Rspack) the runtime probes
-    /// itself.
     pub bundler: Option<String>,
-    /// Wrap top-level `render()`/`hydrate()` calls (imported from
-    /// `@solidjs/web`) with `hot.dispose` cleanup. Default `true`.
     pub fix_render: Option<bool>,
-    /// Emit per-component `signature`/`dependencies` metadata for granular
-    /// HMR. Default `true`.
     pub granular: Option<bool>,
-    /// The Babel plugin's JSX-granularity mode. Only `false` is supported by
-    /// the native port (vite-plugin-solid always passes `false`); validated
-    /// in `index.js`.
     pub jsx: Option<bool>,
-    /// Module the runtime helpers are imported from. Default
-    /// `"solid-refresh"`; set to `"solid-js/refresh"` for the Solid core
-    /// entry (same frozen ABI).
     pub import_source: Option<String>,
     pub source_map: Option<bool>,
 }
 
-pub fn transform_refresh(
-    code: String,
-    options: Option<TransformRefreshOptions>,
-) -> Result<TransformResult> {
-    let options = options.unwrap_or_default();
-
+pub fn transform_refresh(code: String, options: RefreshOptions) -> Result<PassOutput, String> {
     let bundler = match options.bundler.as_deref() {
         None | Some("standard") => Bundler::Standard,
         Some("vite") => Bundler::Vite,
         Some(other) => {
-            return Err(Error::from_reason(format!(
+            return Err(format!(
                 "transformRefresh `bundler` option must be \"vite\" or \"standard\", got {other:?}"
-            )));
+            ));
         }
     };
     if options.jsx == Some(true) {
-        return Err(Error::from_reason(
-            "transformRefresh does not support `jsx: true` (JSX-granularity mode); pass `jsx: false` like vite-plugin-solid does",
-        ));
+        return Err(
+            "transformRefresh does not support `jsx: true` (JSX-granularity mode); pass `jsx: false` like vite-plugin-solid does"
+                .into(),
+        );
     }
 
     let config = RefreshConfig {
@@ -99,7 +78,7 @@ pub fn transform_refresh(
         })
         .parse();
     if let Some(error) = crate::shared::parser::first_parser_error(parsed.diagnostics) {
-        return Err(Error::from_reason(error));
+        return Err(error);
     }
 
     let mut program = parsed.program;
@@ -110,12 +89,7 @@ pub fn transform_refresh(
     if !changed {
         // Skipped modules (`@refresh skip`) and modules with nothing to
         // register come back untouched.
-        return Ok(TransformResult {
-            code,
-            map: None,
-            css: None,
-            css_hash: None,
-        });
+        return Ok(PassOutput { code, map: None });
     }
 
     let build = Codegen::new()
@@ -127,10 +101,8 @@ pub fn transform_refresh(
         })
         .build(&program);
 
-    Ok(TransformResult {
+    Ok(PassOutput {
         code: build.code,
         map: build.map.map(|map| map.to_json_string()),
-        css: None,
-        css_hash: None,
     })
 }

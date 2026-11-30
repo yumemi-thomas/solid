@@ -11,9 +11,9 @@ use oxc_span::GetSpan;
 use oxc_syntax::node::NodeId;
 use rustc_hash::FxHashMap;
 use solid_kernel::Document;
-use solid_legacy::TransformOptions;
 use solid_legacy::{StaticAnswer, StaticLookup};
 use solid_semantic::{CollectAt, Needs, Options, StaticValue, analyze};
+use solidjs_compiler::TransformOptions;
 
 use crate::{Input, InputKind, dom_renderer};
 
@@ -248,7 +248,10 @@ fn compare_input(
         let (((_, decisions), lookups), props) = solid_legacy::capture_props_sites(|| {
             solid_legacy::capture_static_values(|| {
                 solid_legacy::capture_classification(|| {
-                    solid_legacy::transform(input.source.clone(), Some(clone_with_name(&options)))
+                    solidjs_compiler::legacy::transform(
+                        input.source.clone(),
+                        Some(clone_with_name(&options)),
+                    )
                 })
             })
         });
@@ -657,7 +660,7 @@ fn clone(options: &TransformOptions) -> TransformOptions {
         renderers: options.renderers.as_ref().map(|renderers| {
             renderers
                 .iter()
-                .map(|r| solid_legacy::RendererOption {
+                .map(|r| solidjs_compiler::RendererOption {
                     name: r.name.clone(),
                     module_name: r.module_name.clone(),
                     elements: r.elements.clone(),

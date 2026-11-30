@@ -3,9 +3,9 @@
 //! JSX tasks start from a mode and change one option each, so a difference
 //! names the option that caused it.
 
-use solid_legacy::{
+use solidjs_compiler::{
     TransformDirectivesOptions, TransformLazyOptions, TransformOptions, TransformRefreshOptions,
-    TransformResult, TransformSourceNamesOptions,
+    TransformResult, TransformSourceNamesOptions, legacy,
 };
 
 use crate::{Input, InputKind, Outcome, dom_renderer, either_bool, either_name, source_names_all};
@@ -17,17 +17,17 @@ pub struct Exports {
     pub transform: Export<TransformOptions, TransformResult>,
     pub lazy: Export<TransformLazyOptions, TransformResult>,
     pub refresh: Export<TransformRefreshOptions, TransformResult>,
-    pub directives: Export<TransformDirectivesOptions, solid_legacy::TransformDirectivesResult>,
+    pub directives: Export<TransformDirectivesOptions, solidjs_compiler::TransformDirectivesResult>,
     pub source_names: Export<TransformSourceNamesOptions, TransformResult>,
 }
 
 /// Today's compiler.
 pub const LEGACY: Exports = Exports {
-    transform: solid_legacy::transform,
-    lazy: solid_legacy::transform_lazy,
-    refresh: solid_legacy::transform_refresh,
-    directives: solid_legacy::transform_directives,
-    source_names: solid_legacy::transform_source_names,
+    transform: legacy::transform,
+    lazy: legacy::transform_lazy,
+    refresh: legacy::transform_refresh,
+    directives: legacy::transform_directives,
+    source_names: legacy::transform_source_names,
 };
 
 /// The rebuild: every export on the rebuilt pipeline (`transform` where it implements the
@@ -36,7 +36,7 @@ pub const REBUILT: Exports = Exports {
     // The rebuild where it implements the module, legacy for the rest.
     transform: |code, options| {
         solidjs_compiler::rebuilt::try_transform(&code, options.as_ref())
-            .unwrap_or_else(|| solid_legacy::transform(code, options))
+            .unwrap_or_else(|| legacy::transform(code, options))
     },
     lazy: |code, options| solidjs_compiler::rebuilt::transform_lazy(&code, options.as_ref()),
     refresh: |code, options| solidjs_compiler::rebuilt::transform_refresh(&code, options.as_ref()),
@@ -446,12 +446,12 @@ pub fn all_tasks() -> Vec<Task> {
             "server-fn/custom-runtime",
             TaskKind::Directives(|o| {
                 o.mode = Some("server".into());
-                o.register = Some(solid_legacy::DirectiveImportOption {
+                o.register = Some(solidjs_compiler::DirectiveImportOption {
                     kind: Some("default".into()),
                     name: None,
                     source: "./runtime".into(),
                 });
-                o.create = Some(solid_legacy::DirectiveImportOption {
+                o.create = Some(solidjs_compiler::DirectiveImportOption {
                     kind: None,
                     name: Some("makeReference".into()),
                     source: "./runtime".into(),
@@ -504,7 +504,7 @@ pub fn all_tasks() -> Vec<Task> {
     ]
 }
 
-fn outcome_of(result: napi::Result<solid_legacy::TransformResult>) -> Outcome {
+fn outcome_of(result: napi::Result<TransformResult>) -> Outcome {
     match result {
         Ok(out) => Outcome {
             code: out.code,

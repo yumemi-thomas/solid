@@ -284,7 +284,7 @@ fn rebuilt_directives_honor_a_custom_directive() {
             ("client", None),
             ("client", Some("development")),
         ] {
-            let options = || solid_legacy::TransformDirectivesOptions {
+            let options = || solidjs_compiler::TransformDirectivesOptions {
                 filename: Some(input.filename.clone()),
                 root: Some("/".into()),
                 mode: Some(mode.into()),
@@ -292,7 +292,7 @@ fn rebuilt_directives_honor_a_custom_directive() {
                 directive: Some("use action".into()),
                 ..Default::default()
             };
-            let summary = |result: napi::Result<solid_legacy::TransformDirectivesResult>| {
+            let summary = |result: napi::Result<solidjs_compiler::TransformDirectivesResult>| {
                 result
                     .map(|out| {
                         let functions: Vec<_> = out
@@ -304,7 +304,7 @@ fn rebuilt_directives_honor_a_custom_directive() {
                     })
                     .map_err(|error| error.reason.clone())
             };
-            let legacy = summary(solid_legacy::transform_directives(
+            let legacy = summary(solidjs_compiler::legacy::transform_directives(
                 source.clone(),
                 Some(options()),
             ));

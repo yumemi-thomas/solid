@@ -36,8 +36,6 @@
 //!   adapter folds the tail into the primitive on its labels. Inside a
 //!   component the owner path already says `<Counter>`, so no prefix.
 
-use napi::bindgen_prelude::*;
-use napi_derive::napi;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, ArrowFunctionExpression, BindingPattern, CallExpression, Class, Expression, Function,
@@ -51,42 +49,29 @@ use oxc_semantic::{Scoping, SemanticBuilder, SymbolId};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 
-use crate::config::{TransformResult, secondary_source_type};
+use crate::config::{PassOutput, secondary_source_type};
 use crate::shared::ast::object_property;
 use crate::shared::ast_builder::AstBuilder;
 
 /// The modules whose primitives the pass names.
 const PRIMITIVE_SOURCES: &[&str] = &["solid-js", "@solidjs/signals"];
 
-#[napi(object)]
+/// `transformSourceNames`'s options, as the napi host received them (see its
+/// `TransformSourceNamesOptions` for each field).
 #[derive(Default)]
-pub struct TransformSourceNamesOptions {
-    /// Decides the source type (`.ts`, `.tsx`, `.js`, `.jsx`); TSX without
-    /// one. Also the file the `loc` strings name: without one no `loc` is
-    /// written.
+pub struct SourceNamesPassOptions {
     pub filename: Option<String>,
-    /// Write `loc` (`src/store.ts:3:22`, the call's position) after `name`.
-    /// Default `true`: the pass only ever runs for the dev and observe
-    /// postures.
     pub locations: Option<bool>,
-    /// Project root the `loc` paths are made relative to; the working
-    /// directory when unset.
     pub root: Option<String>,
     pub source_map: Option<bool>,
 }
 
 pub fn transform_source_names(
     code: String,
-    options: Option<TransformSourceNamesOptions>,
-) -> Result<TransformResult> {
-    let options = options.unwrap_or_default();
+    options: SourceNamesPassOptions,
+) -> Result<PassOutput, String> {
     let filename = options.filename.as_deref();
-    let untouched = |code: String| TransformResult {
-        code,
-        map: None,
-        css: None,
-        css_hash: None,
-    };
+    let untouched = |code: String| PassOutput { code, map: None };
     // Cheap gate before parsing: no import of a primitive source, nothing
     // to name. The Vite plugin applies the same string check before calling.
     if !PRIMITIVE_SOURCES.iter().any(|source| code.contains(source)) {
@@ -102,7 +87,7 @@ pub fn transform_source_names(
         })
         .parse();
     if let Some(error) = crate::shared::parser::first_parser_error(parsed.diagnostics) {
-        return Err(Error::from_reason(error));
+        return Err(error);
     }
 
     let mut program = parsed.program;
@@ -132,11 +117,9 @@ pub fn transform_source_names(
         })
         .build(&program);
 
-    Ok(TransformResult {
+    Ok(PassOutput {
         code: build.code,
         map: build.map.map(|map| map.to_json_string()),
-        css: None,
-        css_hash: None,
     })
 }
 

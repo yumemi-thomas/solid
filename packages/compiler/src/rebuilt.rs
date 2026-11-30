@@ -1,11 +1,11 @@
 //! The rebuilt pipeline behind the napi option and result types.
 
-use napi::{Either, Error, Result};
-use solid_legacy::{
+use crate::options::{
     DirectiveImportOption, ServerFunctionMeta, TransformDirectivesOptions,
     TransformDirectivesResult, TransformLazyOptions, TransformOptions, TransformRefreshOptions,
     TransformResult, TransformSourceNamesOptions,
 };
+use napi::{Either, Error, Result};
 
 fn to_napi(output: solid_compile::Output) -> TransformResult {
     let (css, css_hash) = match output.css {
