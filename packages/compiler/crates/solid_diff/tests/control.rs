@@ -205,8 +205,18 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     // An SSR `children` object is written as it is (legacy folded its values in place).
     let children_object = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
         && input.filename == "ssr-children-object-fold.tsx";
+    // A `<Show>` callback with a bare parameter read, a shape-deciding `u()` or a static marker
+    // keeps the component (legacy lowered it).
+    let show_kept = [
+        "dom-show-callback-bare.tsx",
+        "dom-show-callback-marked.tsx",
+        "dom-show-callback-marked-body.tsx",
+        "dom-show-callback-shape.tsx",
+    ]
+    .contains(&input.filename.as_str());
     tsrx_spans
         || tsrx_shadowing
+        || show_kept
         || children_object
         || textarea
         || attribute_jsx
@@ -716,25 +726,15 @@ fn rebuilt_transform_falls_back_per_module() {
     }
     // A callback whose `when` is not a plain read keeps the component (its body a template).
     assert_eq!(coverage("dom-show-callback.tsx"), Coverage::Templates);
-    for (probe, reason) in [
-        (
-            "dom-show-callback-bare.tsx",
-            "Show callback reading its parameter bare",
-        ),
-        (
-            "dom-show-callback-static.tsx",
-            "Show callback with a static when",
-        ),
-        (
-            "dom-show-callback-marked.tsx",
-            "Show callback with a marked when",
-        ),
-        (
-            "dom-show-callback-shape.tsx",
-            "Show callback reading when's shape",
-        ),
+    // A callback the lowering would read differently keeps the component; a static `when` is
+    // lowered.
+    for probe in [
+        "dom-show-callback-bare.tsx",
+        "dom-show-callback-static.tsx",
+        "dom-show-callback-marked.tsx",
+        "dom-show-callback-shape.tsx",
     ] {
-        assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
     for (probe, reason) in [
         ("dom-nested-class.tsx", "JSX in a class inside a root"),

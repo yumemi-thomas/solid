@@ -9,7 +9,7 @@
 //! ternary, the fragments, `void 0`) comes from the facts of the parts ([`ShowDynamics`]).
 
 use oxc_ast::ast::*;
-use oxc_span::{GetSpan, Span};
+use oxc_span::Span;
 pub(crate) use solid_semantic::show::{CallbackBody as Jsx, callback_body};
 pub use solid_semantic::show::{ShowDynamics, dynamics};
 use solid_semantic::{Fallback, ShowChildren, ShowFacts, ShowForm, ShowLowering};
@@ -19,62 +19,6 @@ use crate::{
     Condition, ExprRef, Fragment, FragmentChild, Hole, Insert, InsertKind, PlanExpr, RootKey,
     ShowCallbackBody, ShowTernary, Unsupported,
 };
-
-/// The identifiers static evaluation reaches: through operators, template literals,
-/// conditionals and literals, never into calls or members.
-fn evaluable_identifiers<'b, 'a>(
-    expression: &'b Expression<'a>,
-    found: &mut Vec<&'b IdentifierReference<'a>>,
-) {
-    match expression {
-        Expression::Identifier(identifier) => found.push(identifier),
-        Expression::UnaryExpression(unary) => evaluable_identifiers(&unary.argument, found),
-        Expression::BinaryExpression(binary) => {
-            evaluable_identifiers(&binary.left, found);
-            evaluable_identifiers(&binary.right, found);
-        }
-        Expression::LogicalExpression(logical) => {
-            evaluable_identifiers(&logical.left, found);
-            evaluable_identifiers(&logical.right, found);
-        }
-        Expression::ConditionalExpression(conditional) => {
-            evaluable_identifiers(&conditional.test, found);
-            evaluable_identifiers(&conditional.consequent, found);
-            evaluable_identifiers(&conditional.alternate, found);
-        }
-        Expression::TemplateLiteral(template) => {
-            for expression in &template.expressions {
-                evaluable_identifiers(expression, found);
-            }
-        }
-        Expression::ParenthesizedExpression(inner) => {
-            evaluable_identifiers(&inner.expression, found)
-        }
-        Expression::TSAsExpression(inner) => evaluable_identifiers(&inner.expression, found),
-        Expression::TSSatisfiesExpression(inner) => evaluable_identifiers(&inner.expression, found),
-        Expression::TSNonNullExpression(inner) => evaluable_identifiers(&inner.expression, found),
-        _ => {}
-    }
-}
-
-/// Whether anything in `node` declares a binding named `name` (a parameter, a declaration, a
-/// catch clause), which a copy of `when` written there would read instead.
-fn declares(callback: &Expression<'_>, name: &str) -> bool {
-    struct Find<'n> {
-        name: &'n str,
-        found: bool,
-    }
-    impl<'a> oxc_ast_visit::Visit<'a> for Find<'_> {
-        fn visit_binding_identifier(&mut self, identifier: &BindingIdentifier<'a>) {
-            if identifier.name == self.name {
-                self.found = true;
-            }
-        }
-    }
-    let mut find = Find { name, found: false };
-    oxc_ast_visit::Visit::visit_expression(&mut find, callback);
-    find.found
-}
 
 /// The expression of attribute `name`.
 fn attribute<'b, 'a>(element: &'b JSXElement<'a>, name: &str) -> Option<&'b Expression<'a>> {
@@ -107,7 +51,7 @@ impl Builder<'_, '_> {
     ) -> Result<(ShowTernary, ShowDynamics), Unsupported> {
         let span = element.span;
         let callback = match lowering.children {
-            ShowChildren::Callback => Some(self.show_callback(element, lowering)?),
+            ShowChildren::Callback => Some(self.show_callback(element)),
             ShowChildren::Jsx | ShowChildren::Empty => None,
         };
         let fallback = match lowering.fallback {
@@ -144,98 +88,18 @@ impl Builder<'_, '_> {
         ))
     }
 
-    /// Whether every identifier static evaluation reaches in `when` reads a binding that folds
-    /// to nothing (no constant value, no boolean flag) and that the callback does not shadow:
-    /// its copies in the body then fold nowhere, wherever legacy evaluates them.
-    fn inert_when(
-        &self,
-        element: &JSXElement<'_>,
-        when: &Expression<'_>,
-    ) -> Result<bool, Unsupported> {
-        let mut identifiers = Vec::new();
-        evaluable_identifiers(when, &mut identifiers);
-        if identifiers.is_empty() {
-            return Ok(true);
-        }
-        let Some(callback) = element.children.iter().find_map(|child| match child {
-            JSXChild::ExpressionContainer(container) => {
-                container.expression.as_expression().filter(|expression| {
-                    matches!(
-                        expression.without_parentheses(),
-                        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
-                    )
-                })
-            }
-            _ => None,
-        }) else {
-            return Ok(false);
-        };
-        for identifier in identifiers {
-            // An unbound name may be a module constant legacy folds.
-            let Some(binding) = self.binding(identifier)? else {
-                return Ok(false);
-            };
-            if binding.value.is_some()
-                || binding.flag.is_some()
-                || declares(callback, &identifier.name)
-            {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    /// A callback child lowered to its body. Refused: a `when` that folds or reads a binding
-    /// static evaluation could fold or the callback shadows (its copies would fold where the
-    /// body is lowered), a static
-    /// marker before `when` or the body, a bare read of the parameter anywhere but as a component prop's
-    /// value, and a `u()` whose shape decides
-    /// something unless `when` has the same shape (a getter call).
-    fn show_callback(
-        &self,
-        element: &JSXElement<'_>,
-        lowering: &ShowLowering,
-    ) -> Result<ShowCallbackBody, Unsupported> {
-        let span = element.span;
+    /// A callback child lowered to its body (the semantic Show facts keep the component where
+    /// lowering would change what the callback reads).
+    fn show_callback(&self, element: &JSXElement<'_>) -> ShowCallbackBody {
         let callback = self
             .shows
             .and_then(|shows| shows.callback(element.node_id()))
             .expect("a lowered callback");
-        let when = attribute(element, "when").expect("a lowered Show has a when");
-        if !callback.bare_props {
-            return Err(Unsupported::new(
-                span,
-                "Show callback reading its parameter bare",
-            ));
-        }
-        if self.evaluate(when, when.span())?.is_some() || !self.inert_when(element, when)? {
-            return Err(Unsupported::new(span, "Show callback with a static when"));
-        }
-        if self
-            .jsx
-            .get(lowering.when)
-            .is_some_and(|dynamic| dynamic.marked)
-        {
-            return Err(Unsupported::new(span, "Show callback with a marked when"));
-        }
-        // Legacy reads the marker before the body as the consequent's.
-        if self
-            .jsx
-            .get(callback.body)
-            .is_some_and(|dynamic| dynamic.marked)
-        {
-            return Err(Unsupported::new(span, "Show callback with a marked body"));
-        }
-        let call_shaped = matches!(when, Expression::CallExpression(call)
-            if call.arguments.is_empty() && matches!(call.callee, Expression::Identifier(_)));
-        if !call_shaped && !callback.neutral {
-            return Err(Unsupported::new(span, "Show callback reading when's shape"));
-        }
-        Ok(ShowCallbackBody {
+        ShowCallbackBody {
             callback: ExprRef(callback.container),
             calls: callback.calls.clone(),
             bare: callback.bare.clone(),
-        })
+        }
     }
 
     /// Babel's `transformCondition` on the ternary: the test memoized when a branch is dynamic,

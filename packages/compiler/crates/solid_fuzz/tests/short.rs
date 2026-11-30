@@ -22,6 +22,7 @@ const KNOWN_LEGACY: &[(u64, &str)] = &[
     // Step 8: a hole claims no node inside its run as its marker.
     (340, "5eed-340-claimed-marker.tsx"),
     // Step 9: a nested one-part SSR template keeps its ref temp.
+    (840, "5eed-840-nested-ref.tsx"),
     (1152, "5eed-1152-nested-ref.tsx"),
     (1218, "5eed-1218-nested-ref.tsx"),
     (1338, "5eed-1338-nested-ref.tsx"),
