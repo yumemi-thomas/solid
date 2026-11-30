@@ -7,7 +7,7 @@
 //! legacy gives them with source maps on, empty ones cleared to `(0, 0)`.
 //!
 //! The whole lowering, template sites and scoped styles included, is legacy's, moved into
-//! `solid_tsrx::lower`. As built (slice S6), the caller compiles TSRX only with source maps.
+//! `solid_tsrx::lower`. The tree is the same with or without a source map.
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{BindingIdentifier, JSXElementName, JSXOpeningElement};
@@ -36,7 +36,7 @@ fn error(error: FrontendError) -> Diagnostic {
     Diagnostic::error(code, Span::default(), error.message)
 }
 
-/// Lowers a TSRX module to the tree legacy compiles with source maps on, and its scoped styles:
+/// Lowers a TSRX module to the tree legacy compiles with source maps on (in every mode), and its scoped styles:
 /// the engine runs once, the scaffold is parsed once.
 pub fn lower<'a>(
     allocator: &'a Allocator,

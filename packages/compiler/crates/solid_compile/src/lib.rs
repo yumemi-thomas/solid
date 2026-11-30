@@ -373,10 +373,10 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
     transform_module(&allocator, module, options)
 }
 
-/// A TSRX module, lowered by the TSRX frontend. The frontend's errors are legacy's. Without
-/// source maps legacy clears every span of the tree (comments, static markers, `loc` and error
-/// positions go with them), which the rebuild does not reproduce: such modules stay on legacy,
-/// refused before the frontend runs, since legacy runs it again (and reports its errors).
+/// A TSRX module, lowered by the TSRX frontend. The frontend's errors are legacy's. The tree
+/// keeps its authored spans with or without a source map (only generated nodes' empty spans are
+/// cleared), so comments, static markers, `loc` and error positions do not depend on
+/// `sourceMap`.
 #[cfg(feature = "tsrx")]
 fn transform_tsrx(source: &str, options: &TransformOptions<'_>) -> Result<Transformed, Diagnostic> {
     let unsupported = |reason| {
@@ -385,9 +385,6 @@ fn transform_tsrx(source: &str, options: &TransformOptions<'_>) -> Result<Transf
             reason,
         )))
     };
-    if !options.source_map {
-        return unsupported("TSRX without a source map");
-    }
     let allocator = Allocator::default();
     let lowered = solid_syntax::tsrx::lower(&allocator, source, options.filename)?;
     let module = lowered.module;

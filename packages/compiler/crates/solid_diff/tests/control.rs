@@ -37,6 +37,15 @@ fn inputs() -> Vec<Input> {
     ]
 }
 
+/// Where the rebuild differs from legacy on purpose: the output changes of
+/// `docs/simplification.md` that have landed (`docs/simplification-batch-1.md`). The checks that
+/// hold the rebuild to legacy skip these, until the harness compares against a snapshot of the
+/// rebuild instead (`docs/legacy-removal.md` §4.1).
+fn intended_change(task: &Task, input: &Input) -> bool {
+    // Step 1: legacy zeroes every TSRX span without a source map; the rebuild keeps them.
+    input.kind == InputKind::Tsrx && !task.name.contains("source-map")
+}
+
 fn differences(mutant: Mutant) -> Vec<(String, &'static str)> {
     compare(&Legacy, &mutant, &inputs(), &all_tasks(), 1)
         .differences
@@ -346,13 +355,15 @@ fn rebuilt_transform_compiles_real_inputs() {
                     if matches!(coverage, Coverage::Fallback(_)) {
                         continue;
                     }
-                    assert_eq!(
-                        solid_diff::Rebuilt.run(task, input),
-                        Legacy.run(task, input),
-                        "{} on {:?}",
-                        task.name,
-                        input.path
-                    );
+                    if !intended_change(task, input) {
+                        assert_eq!(
+                            solid_diff::Rebuilt.run(task, input),
+                            Legacy.run(task, input),
+                            "{} on {:?}",
+                            task.name,
+                            input.path
+                        );
+                    }
                     let probe = input.path.components().any(|c| c.as_os_str() == "probes");
                     if coverage == Coverage::Templates && !probe {
                         templates += 1;
@@ -694,7 +705,9 @@ fn rebuilt_transform_compiles_real_nested_roots() {
     let mut nested = 0;
     for input in inputs.iter().filter(|input| task.applies_to(input)) {
         let probe = input.path.components().any(|c| c.as_os_str() == "probes");
+        // TSRX goes through its frontend, not `solid_syntax::parse`.
         if probe
+            || input.kind == InputKind::Tsrx
             || !matches!(
                 rebuild_coverage(&task, input),
                 Some(Coverage::Templates | Coverage::Components)
@@ -749,13 +762,15 @@ fn rebuilt_ssr_transform_compiles_real_inputs() {
                     if matches!(coverage, Coverage::Fallback(_)) {
                         continue;
                     }
-                    assert_eq!(
-                        solid_diff::Rebuilt.run(task, input),
-                        Legacy.run(task, input),
-                        "{} on {:?}",
-                        task.name,
-                        input.path
-                    );
+                    if !intended_change(task, input) {
+                        assert_eq!(
+                            solid_diff::Rebuilt.run(task, input),
+                            Legacy.run(task, input),
+                            "{} on {:?}",
+                            task.name,
+                            input.path
+                        );
+                    }
                     let probe = input.path.components().any(|c| c.as_os_str() == "probes");
                     if coverage == Coverage::Templates && !probe {
                         templates += 1;
@@ -938,13 +953,15 @@ fn rebuilt_universal_transform_compiles_real_inputs() {
                     if matches!(coverage, Coverage::Fallback(_)) {
                         continue;
                     }
-                    assert_eq!(
-                        solid_diff::Rebuilt.run(task, input),
-                        Legacy.run(task, input),
-                        "{} on {:?}",
-                        task.name,
-                        input.path
-                    );
+                    if !intended_change(task, input) {
+                        assert_eq!(
+                            solid_diff::Rebuilt.run(task, input),
+                            Legacy.run(task, input),
+                            "{} on {:?}",
+                            task.name,
+                            input.path
+                        );
+                    }
                     let probe = input.path.components().any(|c| c.as_os_str() == "probes");
                     if coverage == Coverage::Templates && !probe {
                         elements += 1;
@@ -1032,6 +1049,11 @@ fn rebuilt_errors_match_legacy() {
             ) || task.name.starts_with("config/")
         })
         .collect();
+    // The intended changes are left out: TSRX error positions without a source map (step 1),
+    // checked against legacy's with a source map below.
+    let (tsrx, inputs): (Vec<_>, Vec<_>) = inputs
+        .into_iter()
+        .partition(|input| input.kind == InputKind::Tsrx);
     let report = solid_diff::errors::error_parity(&inputs, &tasks, 4);
     let disagreed: Vec<_> = report
         .classes
@@ -1039,6 +1061,34 @@ fn rebuilt_errors_match_legacy() {
         .filter(|(_, class)| class.differed > 0)
         .collect();
     assert!(disagreed.is_empty(), "{disagreed:?}");
+    let mapped: Vec<_> = all_tasks()
+        .into_iter()
+        .filter(|task| {
+            tasks.iter().any(|t| t.name == task.name) && !intended_change(task, &tsrx[0])
+        })
+        .collect();
+    let tsrx_report = solid_diff::errors::error_parity(&tsrx, &mapped, 4);
+    assert!(
+        tsrx_report
+            .classes
+            .values()
+            .all(|class| class.differed == 0),
+        "{:?}",
+        tsrx_report.classes
+    );
+    let map_task = tasks
+        .iter()
+        .find(|task| task.name == "jsx/dom/source-map")
+        .unwrap();
+    for probe in &tsrx {
+        let dom = tasks.iter().find(|task| task.name == "jsx/dom").unwrap();
+        assert_eq!(
+            solid_diff::Rebuilt.run(dom, probe).error,
+            Legacy.run(map_task, probe).error,
+            "{:?}",
+            probe.path
+        );
+    }
     for kind in [
         "on <_> was removed in Solid",
         "namespace, which was removed in Solid",
@@ -1072,10 +1122,9 @@ fn rebuilt_errors_match_legacy() {
 }
 
 /// The `.tsrx` probes are TSRX inputs: they get `tsrx-projection` and neither `refresh` nor
-/// `source-names`; without a source map the rebuilt `transform` refuses every one, before the
-/// frontend runs (legacy runs it and reports its errors); with one it compiles them (slices S3
-/// to S6) but for legacy's span-keyed collisions, reporting the error of every one the TSRX
-/// frontend rejects; and legacy's outcome on each is
+/// `source-names`; with or without a source map the rebuilt `transform` compiles them (slices
+/// S3 to S6, and simplification step 1) but for legacy's span-keyed collisions, reporting the
+/// error of every one the TSRX frontend rejects; and legacy's outcome on each is
 /// either an error or a stylesheet (empty without a `<style>`), so the harness compares `css`
 /// and `css_hash` for TSRX.
 #[test]
@@ -1102,13 +1151,10 @@ fn tsrx_probes_are_tsrx_and_covered() {
             if task.name.starts_with("refresh/") || task.name.starts_with("source-names") {
                 assert!(!applies, "{} runs on {}", task.name, probe.filename);
             }
-            if task.name == "jsx/dom" || task.name == "jsx/ssr" {
-                match rebuild_coverage(task, probe) {
-                    Some(Coverage::Fallback("TSRX without a source map")) => {}
-                    other => panic!("{} on {}: {other:?}", task.name, probe.filename),
-                }
-            }
-            if task.name == "jsx/dom/source-map" {
+            if matches!(
+                task.name.as_str(),
+                "jsx/dom" | "jsx/ssr" | "jsx/dom/source-map"
+            ) {
                 match rebuild_coverage(task, probe) {
                     Some(Coverage::Templates) => compiled += 1,
                     Some(Coverage::Fallback(reason)) => assert_eq!(
@@ -1124,17 +1170,39 @@ fn tsrx_probes_are_tsrx_and_covered() {
                 }
             }
         }
+        // The output does not depend on `sourceMap`, but for the map.
+        for (plain, mapped) in [
+            ("jsx/dom", "jsx/dom/source-map"),
+            ("jsx/ssr", "jsx/ssr/source-map"),
+        ] {
+            let plain = tasks.iter().find(|task| task.name == plain).unwrap();
+            let mapped = tasks.iter().find(|task| task.name == mapped).unwrap();
+            if [plain, mapped]
+                .iter()
+                .any(|task| matches!(rebuild_coverage(task, probe), Some(Coverage::Fallback(_))))
+            {
+                continue;
+            }
+            let (plain_out, mapped_out) = (
+                solid_diff::Rebuilt.run(plain, probe),
+                solid_diff::Rebuilt.run(mapped, probe),
+            );
+            assert_eq!(
+                (plain_out.code, plain_out.error, plain_out.css),
+                (mapped_out.code, mapped_out.error, mapped_out.css),
+                "{} on {}",
+                plain.name,
+                probe.filename
+            );
+        }
         match (&legacy.error, &legacy.css) {
             (Some(_), _) => errors += 1,
             (None, Some(_)) => styled += usize::from(legacy.css_hash.is_some()),
             (None, None) => panic!("{}: a TSRX output without css", probe.filename),
         }
     }
-    assert!(reported >= 14, "only {reported} frontend errors reported");
-    assert!(
-        compiled >= 12,
-        "only {compiled} TSRX probes compiled with a source map"
-    );
+    assert!(reported >= 42, "only {reported} frontend errors reported");
+    assert!(compiled >= 36, "only {compiled} TSRX probe compiles");
     assert!(errors >= 12, "only {errors} TSRX error probes");
     assert!(styled >= 9, "only {styled} TSRX probes with a scoped style");
 }
