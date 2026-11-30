@@ -1,0 +1,183 @@
+# Removing `solid_legacy`
+
+This document lists every place that still depends on `crates/solid_legacy`, what replaces each
+one, the order in which they come out, and how the harness works once there is no oracle. It
+starts where `cutover.md` ends: `transform` defaults to the rebuild, and legacy is the fallback
+for refusals and the rollback.
+
+**Line numbers.** The same convention as `cutover.md`. Files in `solid_plan`, `solid_emit_dom` and
+`solid_emit_ssr` are cited at lane 3 (cf9ffd42c), `src/legacy.rs`, `src/options.rs` and
+`crates/solid_diff/tests/legacy_transform.rs` at lane 2 host (1a590ec5e), and everything else at
+c54037103. Legacy is 34,478 lines of Rust (`crates/solid_legacy/src`, tests included).
+
+## 1. Preconditions
+
+1. The cutover has shipped. The default has been the rebuild for at least one minor release, and
+   no rollback is open.
+2. **No refusals remain.** Legacy can only go once the rebuild compiles everything legacy does.
+   Concretely: `solid-diff --coverage` shows no fallback on any task,
+   `rebuilt::transform_or_reason` (`src/rebuilt.rs:161-314`) never returns `Err` on solid-diff
+   inputs or long fuzz runs, and `SOLID_COMPILER_STATS` reports 0 fallbacks on the corpus and the
+   examples. `cutover.md` §6.8 says how each class of refusal gets there. Classes B and C, and the
+   `dynamic option` refusal, end with intended output changes.
+3. Intended output changes cannot be checked against legacy, so precondition 2 requires
+   replacing the oracle first (steps 1-2). The order is therefore: snapshot, then
+   simplifications that clear refusals, then ports of the rest, then removal.
+
+## 2. Every remaining dependency
+
+### 2.1 Host crate (`packages/compiler`)
+
+| Dependency | Where | Replaced by |
+| --- | --- | --- |
+| Cargo dependency and features | `Cargo.toml:50-54`: `node = ["solid_legacy/node", …]` (dropped on lane 2 host, `:49`), `tsrx = ["solid_legacy/tsrx", "solid_compile/tsrx", …]`, `solid_legacy = { path = … }` | removed. `tsrx` becomes `["solid_compile/tsrx", "dep:solid_tsrx_typecheck"]` |
+| Rust API re-exports | `src/lib.rs:6` `pub use solid_legacy::*`. Lane 2 host narrows it to the README API: `compile`, `compile_program`, `CompileOptions`, `CompileOutput`, `CompileError(Kind)`, `Generate`, `Renderer`, `SourceNames`, `Syntax`, `Wrapper`, `style`, and `project_tsrx_for_typecheck` without `node` (lane 2 `src/lib.rs:7-18`) | a host module (`src/api.rs`) with the same names over `solid_compile`. `compile` decodes `CompileOptions` the way `src/rebuilt.rs:161-314` decodes the napi options, then calls `solid_compile::transform`. `compile_program` calls `solid_compile::transform_module`, which needs a public `solid_syntax::Module` constructor (its `source` and `tsrx` fields are private, `crates/solid_syntax/src/lib.rs:18-24`). `style` comes from `solid_style`, and the projection from `solid_tsrx_typecheck` (§2.4). Keeping the names keeps embedders compiling. The README already calls the Rust API unstable (`README.md:239`), so the changeset can say so. |
+| Legacy adapter | lane 2 host `src/legacy.rs` (215 lines: plain-option conversion, `UNSUPPORTED_GENERATE` preflight) | deleted. The unknown-`generate` error moves into `src/rebuilt.rs` with legacy's order: parse errors first, then the `requireImportSource` skip, then the message (`crates/solid_legacy/src/node_adapter.rs:16, 63-71, 167-194`) |
+| Routing | `src/exports.rs`: `Pipeline`, `chosen_pipeline`, `pipeline`, `route`, `route_with`, `checked`, `same_result` (`:22-110`), the legacy closures of the four passes (`:123, 171, 195, 226-231`) and `transform`'s fallback and `both` check (`:247-268`) | each export calls `rebuilt::*` directly. `SOLID_COMPILER_PIPELINE` is no longer read, and the changeset says so. |
+| Rebuild adapter | `src/rebuilt.rs:4-8` imports the napi types from `solid_legacy` (from `crate::options` on lane 2 host); `try_transform` and `transform_or_reason` return a refusal (`:152-164, 309-313`); `generate mode` and `dynamic option` (`:182, 229-231`) | `transform` returns `Result<TransformResult>`. `Transformed::Unsupported` (`crates/solid_compile/src/lib.rs:343-348`) and `solid_plan::Unsupported` become a compile error or go |
+| Stats | `src/stats.rs` (215 lines; `:17` imports `solid_legacy::TransformOptions`) | deleted with the fallback it counts. `__tests__/pipeline-routing.test.js:86-129` goes with it |
+| Typecheck export | `src/typecheck.rs:50` calls `solid_legacy::project_tsrx_for_typecheck` | `solid_tsrx_typecheck::project_tsrx_for_typecheck` (§2.4) |
+| Host Rust tests | `tests/compile_program.rs`, `tests/host_independent_interface.rs`, `tests/removed_namespaces.rs`, `tests/tsrx_frontend.rs`, `tests/style_engine.rs`, `tests/tsrx_typecheck_projection.rs`, all through the re-exported `compile`/`compile_program` | unchanged if the API keeps its names. Otherwise they are rewritten against `solid_compile` |
+| Benchmarks | `benches/compile.rs:18-22` calls the host exports | no change. They measure the rebuild from the cutover on |
+
+### 2.2 Harness (`crates/solid_diff`)
+
+| Dependency | Where | Replaced by |
+| --- | --- | --- |
+| Cargo dependency with `trace` | `crates/solid_diff/Cargo.toml:10` | removed |
+| The legacy exports | `src/tasks.rs:6-9, 25-31` (`LEGACY`); on lane 2 host through `solidjs_compiler::legacy` (lane 2 `tasks.rs:6-31`) | removed. `REBUILT` loses its fallback (`src/tasks.rs:37-40`) |
+| Option types | `src/tasks.rs:436-441, 494`, `src/lib.rs:13`, `src/facts.rs:14, 660` | the host's `options.rs` types (lane 2 host already does this) |
+| Typecheck task | `src/tasks.rs:649-655` | `solid_tsrx_typecheck` |
+| `Legacy` compiler | `src/lib.rs:43-53`; `src/main.rs` `--try` (`:83`), `--dump` (`:131`), `--bench` (`:326`), `--record` (`:391`), `--against` (`:399`), the comparison (`:431`); `src/errors.rs:11, 147` | §4 |
+| Fact comparison | `src/facts.rs` (whole file; `:248-251` runs legacy under `capture_props_sites`, `capture_static_values`, `capture_classification`); `src/main.rs:147-252` (`--facts`) | deleted. What it checked becomes the rebuild's own tests (§4.3) |
+| Control tests | `tests/control.rs`: `rebuilt_directives_honor_a_custom_directive` compares with legacy (`:287-307`); `rebuilt_transform_falls_back_per_module` (`:388`), the two precheck controls (`:541, 602`) and `rebuilt_errors_match_legacy` (`:1011`) assume a fallback | the directives case becomes a snapshot. The fallback and precheck controls go with refusals. Error parity is part of the snapshot, because `error` is one of the hashed fields (`src/snapshot.rs:22-37`) |
+| Node-adapter tests | lane 2 host `tests/legacy_transform.rs` (121 lines: option defaults and error order on legacy) | ported to `rebuilt::transform`. They pin public defaults, so they stay |
+
+### 2.3 Fuzzer (`crates/solid_fuzz`)
+
+| Dependency | Where | Replaced by |
+| --- | --- | --- |
+| Differential check | `src/check.rs:8-11, 113` (`compare(&Legacy, &Rebuilt, …)`), `:186` | property checks (§4.4) |
+| Gate | `tests/short.rs` (seed 0x5eed, 2,000 iterations, `KNOWN`) | the same seed and size, on the property checks |
+
+### 2.4 TSRX
+
+| Dependency | Where | Replaced by |
+| --- | --- | --- |
+| Typecheck projection, front half | `crates/solid_legacy/src/tsrx/project.rs` (1,151 lines), `tooling.rs` (58), `run_tooling_frontend`, `project_semantic` and `project_error` (`tsrx/mod.rs:28-40, 52-65`) | moved, unchanged, into `solid_tsrx_typecheck`. They use only `solid_tsrx` (`semantic`, `tape`, `style_projection`) and `solid_tsrx_typecheck::ProjectionMap` (`project.rs:18-30`), so the move is mechanical. `solid_tsrx_typecheck` gains a `solid_tsrx` dependency; `solid_tsrx` sits in a row above it (`DESIGN.md` crate table) |
+| Lowering legacy shares | `solid_tsrx::lower::frontend`, called by legacy's `run_compiler_frontend` (`tsrx/mod.rs:42-50`); "moved from legacy, which imports it" (`crates/solid_tsrx/src/leaf.rs:4`, `lower.rs:3`) | stays. Only the comments change |
+| No-map span clearing | `solid_tsrx::spans::clear_generated_spans(program, source_map)` with `source_map: false` (`AllSpanClearer`). Only legacy calls it that way (`solid_legacy/src/compiler.rs:363-366`); the rebuild always passes `true` (`crates/solid_syntax/src/tsrx.rs:56`) | the `false` branch is deleted after `simplification.md` step 1 |
+| Frontend check before fallback | `crates/solid_syntax/src/tsrx.rs:39-45` (`check`), called only to report frontend errors before refusing without a source map (`crates/solid_compile/src/lib.rs:386-389`) | deleted with that refusal (`simplification.md` step 1) |
+| Style engine | `pub use solid_style as style` (`crates/solid_legacy/src/lib.rs:45`) | the host re-exports `solid_style` directly |
+
+### 2.5 Trace hooks
+
+| Hook | Where | Replaced by |
+| --- | --- | --- |
+| Legacy `trace` feature | `crates/solid_legacy/Cargo.toml:23-24`; `src/lib.rs:55-130` (`capture_static_values`, `capture_props_sites`, `capture_classification`, `StaticLookup`, `StaticAnswer`); `src/shared/bindings.rs:842`, `src/shared/attr_plan.rs:132, 144`, `src/shared/utils.rs:74, 100, 126, 161`, `src/ssr/props.rs:196, 206` | deleted with legacy |
+| Rebuild `trace` feature | `crates/solid_emit_ssr/Cargo.toml:11`; `src/hoist.rs:314, 1269`; enabled by `crates/solid_diff/Cargo.toml:19` | deleted, or kept for `solid-dev --dump` (`DESIGN.md` Hosts) if that tool is built. Nothing compares it any more |
+
+### 2.6 JS side
+
+| Dependency | Where | Replaced by |
+| --- | --- | --- |
+| Routing test | `__tests__/pipeline-routing.test.js` (whole file: pipelines and stats) | deleted. The modes it compiles are already covered by the fixture suites |
+| Corpus under `both` | `__tests__/corpus.test.js:8-12, 50-75` (`SOLID_CORPUS_BOTH`) | deleted. The ledger suite above it stays |
+| Examples under `both` | `scripts/examples-both.mjs` (`SOLID_COMPILER_PIPELINE`, `SOLID_COMPILER_STATS`) | renamed `scripts/examples.mjs`: build every example and report failures |
+| Docs | `corpus/README.md:30-33`; `README.md:182-239` (Rust API); `DESIGN.md:22-32` (contract item 1, "the old code stays in the tree as the oracle"), `:879-893` (Hosts routing), `:917-958` (Migration) | rewritten |
+| Inventories | `docs/legacy-dom-inventory.md`, `legacy-ssr-inventory.md`, `legacy-universal-inventory.md`, `legacy-tsrx-inventory.md`: they cite legacy paths | moved to `docs/archive/` with a one-line banner. They still explain why the rebuild does what it does |
+| `index.js`, `types.d.ts` | nothing legacy-specific | no change |
+
+### 2.7 CI (a maintainer's edit; this plan does not touch `.github`)
+
+| Step | Where | Replaced by |
+| --- | --- | --- |
+| Differential harness | `.github/workflows/main-ci.yml:58-65`: `cargo test -p solid_diff`, `cargo run -p solid_diff --release`, `-- --facts` | `cargo test -p solid_diff --release` and `cargo run -p solid_diff --release -- --against <snapshot>` (§4.1) |
+| Corpus gate | `main-ci.yml:53-56` | unchanged: the ledger is already snapshot-based |
+
+## 3. Order of removal
+
+Each step is one commit, or one short series, with its own gate.
+
+| Step | What | Gate |
+| --- | --- | --- |
+| 1 | **Make the snapshot portable.** Key outcomes by path relative to the repository (`src/snapshot.rs:53` keys by `input.path.display()`, an absolute path), and run `source-names/cwd-root` (`src/tasks.rs:481-482`) with the working directory set to `packages/compiler`. Then record `S0` with `Legacy`. | `--record` in two worktrees gives the same file; `Rebuilt --against S0` shows 0 moved (gate 1 of the cutover already says the two are equal) |
+| 2 | **Change the oracle.** `solid-diff` compares the rebuild against the snapshot by default (§4.1). A `--legacy` flag keeps the in-process comparison while refusals remain. Retire `SOLID_COMPILER_PIPELINE=both`: the first intended change makes it fail on every affected module. Remove the `both` suite from `corpus.test.js` and the `--pipeline both` default from `examples-both.mjs`. From here on, the corpus ledger is updated under the default pipeline only. Under `legacy` it will move, and that is expected: `legacy` is a rollback, not a contract. | CI runs `--against`, which passes |
+| 3 | **Clear the refusals.** Run the `simplification.md` steps that remove a refusal (steps 1-3, 6-16 and 19), port the class E and F constructs, and turn class D into source-order numbering (step 26) or port each one. Each change updates the snapshot and the ledger in its own commit. | `--coverage`: 0 fallbacks on every task; corpus and examples under `SOLID_COMPILER_STATS`: 0 fallbacks |
+| 4 | **Move the TSRX typecheck front half** into `solid_tsrx_typecheck` (§2.4) and point `src/typecheck.rs:50` at it | `tsrx-projection` task: 0 moved against the snapshot; `__tests__/tsrx-typecheck-projection.test.js` and `tests/tsrx_typecheck_projection.rs` pass |
+| 5 | **Switch the fuzzer to property checks** (§4.4) | `cargo test -p solid_fuzz`; the long seeds from `cutover.md` gate 7 find nothing |
+| 6 | **Take legacy out of the host.** Routing, `src/legacy.rs`, `src/stats.rs`, the refusal API in `src/rebuilt.rs`, the Rust API module (`src/api.rs`), the unknown-`generate` error, the JS side (§2.6) and the docs | vitest native and WASI, `pnpm run test:rust`, the runtime suites (`cutover.md` gate 13 without `both`), examples, ledger 0 moved |
+| 7 | **Delete `crates/solid_legacy`.** Remove the Cargo entries, `Legacy` and `--facts` in `solid_diff`, both `trace` features, the `source_map: false` span clearer, and the `--legacy` flag from step 2. Archive the inventories. Run `cargo update -w` and check `Cargo.lock`. Every third-party crate legacy uses is also used by a rebuilt crate: `html5ever` and `markup5ever_rcdom` (`solid_html`), `htmlize` (`solid_plan`), the oxc crates, and `tsrx_*` (`solid_tsrx`). The lock file should lose only the legacy crate. | `cargo build --workspace`, `pnpm run test:rust`, `pnpm run lint`, vitest, snapshot 0 moved, CodSpeed no regression |
+
+## 4. The harness without an oracle
+
+### 4.1 Snapshots instead of a second compiler
+
+- **Recording.** `solid-diff --record <file>` records the rebuild, not `Legacy`
+  (`src/main.rs:391`). The format stays: one line per (task, input), with an FNV-1a hash for each
+  of `code`, `map`, `css`, `css_hash`, `meta` and `error` (`src/snapshot.rs:11-37`), so a moved
+  line names the field that moved.
+- **Comparing.** `solid-diff --against <file>` runs the rebuild (`src/main.rs:397-428`). It exits 1
+  if anything moved and lists the moves per task and field. This is the default CI check.
+- **Where the snapshot lives.** The in-repo inputs are committed as
+  `crates/solid_diff/snapshot.tsv`: the Babel fixtures, the 318 probes, the pass fixtures, and
+  `packages/web/test` and `examples` (`src/inputs.rs:49-61`). The fetched corpus is third-party
+  code, and its 84 tasks are too large to commit, so CI records it on `main` as an artifact and
+  compares pull requests against it. The corpus ledger (`corpus/ledger/*.json`, 13 tasks) stays
+  the committed contract for real code.
+- **An intended output change.** As today (`DESIGN.md:22-32` item 2), one kind of change per
+  commit, applied with `--record` and `corpus.mjs run --update`. The diff of `snapshot.tsv` and
+  of the ledger shows every outcome it moved. For review, hashes are not enough. Add
+  `solid-diff --dump <task> <path>` on the rebuild (today it dumps legacy, `src/main.rs:131`), and
+  per-probe output files, `crates/solid_diff/probes/__snapshots__/<probe>.snap` (every task's
+  output for that probe, one file per probe), so a pull request shows the actual text that
+  changed for the probes. Fixture outputs are already reviewable through the expected files of
+  the vitest suites.
+
+### 4.2 Commands after removal
+
+| Command | Meaning after removal |
+| --- | --- |
+| `solid-diff` (no flags) | `--against crates/solid_diff/snapshot.tsv` |
+| `--record <file>` | records the rebuild |
+| `--against <file>` | compares the rebuild with a snapshot |
+| `--dump <task> <path>`, `--try <file>` | print the rebuild's output |
+| `--coverage` | removed (no fallback is left), or kept as a count of inputs with templates or components per task |
+| `--errors` | folded into the snapshot (the `error` field) |
+| `--bench` | removed. CodSpeed (`benches/compile.rs`) is the performance gate |
+| `--facts` | removed. §4.3 replaces it |
+
+### 4.3 What `--facts` checked, as the rebuild's own tests
+
+`--facts` proved that the fact layer answers what legacy asks. Without legacy, what remains worth
+keeping is that the layers agree with each other:
+
+- **Shapes and builders agree.** An `output shape mismatch` (`solid_plan/src/order.rs:269, 1073,
+  1158`) and `debug_assert_eq!(splicer.spliced, plans.roots.len())`
+  (`crates/solid_passes/src/jsx/ssr.rs:139`) already fire in debug builds. Run the snapshot inputs
+  in a debug build in CI once per day. This goes away with `simplification.md` step 26.
+- **Spans do not matter.** `crates/solid_compile/tests/spans.rs` compiles with every span
+  cleared, and the code must not change. It stays.
+- **Static values and classification.** Golden tests in `solid_semantic` on the probes, recorded
+  once from the last `--facts` run, until `simplification.md` step 23 changes the static-value
+  rule on purpose.
+
+### 4.4 The fuzzer without an oracle
+
+Each generated or mutated input (`crates/solid_fuzz/src/generate.rs`) is checked for properties
+that need no second compiler:
+
+1. No panic in any task.
+2. The output parses as a module with oxc, and the parse is lossless: printing it again gives the
+   same code.
+3. Determinism. The same input gives the same output twice, and with 1 and N threads.
+4. Span independence. The input compiled with every span cleared gives the same code (as
+   `tests/spans.rs` does, on fuzzed inputs).
+5. No refusal and no internal-invariant error (`cutover.md` §6.7).
+6. For DOM output, every template string round-trips through `solid_html::validate`, and the
+   output names every `_el$`/`_tmpl$` it reads (the class of bug behind
+   `DOM marker never declared` and issue 07).
+
+A differential run against the last legacy-backed npm release is possible through Node, but it
+gets worse with every intended change, because each change is one more normalization to apply
+before comparing. It is useful only right after removal and is not worth maintaining.
