@@ -152,6 +152,15 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
         running.push(children);
     }
     flush(&mut running, &mut objects);
+    // No props: one empty object, a site like any other (it has nothing to hoist).
+    let empty = objects.is_empty();
+    if empty {
+        objects.push(Expression::new_object_expression(
+            span,
+            ArenaVec::new_in(ast),
+            ast,
+        ));
+    }
     if let Some(props) = cx.props.as_deref_mut() {
         let call_refs = call_refs
             .into_iter()
@@ -159,10 +168,8 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
             .collect();
         props.site(span, cx.root, call_refs, getters, &objects);
     }
-    let props = if !layout.merge && objects.len() == 1 {
+    let props = if empty || (!layout.merge && objects.len() == 1) {
         objects.pop().expect("one object")
-    } else if objects.is_empty() {
-        Expression::new_object_expression(span, ArenaVec::new_in(ast), ast)
     } else {
         call_named(ast, span, "_$mergeProps", objects)
     };
