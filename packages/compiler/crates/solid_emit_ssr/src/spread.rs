@@ -324,7 +324,9 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
                     )));
                 }
                 PlanNode::Foreign(_) => {
-                    return Err(Unsupported::new(element.span, "SSR foreign element").into());
+                    return Err(
+                        Unsupported::internal(element.span, "foreign child of an element").into(),
+                    );
                 }
             }
         }

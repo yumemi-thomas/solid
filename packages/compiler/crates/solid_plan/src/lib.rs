@@ -70,17 +70,51 @@ impl PlanOptions<'_> {
     }
 }
 
-/// Why a module is outside what the rebuild handles: the first construct met that it does not
-/// implement yet. The caller compiles the module some other way.
+/// The code of an internal compile error: an invariant of the rebuild broke, on input no valid
+/// module reaches. Public surface.
+pub const INTERNAL: &str = "solid/internal";
+
+/// Why the rebuild stops on a module: the first construct met that it does not implement yet
+/// (the caller compiles the module some other way), or a broken invariant ([`Self::internal`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unsupported {
     pub span: Span,
     pub reason: &'static str,
+    /// An invariant broke: reported as an internal compile error, never compiled another way.
+    pub internal: bool,
 }
 
 impl Unsupported {
     pub fn new(span: Span, reason: &'static str) -> Self {
-        Self { span, reason }
+        Self {
+            span,
+            reason,
+            internal: false,
+        }
+    }
+
+    /// An invariant that no valid input breaks, named by `invariant`.
+    pub fn internal(span: Span, invariant: &'static str) -> Self {
+        Self {
+            span,
+            reason: invariant,
+            internal: true,
+        }
+    }
+
+    /// The internal compile error ([`INTERNAL`]), for a broken invariant.
+    pub fn internal_error(&self) -> Option<solid_kernel::Diagnostic> {
+        self.internal.then(|| {
+            solid_kernel::Diagnostic::error(
+                INTERNAL,
+                self.span,
+                format!(
+                    "Internal compiler error ({}). Please report this module at \
+                     https://github.com/solidjs/solid/issues",
+                    self.reason
+                ),
+            )
+        })
     }
 }
 
@@ -210,7 +244,12 @@ pub struct Element {
     /// merging) is the emitter's.
     pub attrs: Vec<AttrSlot>,
     pub spread: Option<Spread>,
+    /// Values that fold to the empty string are not children: they render nothing.
     pub children: Vec<PlanNode>,
+    /// Where the last value that folds to the empty string was written: the number of
+    /// `children` before it. Babel's `findLastElement` still counts it as content that ends
+    /// the template, so no child before it is the last one.
+    pub empty_value_at: Option<usize>,
     pub children_source: ChildrenSource,
     pub flags: ElementFlags,
     /// The first `xmlns` attribute's string value, which decides the namespace a root is

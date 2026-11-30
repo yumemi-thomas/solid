@@ -141,9 +141,9 @@ impl Builder<'_, '_> {
                 match self.shadowing.get(identifier.node_id()) {
                     Some(Shadowing::Shadowed) => Ok(Callee::Identifier(name.to_owned())),
                     Some(Shadowing::Unshadowed) => Ok(Callee::BuiltIn(name.to_owned())),
-                    Some(Shadowing::Unknown) | None => Err(Unsupported::new(
+                    None => Err(Unsupported::internal(
                         identifier.span,
-                        "built-in the transform may see as shadowed",
+                        "built-in tag not analyzed",
                     )),
                 }
             }
@@ -204,10 +204,7 @@ impl Builder<'_, '_> {
             // protocol drops it).
             None => Some(PropEntry::Bare { name, span }),
             Some(JSXAttributeValue::StringLiteral(literal)) => {
-                let text = literal
-                    .value
-                    .as_str()
-                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                let text = crate::build::jsx_string(literal)?;
                 Some(PropEntry::Text {
                     name,
                     span,
@@ -217,7 +214,10 @@ impl Builder<'_, '_> {
             }
             Some(JSXAttributeValue::ExpressionContainer(container)) => {
                 let Some(expression) = container.expression.as_expression() else {
-                    return Err(Unsupported::new(container.span, "empty component prop"));
+                    return Err(Unsupported::internal(
+                        container.span,
+                        "empty attribute container",
+                    ));
                 };
                 if is_ref {
                     let mut entry = self.component_ref(expression, span)?;
@@ -253,7 +253,10 @@ impl Builder<'_, '_> {
             }
             Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
                 // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
-                return Err(Unsupported::new(span, "JSX attribute value not normalized"));
+                return Err(Unsupported::internal(
+                    span,
+                    "JSX attribute value not normalized",
+                ));
             }
         })
     }
@@ -355,7 +358,7 @@ impl Builder<'_, '_> {
                         )));
                     }
                     Some(_) => {
-                        return Err(Unsupported::new(
+                        return Err(Unsupported::internal(
                             element.span,
                             "Show in an unexpected position",
                         ));
@@ -364,12 +367,6 @@ impl Builder<'_, '_> {
                 },
                 JSXChild::Fragment(source) => {
                     let fragment = self.fragment(source, in_dom)?;
-                    if splits_a_written_call(&fragment) && writes_an_arrow_call(source) {
-                        return Err(Unsupported::new(
-                            fragment.span,
-                            "fragment of a called arrow",
-                        ));
-                    }
                     planned.push(ComponentChild::Node(PlanNode::Fragment(fragment)));
                 }
                 JSXChild::Spread(spread) => {
@@ -506,35 +503,4 @@ pub(crate) fn is_zero_arg_arrow_call(expression: &Expression<'_>) -> bool {
         && !call.optional
         && matches!(&call.callee, Expression::ArrowFunctionExpression(arrow)
             if arrow.params.items.is_empty() && arrow.params.rest.is_none() && !arrow.r#async)
-}
-
-/// Whether a fragment's one significant child is a written zero-argument arrow call (through
-/// nested fragments): legacy splits it as if it had built that call.
-fn writes_an_arrow_call(fragment: &JSXFragment<'_>) -> bool {
-    let mut significant = fragment.children.iter().filter(|child| match child {
-        JSXChild::Text(text) => !trim_jsx_text(&text.value).is_empty(),
-        JSXChild::ExpressionContainer(container) => {
-            !matches!(container.expression, JSXExpression::EmptyExpression(_))
-        }
-        JSXChild::Element(_) | JSXChild::Fragment(_) | JSXChild::Spread(_) => true,
-    });
-    match (significant.next(), significant.next()) {
-        (Some(JSXChild::ExpressionContainer(container)), None) => container
-            .expression
-            .as_expression()
-            .is_some_and(is_zero_arg_arrow_call),
-        (Some(JSXChild::Fragment(inner)), None) => writes_an_arrow_call(inner),
-        _ => false,
-    }
-}
-
-/// Whether a component's fragment child lowers to one value written as it is. Legacy splits a
-/// fragment child that is a zero-argument arrow call into its setup and value, assuming it built
-/// that call; a source call of that shape would be split too, which is not reproduced.
-fn splits_a_written_call(fragment: &Fragment) -> bool {
-    match fragment.children.as_slice() {
-        [FragmentChild::Node(PlanNode::Fragment(inner))] => splits_a_written_call(inner),
-        [FragmentChild::Expression { hole: None, .. }] => true,
-        _ => false,
-    }
 }

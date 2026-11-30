@@ -245,11 +245,16 @@ fn children<'a>(
     let value = match plan.children.as_slice() {
         [] => return None,
         [ComponentChild::Node(_)] => {
-            // An element, component or fragment is the body of a getter, a ref's setup split
-            // out of the arrow it is called in.
-            let value = node(cx, nodes.next().expect("a layout for every node child"));
+            // An element, component or fragment is the body of a getter, a component's ref
+            // setup split out of the arrow it is called in (a call written in the source stays).
+            let layout = nodes.next().expect("a layout for every node child");
+            let value = node(cx, layout);
             let value_span = value.span();
-            let (mut statements, value) = split_called_arrow(value);
+            let (mut statements, value) = if builds_a_call(layout) {
+                split_called_arrow(value)
+            } else {
+                (Vec::new(), value)
+            };
             statements.push(Statement::new_return_statement(
                 value_span,
                 Some(value),
@@ -262,7 +267,11 @@ fn children<'a>(
                 statements,
             ));
         }
-        [only] => child_value(cx, only, wrap),
+        // One child's getter returns it as written: behind `memo` when Babel wraps it (the getter
+        // takes the memo's body), else behind a thunk the getter takes the body of. Without the
+        // memo helper the bare value would be the getter's, which takes the body of any call
+        // whose first argument is a function.
+        [only] => child_value(cx, only, wrap && cx.memo.is_some()),
         children => {
             let mut elements = ArenaVec::with_capacity_in(children.len(), ast);
             for child in children {
@@ -377,6 +386,19 @@ fn getter_statements<'a>(
             .map(|body| body.unbox().statements.into_iter().collect())
             .unwrap_or_default(),
         other => vec![Statement::new_return_statement(span, Some(other), ast)],
+    }
+}
+
+/// Whether a node's value is a call this layout builds: a component's (through fragments of one
+/// node child, whose value is their child's).
+fn builds_a_call(layout: &NodeLayout<'_>) -> bool {
+    match layout {
+        NodeLayout::Component(_) => true,
+        NodeLayout::Fragment(fragment) => {
+            matches!(fragment.plan.children.as_slice(), [FragmentChild::Node(_)])
+                && builds_a_call(&fragment.children[0])
+        }
+        NodeLayout::Template(_) | NodeLayout::Spread(_) => false,
     }
 }
 

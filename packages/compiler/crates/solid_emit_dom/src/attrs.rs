@@ -991,7 +991,7 @@ fn textarea_content(element: &Element, value: &PlannedAttribute<'_>) -> Result<S
         | PlanValue::Object { .. }
         | PlanValue::Part { .. }
         | PlanValue::NoInline(_) => {
-            return Err(Unsupported::new(element.span, "textarea value").into());
+            return Err(Unsupported::internal(element.span, "textarea value not folded").into());
         }
     })
 }
@@ -1196,7 +1196,7 @@ fn split_class_array(plans: &mut Vec<PlannedAttribute<'_>>) {
 
 /// The first class object whose keys are all static (string keys without spaces or colons)
 /// splits per property: a confident truthy value becomes a static class, a falsy one goes, the
-/// rest become `class:name` toggles.
+/// rest become `class:name` toggles. A key with no text (a BigInt) leaves the object whole.
 fn split_class_list(plans: &mut Vec<PlannedAttribute<'_>>) {
     let Some(index) = plans.iter().position(|plan| {
         plan.key == "class"
@@ -1204,7 +1204,7 @@ fn split_class_list(plans: &mut Vec<PlannedAttribute<'_>>) {
                 if kept(object, keep).all(|i| match &object.properties[i as usize].key {
                     ObjectKey::Spread | ObjectKey::Computed { .. } => false,
                     ObjectKey::Static { name, quoted: true } => !name.contains(' ') && !name.contains(':'),
-                    ObjectKey::Unnamed { quoted } => !quoted,
+                    ObjectKey::Unnamed { .. } => false,
                     ObjectKey::Static { quoted: false, .. } => true,
                 }))
     }) else {
@@ -1281,7 +1281,7 @@ fn combine_class_attributes(
             | PlanValue::Object { .. }
             | PlanValue::Part { .. }
             | PlanValue::NoInline(_) => {
-                return Err(Unsupported::new(span, "dynamic class combination").into());
+                return Err(Unsupported::internal(span, "dynamic class combination").into());
             }
         }
         if position + 1 < classes.len() {

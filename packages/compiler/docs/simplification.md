@@ -42,11 +42,11 @@ suites, and the step says so.
 | 8 | A claimed DOM marker handed to the next node | low | `DOM marker never declared` | done, batch 2 (e9eea3e47) |
 | 9 | A nested SSR ref dropped | low | `SSR nested ref dropped` | done, batch 2 (87c01e66e) |
 | 10 | `hoistProps` reading the module's `Array`/`undefined` | low | 2 hoisting reasons | done, batch 2 (f6a25cc32) |
-| 11 | Built-in shadowing: type-only imports, enums, namespaces | low | `built-in the transform may see as shadowed` | open |
+| 11 | Built-in shadowing: type-only imports, enums, namespaces | low | `built-in the transform may see as shadowed` | done, batch 6 (6817012ce): scoping's answer, `Shadowing::Unknown` gone |
 | 12 | `<option>` with several values | low | `option with several values` | done, batch 4 (c578ea91e): the last wins, `<select>` too |
 | 13 | Module declarations outside the module top | low | `module declaration outside the module top` | done, batch 4 (067da7467): `solid/module-declaration-position` |
 | 14 | Optional member refs | low | `optional member ref` | done, batch 4: refusal deleted (a4615b403, unreachable); follow-up A (5ba25a718): `solid/ref-optional-target` for the component refs Babel drops, `ident?.prop` keeps its guarded assignment |
-| 15 | SSR one dynamic child without a memo helper | low | `SSR one child without a memo` | open |
+| 15 | SSR one dynamic child without a memo helper | low | `SSR one child without a memo` | done, batch 6 (3105ab5b2): the getter returns the child as written |
 | 16 | SSR statement temps taken by a later function (issue 08) | medium-low | 2 SSR setup reasons | done, batch 1 (ce3b8bf44) |
 | 17 | Universal names a `_ref$` for a ref it drops | low | | open |
 | 18 | `_$name2` for the universal renderer's helpers in dynamic mode | low | | done, batch 1 (6b54c62f7): fixed name rule |
@@ -57,7 +57,7 @@ suites, and the step says so.
 | 23 | Static values by walk timing and mode | medium | `binding the transform may not see` | refusal cleared, batch 4 (45b963682): scoping answers the three unmodeled shapes; the global rule stays open |
 | 24 | Refresh signatures hashed from a Babel-compatible printer | medium | | open |
 | 25 | Babel's `filterChildren` count of whitespace text | high (hydration) | | open |
-| 26 | Numbering and template order in legacy's lowering order, and `shape.rs` mirroring `build.rs` | high (volume) | class D (`cutover.md` §6.4) | open: batch 5; 4 class D reasons (6 probes) and `fragment inside a condition branch` still refused (batch 4, Not in this batch) |
+| 26 | Numbering and template order in legacy's lowering order, and `shape.rs` mirroring `build.rs` | high (volume) | class D (`cutover.md` §6.4) | open: batch 5; 4 class D reasons (6 probes) and `fragment inside a condition branch` are the only refusals left (batch 6, Coverage at the end) |
 | 27 | SSR props-builder duplication | perf only | | done, batch 3 (7618e44a6): the leaf builders, in `solid_props`; the layout walks stay per emitter |
 | 28 | TSRX scanned, projected and parsed twice | low (error text) | | blocked: needs an API in the pinned `tsrx-org/oxc` engine (batch 3) |
 
@@ -68,7 +68,10 @@ the printer's operand parentheses, and DOM child order after a value folded thro
 Batch 4 (`simplification-batch-4.md`) landed steps 12, 13 and 19, deleted step 14's
 unreachable refusal, and cleared the refusals of `cutover.md` §6 outside class D: options,
 objects, `&&` copies, JSX in refs and attribute values, textareas, the SSR `children` object
-and the `<Show>` callbacks. Its two follow-ups (the user's decisions) made the component refs
+and the `<Show>` callbacks. Batch 6 (`simplification-batch-6.md`) landed steps 11 and 15, made a
+value that folds to the empty string no child (batch 3's follow-up), and cleared every refusal
+reason no input reached: each compiles, or is a compile error (broken invariants are the new
+`solid/internal`). Only batch 5's reasons are left. Its two follow-ups (the user's decisions) made the component refs
 Babel drops a compile error, and kept the assignment of a ref target holding JSX.
 
 ## Steps
