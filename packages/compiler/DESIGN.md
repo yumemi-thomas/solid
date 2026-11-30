@@ -332,8 +332,8 @@ answers `Unknown`. `solid_compile` asks for the DOM's timing (`CollectAt::Statem
 SSR's (`StatementStart`), so plans differ per mode: parse and classification could be shared by
 a client and a server compile of one file, static values and plans cannot. `solid-diff --facts`
 checks the fact against every static value legacy reads at a source identifier inside JSX in the
-DOM and SSR modes (recorded behind legacy's `trace` feature): 0 disagreements; the reads the
-fact answers `Unknown` are refusals.
+DOM and SSR modes (recorded behind legacy's `trace` feature): 0 disagreements; a read the fact
+answers `Unknown` (an identifier with no reference) is the internal compile error `solid/internal`.
 
 **Object attribute values** (as built) are planned property by property (`ObjectValue`: each
 key as the splitters read it, the value's compile-time evaluation, the literal Babel folds it
@@ -412,8 +412,9 @@ boxed in `<!--$-->`/`<!--/-->`, a component child's too, never a nested element;
 hole whose value can render nodes (`Insert::renders_nodes`) and is dynamic or a function as
 Babel's `isFunctionShaped` reads it (`Insert::function`, wrappers looked through) is
 `_$scope(...)` around its escaped value. `$ServerOnly` is dropped as without hydration. The
-hydratable-only forms of the constructs still refused (`textContent || " "`, `ssrElement`'s flag
-and children thunk) come with them.
+hydratable-only forms of the constructs still refused (`ssrElement`'s flag and children thunk)
+come with them. A hydratable `textContent` is `value || " "` whole: a condition inside it is not
+lowered on its own (Babel lowers an `&&` there; on the server the memo buys nothing).
 
 ## Emitters
 
@@ -550,7 +551,8 @@ A textarea's default value (its `defaultValue`, else its `value`, not `null`) re
 children (Babel's `transformSpecialCaseAttributes` replacement, which the SSR special case
 returns): a string as the JSX text Babel makes of it (escaped, then trimmed as JSX text), a value
 known at compile time as static text (escaped unless raw), any other a hole that never takes
-`_$scope`. Its children are dropped with the roots in them; a bare or boolean value is refused.
+`_$scope`. Its children are dropped with the roots in them; a bare or boolean value is empty
+content, and a boolean child property writes no content.
 Legacy reads the replacement for the content and the markers (one child, never boxed) and the
 authored children for `has_children`, which the replacement makes true anyway; nothing else reads
 either, so no plan flag is involved.
@@ -671,9 +673,11 @@ statement holds. (Legacy's walk lets the first function body it enters before th
 done take them, declaring them where the root cannot read them: issue 08. The rebuild refused
 those modules until `simplification.md` step 16.) A root wrapped in its own `this` capture arrow
 at module level keeps its temps inside that arrow, where the capture is declared.
-Also refused: one dynamic component child wrapped without a memo helper, whose getter takes the
-body of any call with a function first argument; a `children` object literal
-(`ChildrenAttribute::object`, whose confident values legacy folds in place). A hydratable
+One dynamic component child wrapped without a memo helper is a thunk, which the getter takes the
+body of, so the getter returns it as written (legacy's getter took the body of any call with a
+function first argument: `simplification.md` step 15). Only a component's ref setup, a call the
+transform builds, is split out of its arrow into a getter; a written zero-argument arrow call is
+returned as it is. A hydratable
 `textContent` known to be `null` or `undefined` (`Write::nullish`) is the space Babel evaluates
 `value || " "` to. A lowered `<Show>` that is a root of its own is its wrapper fragment to the
 escaper (escaped), only one that is not stands for its consequent. A group member's arrow is
@@ -752,7 +756,7 @@ expression that stays an attribute (beside JSX children, or on a void element) c
 `detectExpressions`; the taken names leave out what lowering `<Show>` removes (a lowered callback's
 parameter and its `u()` reads); a lowered `<Show>`'s `when` identifiers get static values. In
 universal output: a condition's test holding an element is decided as lowered (the element is a
-call, so reactive; a fragment there is refused), and a root lowered inline, met again by the
+call, so reactive; a fragment there as reactive as the value it lowers to), and a root lowered inline, met again by the
 transform walk of a generated function around it, has its output walked by that walk too (legacy's
 walk goes through the lowered code and processes the getters in it), before what follows. Legacy's
 `detectExpressions` reads a `children` expression attribute promoted to the element's child as an
@@ -805,8 +809,9 @@ helper, `PlanOptions::memo_wrapper`; a child holding JSX,
 left raw for the deferred walk, is its source with tags when static, the `memo` call when dynamic).
 A fragment deeper in a branch, under a condition, a logical expression, an array or a sequence,
 is its value read with no marker (its one child's marker included), beside the branch's tagless
-reads and any element in it; under anything else, and a dynamic fragment child holding JSX without
-a memo helper, it is refused. A `children` attribute is never a universal prop: without a spread the last one, and with
+reads and any element in it; under anything else it is refused (batch 5). Without a memo helper,
+a dynamic fragment child holding JSX is a thunk, and a zero-argument call's callee is read as it
+is. A `children` attribute is never a universal prop: without a spread the last one, and with
 one the last static one before the first spread, is the element's only child when it has no JSX
 children (no `textContent` reset, no void-element rule, strings decoded), and a spread's
 `hasChildren` reads the JSX children only.
@@ -920,7 +925,8 @@ frontend and projection, then `solid_tsrx_typecheck`, and converts the offsets t
 Every export defaults to the rebuild (the cutover, `docs/cutover.md`). For `transform`,
 `SOLID_COMPILER_PIPELINE` unset or `new` compiles every `dom`, `ssr` (hydratable or not),
 `universal` or `dynamic` (not dev without hydration) module the rebuild implements on the
-rebuild and the rest (refusals) on legacy; `legacy` compiles every module on legacy (the
+rebuild and the rest (refusals) on legacy (a broken invariant is the internal compile error
+`solid/internal`, never a fallback); `legacy` compiles every module on legacy (the
 rollback switch); `both` does what `new` does and fails when a module the rebuild compiles
 differs from legacy in code, map, `css` or `cssHash`. With `SOLID_COMPILER_STATS` also
 set, the host counts per generate mode how many `transform` calls the rebuild compiled and how
