@@ -821,9 +821,10 @@ grow).
 
 Legacy reports the last error it records, and it records some and goes on: its universal
 transform after a root lowered inline failed (laying out the parent, whose own error replaces
-it, with its walk inert), its DOM and universal transforms after a declaration's bare root
-failed (lowering the later bare ones), its DOM transform after a class property's root failed
-(lowering every later property root). `RootLowering::recorded` and
+it, with its walk inert), its DOM and universal transforms after a root in a declaration
+failed (bare, under a TypeScript wrapper or inside an initializer; lowering the later bare
+ones), its DOM transform after a class property's root failed (lowering every later property
+root). `RootLowering::recorded` and
 `State::lower_after_error` replay those; elsewhere the first error stops the walk, as there.
 
 ## Passes

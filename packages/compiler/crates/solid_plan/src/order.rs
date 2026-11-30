@@ -1285,7 +1285,21 @@ impl<'p, L: Lower> State<'p, L> {
                             list.push(Item::Setup(jsx));
                         }
                     }
-                    None => self.walk_expression(lower, init, false),
+                    None => {
+                        self.walk_expression(lower, init, false);
+                        // A root in any other initializer fails the same way.
+                        if self.error.is_some() {
+                            if self.mode != Mode::Ssr {
+                                let rest = declaration.declarations[index + 1..]
+                                    .iter()
+                                    .filter_map(|declarator| declarator.init.as_ref())
+                                    .filter_map(Jsx::of)
+                                    .map(|jsx| (jsx, Placement::Hoisted));
+                                self.lower_after_error(lower, rest);
+                            }
+                            return;
+                        }
+                    }
                 }
             }
             self.deferred_statement(lower, statement, first);
