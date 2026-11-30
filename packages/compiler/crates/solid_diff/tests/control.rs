@@ -43,7 +43,11 @@ fn inputs() -> Vec<Input> {
 /// rebuild instead (`docs/legacy-removal.md` §4.1).
 fn intended_change(task: &Task, input: &Input) -> bool {
     // Step 1: legacy zeroes every TSRX span without a source map; the rebuild keeps them.
-    input.kind == InputKind::Tsrx && !task.name.contains("source-map")
+    let tsrx_spans = input.kind == InputKind::Tsrx && !task.name.contains("source-map");
+    // Step 2: legacy keys built-in shadowing by span start, and generated TSRX tags share 0.
+    let tsrx_shadowing =
+        input.kind == InputKind::Tsrx && input.filename.starts_with("tsrx-shadow-");
+    tsrx_spans || tsrx_shadowing
 }
 
 fn differences(mutant: Mutant) -> Vec<(String, &'static str)> {
@@ -1123,8 +1127,8 @@ fn rebuilt_errors_match_legacy() {
 
 /// The `.tsrx` probes are TSRX inputs: they get `tsrx-projection` and neither `refresh` nor
 /// `source-names`; with or without a source map the rebuilt `transform` compiles them (slices
-/// S3 to S6, and simplification step 1) but for legacy's span-keyed collisions, reporting the
-/// error of every one the TSRX frontend rejects; and legacy's outcome on each is
+/// S3 to S6, and simplification steps 1 and 2), reporting the error of every one the TSRX
+/// frontend rejects; and legacy's outcome on each is
 /// either an error or a stylesheet (empty without a `<style>`), so the harness compares `css`
 /// and `css_hash` for TSRX.
 #[test]
@@ -1157,11 +1161,6 @@ fn tsrx_probes_are_tsrx_and_covered() {
             ) {
                 match rebuild_coverage(task, probe) {
                     Some(Coverage::Templates) => compiled += 1,
-                    Some(Coverage::Fallback(reason)) => assert_eq!(
-                        reason, "TSRX built-in shadowed at offset 0",
-                        "{} on {}",
-                        task.name, probe.filename
-                    ),
                     // The frontend's error, which legacy reports too.
                     Some(Coverage::NoTemplates) if legacy.error.is_some() => reported += 1,
                     // The `requireImportSource` skip.

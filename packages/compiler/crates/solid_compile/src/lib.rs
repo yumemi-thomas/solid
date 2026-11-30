@@ -379,20 +379,9 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
 /// `sourceMap`.
 #[cfg(feature = "tsrx")]
 fn transform_tsrx(source: &str, options: &TransformOptions<'_>) -> Result<Transformed, Diagnostic> {
-    let unsupported = |reason| {
-        Ok(Transformed::Unsupported(Unsupported::new(
-            Default::default(),
-            reason,
-        )))
-    };
     let allocator = Allocator::default();
     let lowered = solid_syntax::tsrx::lower(&allocator, source, options.filename)?;
     let module = lowered.module;
-    // Legacy keys built-in shadowing by span start (see `shares_shadowed_start`).
-    let built_ins: Vec<&str> = options.built_ins.iter().map(String::as_str).collect();
-    if solid_syntax::tsrx::shares_shadowed_start(&module, &built_ins) {
-        return unsupported("TSRX built-in shadowed at offset 0");
-    }
     // TSRX reports its stylesheet, empty without a `<style>`, on every output (the
     // `requireImportSource` skip included).
     Ok(match transform_module(&allocator, module, options)? {

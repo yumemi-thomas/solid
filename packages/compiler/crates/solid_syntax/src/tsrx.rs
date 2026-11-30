@@ -10,10 +10,7 @@
 //! `solid_tsrx::lower`. The tree is the same with or without a source map.
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{BindingIdentifier, JSXElementName, JSXOpeningElement};
-use oxc_ast_visit::{Visit, walk};
 use oxc_span::{SourceType, Span};
-use rustc_hash::FxHashSet;
 use solid_kernel::Diagnostic;
 use solid_tsrx::{FrontendError, spans::clear_generated_spans};
 
@@ -58,56 +55,10 @@ pub fn lower<'a>(
     })
 }
 
-/// Whether legacy would take a built-in tag at offset 0 for a shadowed one: it keys shadowing
-/// by span start, and every generated tag with an empty span sits at 0, so one shadowed tag
-/// there shadows them all. Answered conservatively: some built-in tag sits at 0 and the module
-/// declares a binding of that name anywhere.
-pub fn shares_shadowed_start(module: &Module<'_>, built_ins: &[&str]) -> bool {
-    let mut scan = Scan {
-        built_ins,
-        tags: FxHashSet::default(),
-        bindings: FxHashSet::default(),
-    };
-    scan.visit_program(&module.program);
-    scan.tags.iter().any(|tag| scan.bindings.contains(tag))
-}
-
-struct Scan<'s> {
-    built_ins: &'s [&'s str],
-    tags: FxHashSet<String>,
-    bindings: FxHashSet<String>,
-}
-
-impl<'a> Visit<'a> for Scan<'_> {
-    fn visit_jsx_opening_element(&mut self, element: &JSXOpeningElement<'a>) {
-        let name = match &element.name {
-            JSXElementName::Identifier(identifier) => {
-                Some((identifier.name.as_str(), identifier.span))
-            }
-            JSXElementName::IdentifierReference(identifier) => {
-                Some((identifier.name.as_str(), identifier.span))
-            }
-            _ => None,
-        };
-        if let Some((name, span)) = name
-            && span.start == 0
-            && self.built_ins.contains(&name)
-        {
-            self.tags.insert(name.to_owned());
-        }
-        walk::walk_jsx_opening_element(self, element);
-    }
-
-    fn visit_binding_identifier(&mut self, identifier: &BindingIdentifier<'a>) {
-        if self.built_ins.contains(&identifier.name.as_str()) {
-            self.bindings.insert(identifier.name.as_str().to_owned());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use oxc_ast::ast::{IdentifierReference, JSXElement};
+    use oxc_ast_visit::{Visit, walk};
 
     use super::*;
 
@@ -147,7 +98,6 @@ mod tests {
         assert!(find.0.contains(&("Show".into(), Span::default())));
         assert!(find.0.contains(&("ready".into(), at("@if (ready", 5))));
         assert!(find.0.contains(&("p".into(), at("<p>yes</p>", 0))));
-        assert!(!shares_shadowed_start(&module, &["Show"]));
     }
 
     #[test]
@@ -158,15 +108,5 @@ mod tests {
         let hash = css_hash.expect("a scope class");
         assert!(hash.starts_with("tsrx-"), "{hash}");
         assert!(css.contains(&format!(".a.{hash}")), "{css}");
-    }
-
-    #[test]
-    fn a_binding_named_like_a_generated_tag_is_refused() {
-        let source =
-            "import { Show } from './mine';\nexport const V = ({ a }) => @if (a) { <p>a</p> };";
-        let allocator = Allocator::default();
-        let module = lowered(&allocator, source).module;
-        assert!(shares_shadowed_start(&module, &["Show", "For"]));
-        assert!(!shares_shadowed_start(&module, &["For"]));
     }
 }
