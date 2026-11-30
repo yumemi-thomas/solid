@@ -382,17 +382,12 @@ pub(crate) fn append<'p>(
             marked,
             object,
             template,
-            function_body,
-            jsx,
             ..
         }) => {
             let PlanExpr::Source(value) = value else {
                 unreachable!("an attribute value is written");
             };
             let dynamic = *dynamic_with_tags && !marked;
-            // A function written in place, or a root lowered in place (whose output the walk
-            // enters).
-            lowering.inline_function |= (*function_body || *jsx) && !dynamic;
             // A link attribute's value is evaluated once into a temp the link hole reads.
             let link = match links {
                 Some(links) if link => {

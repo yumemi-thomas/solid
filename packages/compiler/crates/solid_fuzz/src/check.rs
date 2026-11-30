@@ -111,7 +111,7 @@ pub fn input(seed: u64, index: u64, mode: Mode, seeds: &[Input]) -> Input {
 /// The differences on one input, or the panic message if a compiler panicked.
 pub fn check(input: &Input, tasks: &[Task]) -> Result<Vec<Difference>, String> {
     catch_unwind(AssertUnwindSafe(|| {
-        compare(&Legacy, &Rebuilt, std::slice::from_ref(input), tasks, 1).differences
+        unintended(compare(&Legacy, &Rebuilt, std::slice::from_ref(input), tasks, 1).differences)
     }))
     .map_err(|payload| {
         payload
@@ -120,6 +120,63 @@ pub fn check(input: &Input, tasks: &[Task]) -> Result<Vec<Difference>, String> {
             .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
             .unwrap_or_else(|| "a panic".to_owned())
     })
+}
+
+/// The differences the intended output changes of `docs/simplification.md` do not explain,
+/// until the check compares properties instead of legacy (`docs/legacy-removal.md` §4.4). The
+/// ones too common for `KNOWN`:
+///
+/// - Step 18: in dynamic mode, the universal renderer's helpers the DOM has no helper of that
+///   name for are `_$createElement`, not `_$createElement2` (and the map follows the code).
+fn unintended(differences: Vec<Difference>) -> Vec<Difference> {
+    let renamed = |difference: &Difference| {
+        difference.task.starts_with("jsx/dynamic")
+            && difference.field == "code"
+            && unsuffixed(&difference.expected) == difference.actual
+    };
+    let explained: Vec<String> = differences
+        .iter()
+        .filter(|difference| renamed(difference))
+        .map(|difference| difference.task.clone())
+        .collect();
+    differences
+        .into_iter()
+        .filter(|difference| {
+            !(renamed(difference)
+                || difference.field == "map" && explained.contains(&difference.task))
+        })
+        .collect()
+}
+
+/// Legacy's dynamic-mode code with `_$createElement2`, `_$createTextNode2`, `_$insertNode2` and
+/// `_$setProp2` written without the suffix.
+fn unsuffixed(code: &str) -> String {
+    const NAMES: [&str; 4] = [
+        "_$createElement2",
+        "_$createTextNode2",
+        "_$insertNode2",
+        "_$setProp2",
+    ];
+    let mut out = String::with_capacity(code.len());
+    let mut rest = code;
+    'scan: while !rest.is_empty() {
+        for name in NAMES {
+            if let Some(after) = rest.strip_prefix(name)
+                && !after
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c == '_' || c == '$' || c.is_alphanumeric())
+            {
+                out.push_str(&name[..name.len() - 1]);
+                rest = after;
+                continue 'scan;
+            }
+        }
+        let c = rest.chars().next().expect("not empty");
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
 }
 
 pub struct Finding {
