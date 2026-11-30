@@ -68,7 +68,10 @@ impl Builder<'_, '_> {
         let dynamics = dynamics(self.jsx, element, lowering).ok_or_else(unclassified)?;
         // A static marker before the element would mark the ternary too.
         if self.jsx.get(element.node_id()).is_some_and(|d| d.marked) {
-            return Err(Unsupported::new(span, "static marker on a Show"));
+            return Err(Unsupported::internal(
+                span,
+                "static marker on a lowered Show",
+            ));
         }
         Ok((
             ShowTernary {

@@ -187,11 +187,14 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             "ssr-child-property-forms.tsx",
         ]
         .contains(&input.filename.as_str());
-    // Batch 6, step 2: a class object with a key that has no text is written whole, and a
-    // written arrow call is not split out of a getter (legacy dropped the key, and split the
-    // call).
+    // Batch 6, step 2: a class object with a key that has no text is written whole, scoping
+    // decides built-in shadowing (step 11), a marked `<Show>` keeps the component, and a
+    // written arrow call is not split out of a getter (legacy dropped the key, registered
+    // type-only imports, lowered the marked `<Show>`, and split the call).
     let kept_as_written = [
         "dom-attrs-object-key-without-text.tsx",
+        "dom-builtin-type-shadow.tsx",
+        "dom-show-marked-element.tsx",
         "ssr-component-fragment-arrow-call.tsx",
     ]
     .contains(&input.filename.as_str());

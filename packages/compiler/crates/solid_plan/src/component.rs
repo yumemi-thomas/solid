@@ -141,9 +141,9 @@ impl Builder<'_, '_> {
                 match self.shadowing.get(identifier.node_id()) {
                     Some(Shadowing::Shadowed) => Ok(Callee::Identifier(name.to_owned())),
                     Some(Shadowing::Unshadowed) => Ok(Callee::BuiltIn(name.to_owned())),
-                    Some(Shadowing::Unknown) | None => Err(Unsupported::new(
+                    None => Err(Unsupported::internal(
                         identifier.span,
-                        "built-in the transform may see as shadowed",
+                        "built-in tag not analyzed",
                     )),
                 }
             }

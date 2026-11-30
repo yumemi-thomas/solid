@@ -1300,14 +1300,26 @@ impl Builder<'_, '_> {
     ) -> Result<bool, Unsupported> {
         let dynamic = self.dynamic(test)?;
         if branches == Branches::Lowered && dynamic.has_jsx {
-            if contains_fragment(test) {
-                return Err(Unsupported::new(
-                    test.span(),
-                    "fragment in a condition test",
-                ));
-            }
+            // An element lowers to a call.
             if contains_element(test) {
                 return Ok(true);
+            }
+            // A fragment lowers to the value its children decide. One anywhere but where a
+            // value is only passed on (a member's object, a call's argument) is read as a
+            // value of its own, as reactive as an element's call.
+            if let Expression::JSXFragment(fragment) = test.get_inner_expression() {
+                return self.lowered_fragment_dynamic(fragment, dynamic.marked);
+            }
+            if contains_fragment(test) && !dynamic.is_dynamic(false, false) {
+                let Some(fragments) = fragments(test) else {
+                    return Ok(true);
+                };
+                for fragment in fragments {
+                    if self.nested_fragment_dynamic(fragment)? {
+                        return Ok(true);
+                    }
+                }
+                return Ok(false);
             }
         }
         Ok(dynamic.is_dynamic(false, false))
@@ -1442,34 +1454,21 @@ impl Builder<'_, '_> {
     ) -> Result<bool, Unsupported> {
         // JSX in the child stays raw for the deferred walk: a static child is its source
         // expression, JSX counted as a tag; a dynamic one is behind `memo`.
-        if contains_jsx(|find| find.visit_expression(expression)) {
-            return match (dynamic, self.options.memo_wrapper) {
-                (false, _) => Ok(self.dynamic(expression)?.is_dynamic(true, true)),
-                (true, true) => Ok(true),
-                (true, false) => Err(Unsupported::new(
-                    expression.span(),
-                    "JSX in a fragment of a condition branch",
-                )),
-            };
+        if !dynamic && contains_jsx(|find| find.visit_expression(expression)) {
+            return Ok(self.dynamic(expression)?.is_dynamic(true, true));
         }
         if !dynamic || self.options.memo_wrapper {
             return Ok(dynamic);
         }
-        // Without a memo helper the child is a thunk, or the callee of a plain zero-argument
-        // call (an identifier or a function here).
+        // Without a memo helper the child is a thunk (a function), or the callee of a plain
+        // zero-argument call (Babel's: not a call or a member), which is read as it is.
         match expression {
             Expression::CallExpression(call) if call.arguments.is_empty() => match &call.callee {
-                Expression::Identifier(_)
-                | Expression::ArrowFunctionExpression(_)
-                | Expression::FunctionExpression(_) => Ok(false),
                 Expression::CallExpression(_)
                 | Expression::StaticMemberExpression(_)
                 | Expression::ComputedMemberExpression(_)
                 | Expression::PrivateFieldExpression(_) => Ok(false),
-                callee => Err(Unsupported::new(
-                    callee.span(),
-                    "callee of a fragment child in a condition branch",
-                )),
+                callee => Ok(self.dynamic(callee)?.is_dynamic(true, true)),
             },
             _ => Ok(false),
         }
