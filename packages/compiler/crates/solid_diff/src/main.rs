@@ -9,6 +9,7 @@
 //! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task, and why `jsx/dom`, `jsx/ssr`, `jsx/ssr/hoist-props-off`, `jsx/universal` and `jsx/dynamic` fall back
 //! solid-diff --bench [--task <prefix>] [--plain]                      # time rebuilt vs legacy `transform` where the rebuild compiles
 //! solid-diff --try <file> [--task <prefix>]                          # legacy's output and the rebuild's verdict, per DOM task
+//! solid-diff --passes [--time]                                     # `transform` with `passes` against the Vite chain it replaces
 //! solid-diff --errors                                                # errors by kind: raised by the rebuild, or left to legacy
 //! ```
 //!
@@ -303,6 +304,10 @@ fn main() -> ExitCode {
         } else {
             ExitCode::FAILURE
         };
+    }
+
+    if args.iter().any(|arg| arg == "--passes") {
+        return passes(&inputs, show, args.iter().any(|arg| arg == "--time"));
     }
 
     if args.iter().any(|arg| arg == "--bench") {
@@ -636,5 +641,87 @@ fn first_line_diff(a: &str, b: &str) -> (String, String) {
                 );
             }
         }
+    }
+}
+
+/// `transform` with `passes` (lazy and, on the client, refresh) against the three calls the Vite
+/// plugin chains, on every input the `vite/*` tasks take (see `solid_diff::passes`). With
+/// `--time`, the best of 5 single-threaded runs of each.
+fn passes(inputs: &[solid_diff::Input], show: usize, time: bool) -> ExitCode {
+    use solid_diff::passes::{Verdict, compare};
+    use solid_diff::tasks::{vite_chain_composed, vite_one_call};
+    let applicable: Vec<_> = inputs
+        .iter()
+        .filter(|input| input.kind != solid_diff::InputKind::Script)
+        .collect();
+    let mut failed = false;
+    for ssr in [false, true] {
+        let name = if ssr { "vite/ssr" } else { "vite/client-dev" };
+        let mut verdicts: BTreeMap<Verdict, usize> = BTreeMap::new();
+        let mut near = solid_diff::passes::MapAgreement::default();
+        let mut shown = 0;
+        for input in &applicable {
+            let compared = compare(input, ssr);
+            *verdicts.entry(compared.verdict).or_default() += 1;
+            if compared.verdict == Verdict::NearPositions
+                && let (Some(a), Some(b)) = (&compared.chained.outcome.map, &compared.single.map)
+                && let Some(agreement) = solid_diff::passes::map_agreement(a, b)
+            {
+                near.positions += agreement.positions;
+                near.other_column += agreement.other_column;
+                near.next_line += agreement.next_line;
+            }
+            if !compared.verdict.explained() && shown < show {
+                shown += 1;
+                println!("  {} differs: {:?}", input.path.display(), compared.verdict);
+                let (a, b) = first_line_diff(&compared.chained.outcome.code, &compared.single.code);
+                println!("    chained:  {a}\n    one call: {b}");
+            }
+        }
+        failed |= verdicts.keys().any(|verdict| !verdict.explained());
+        println!("{name}: {} inputs", applicable.len());
+        for (verdict, count) in &verdicts {
+            println!("  {count:>5}  {verdict:?}");
+        }
+        if near.positions > 0 {
+            println!(
+                "         NearPositions: of {} positions, {} on another column of the same line, {} on the next line",
+                near.positions, near.other_column, near.next_line
+            );
+        }
+        if time {
+            // The three calls as the plugin makes them (the bundler composes their maps
+            // later), with their maps composed here, and the one call: interleaved in each
+            // round, so a load change on the machine reaches all three.
+            let task = solid_diff::all_tasks()
+                .into_iter()
+                .find(|task| task.name == name)
+                .expect("the vite task");
+            let run = |variant: usize, input: &solid_diff::Input| match variant {
+                0 => drop(std::hint::black_box(solid_diff::Rebuilt.run(&task, input))),
+                1 => drop(std::hint::black_box(vite_chain_composed(input, ssr))),
+                _ => drop(std::hint::black_box(vite_one_call(input, ssr))),
+            };
+            let mut best = [f64::INFINITY; 3];
+            for _ in 0..5 {
+                for (variant, best) in best.iter_mut().enumerate() {
+                    let started = std::time::Instant::now();
+                    for input in &applicable {
+                        run(variant, input);
+                    }
+                    *best = best.min(started.elapsed().as_secs_f64() * 1e3);
+                }
+            }
+            let [chained, composed, single] = best;
+            println!(
+                "  best of 5: single {single:.1} ms vs chained {chained:.1} ms ({:+.1}%); chained with maps composed {composed:.1} ms",
+                (single / chained - 1.0) * 100.0
+            );
+        }
+    }
+    if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
     }
 }

@@ -133,6 +133,7 @@ Pass `sourceMap: true` to receive a JSON source map string in `result.map`. For 
 - `requireImportSource`
 - `hoistProps` (default `true`; SSR only)
 - `renderers`
+- `passes` (`{ lazy?: boolean; refresh?: boolean | { bundler?, fixRender?, granular?, importSource? } }`, experimental): run `transformLazy` and then `transformRefresh` (with this call's `filename` and `sourceMap`) on the tree the JSX transform compiles, with one parse and one print instead of three calls. The map is against the source, and dev locations, error positions and refresh `location`s are positions in the source.
 
 ### Server function directives (experimental)
 

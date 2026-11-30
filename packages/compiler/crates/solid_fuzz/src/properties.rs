@@ -337,6 +337,7 @@ fn compile(input: &Input, generate: Generate<'_>, clear: bool) -> Option<Result<
         built_ins: &built_ins,
         lower_show: true,
         generate,
+        passes: Default::default(),
     };
     Some(
         match solid_compile::transform_module(&allocator, module, &options) {
