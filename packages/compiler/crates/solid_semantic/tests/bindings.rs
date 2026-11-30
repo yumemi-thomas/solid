@@ -118,16 +118,18 @@ fn facts_follow_the_binding() {
 }
 
 #[test]
-fn unmodeled_shapes_are_unknown() {
+fn shapes_legacy_saw_differently_follow_scoping() {
+    // An earlier declarator is learned, whatever a later JSX declarator needs.
     let source = r#"function f() { const a = "x", e = <my-el />; return <p>{a}</p>; }"#;
     assert_eq!(
-        visible(source, CollectAt::StatementEnd)[0].1,
-        Visible::Unknown
+        visible(source, CollectAt::StatementEnd)[0].1.value(),
+        text("x").as_ref()
     );
+    // A namespace `var` stays in the namespace.
     let source = r#"namespace N { var v = "x"; } const r = <p>{v}</p>;"#;
     assert_eq!(
         visible(source, CollectAt::StatementEnd)[0].1,
-        Visible::Unknown
+        Visible::Unbound(None)
     );
 }
 
@@ -154,9 +156,7 @@ fn nested_roots_see_the_bindings_of_their_source_position() {
 }
 
 #[test]
-fn a_binding_learned_later_in_a_deferring_list_is_unknown() {
-    // `<i>` is in the setup of a root hoisted before its statement: it is lowered at the end of
-    // the list, once `b` is learned.
+fn a_nested_root_reads_a_later_constant_folded() {
     let b = |source: &str| {
         visible(source, CollectAt::StatementEnd)
             .into_iter()
@@ -164,10 +164,13 @@ fn a_binding_learned_later_in_a_deferring_list_is_unknown() {
             .map(|(_, visible)| visible)
             .unwrap()
     };
+    // Declared later in the same function: read folded, not in its temporal dead zone.
     let source = r#"function f() { const r = <p>{x && <i>{b}</i>}</p>; const b = "y"; return r; }"#;
-    assert_eq!(b(source), Visible::Unknown);
-    // A later binding of another list does not matter: unbound, `b` reads the module constant.
-    let source = r#"function f() { return <p>{x && <i>{b}</i>}</p>; } const b = "y";"#;
-    assert!(matches!(b(source), Visible::Unbound(Some(_))));
     assert_eq!(b(source).value(), text("y").as_ref());
+    // Declared later at module level.
+    let source = r#"function f() { return <p>{x && <i>{b}</i>}</p>; } const b = "y";"#;
+    assert_eq!(b(source).value(), text("y").as_ref());
+    // Reassigned, or not a constant: not folded.
+    let source = r#"function f() { const r = <p>{x && <i>{b}</i>}</p>; let b = "y"; return r; }"#;
+    assert_eq!(b(source).value(), None);
 }

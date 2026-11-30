@@ -177,8 +177,18 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     // An unknown `generate` mode on a TSRX module is the mode's error (legacy parsed the TSRX
     // as TSX and reported a parse error).
     let unknown_generate = task.name == "jsx/unsupported-generate" && input.kind == InputKind::Tsrx;
+    // Bindings: scoping and source order answer what legacy's walk saw differently (a namespace
+    // `var` stays in the namespace, an earlier declarator is learned, and a nested root reads a
+    // later `const` folded in every mode).
+    let bindings = [
+        "dom-nested-late-binding.tsx",
+        "dom-static-fallback-namespace.tsx",
+        "dom-static-fallback-split.tsx",
+    ]
+    .contains(&input.filename.as_str());
     tsrx_spans
         || tsrx_shadowing
+        || bindings
         || dynamic_dev
         || unknown_generate
         || module_declaration
@@ -716,11 +726,7 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-static-fallback-namespace.tsx",
         "dom-nested-late-binding.tsx",
     ] {
-        assert_eq!(
-            coverage(probe),
-            Coverage::Fallback("binding the transform may not see"),
-            "{probe}"
-        );
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
 }
 

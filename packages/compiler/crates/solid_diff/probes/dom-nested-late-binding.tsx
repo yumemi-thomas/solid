@@ -1,5 +1,5 @@
-// A nested root in a hoisted root's setup is lowered at the end of the list: a binding learned
-// later in that list may change what it sees, so the rebuild falls back.
+// A nested root reads a `const` declared later in its scope folded (as Babel's `evaluate`
+// does), not as a read in its temporal dead zone: `<span>x` in every mode.
 export function A(props: { n: number }) {
   const el = <div>{props.n && <span>{late}</span>}</div>;
   const late = "x";
