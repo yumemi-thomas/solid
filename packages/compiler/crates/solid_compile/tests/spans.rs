@@ -7,8 +7,8 @@ use oxc_allocator::Allocator;
 use oxc_ast_visit::VisitMut;
 use oxc_span::{SPAN, Span};
 use solid_compile::{
-    DomOptions, DynamicOptions, Generate, SsrOptions, TransformOptions, Transformed,
-    UniversalOptions, transform_module,
+    DomOptions, DynamicOptions, Generate, SsrOptions, TransformOptions, UniversalOptions,
+    transform_module,
 };
 use solid_kernel::Document;
 
@@ -40,8 +40,7 @@ fn compile(source: &str, generate: Generate<'_>, clear: bool) -> String {
         passes: Default::default(),
     };
     match transform_module(&allocator, module, &options) {
-        Ok(Transformed::Output(output)) => output.code,
-        Ok(Transformed::Unsupported(unsupported)) => panic!("refused: {unsupported:?}"),
+        Ok(output) => output.code,
         Err(error) => panic!("error: {}", error.message),
     }
 }

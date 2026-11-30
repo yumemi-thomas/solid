@@ -3,10 +3,8 @@
 //! Implemented: native elements (static and runtime attributes, object values, spreads, text,
 //! holes, nested elements), components (`component.rs`), fragments and lowered `<Show>`s
 //! (`show.rs`), at every site legacy lowers a root at, and the roots nested in their
-//! expressions (planned where they are, in source order: `Plans::order`). Everything
-//! else (the root's `this`, a `<Show>` callback, coverage pragmas, JSX in refs, in object
-//! values and in classes inside a root, positions the legacy transform reaches out of source
-//! order) is [`Unsupported`].
+//! expressions (planned where they are, in source order: `Plans::order`). A broken invariant
+//! is [`Unsupported`], the internal compile error.
 
 use std::cell::Cell;
 

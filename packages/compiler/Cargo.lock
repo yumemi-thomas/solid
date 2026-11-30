@@ -1540,13 +1540,9 @@ dependencies = [
  "oxc_parser 0.160.0",
  "oxc_sourcemap",
  "oxc_span 0.160.0",
- "oxc_syntax 0.160.0",
  "rustc-hash",
  "solid_compile",
- "solid_emit_dom",
- "solid_emit_ssr",
  "solid_kernel",
- "solid_legacy",
  "solid_plan",
  "solid_semantic",
  "solid_syntax",
@@ -1786,7 +1782,8 @@ dependencies = [
  "oxc_sourcemap",
  "oxc_span 0.160.0",
  "solid_compile",
- "solid_legacy",
+ "solid_style",
+ "solid_tsrx",
  "solid_tsrx_typecheck",
 ]
 

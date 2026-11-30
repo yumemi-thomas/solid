@@ -1,10 +1,8 @@
-//! The napi `transform` options on the legacy compiler: the defaults and error order
-//! `legacy.rs` resolves before legacy compiles. They live here rather than in the host's
-//! `tests/` because a host test binary that reaches the napi types does not link: napi's `noop`
-//! stubs leave symbols undefined there.
+//! The napi `transform` options: the public defaults and error order the binding resolves before
+//! it compiles. They live here rather than in the host's `tests/` because a host test binary
+//! that reaches the napi types does not link: napi's `noop` stubs leave symbols undefined there.
 
-use solidjs_compiler::TransformOptions;
-use solidjs_compiler::legacy::transform;
+use solidjs_compiler::{TransformOptions, transform};
 
 #[test]
 fn omitted_options_match_babel_plugin_defaults() {
@@ -69,7 +67,7 @@ fn require_import_source_skip_does_not_need_module_name() {
 }
 
 #[test]
-fn legacy_validation_order_is_preserved() {
+fn validation_order_is_preserved() {
     let skipped = "const view = <div />;".to_string();
     let result = transform(
         skipped.clone(),

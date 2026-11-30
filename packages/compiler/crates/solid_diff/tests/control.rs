@@ -1,8 +1,9 @@
-//! Positive controls: the harness must report a difference when one exists, in every field.
+//! Controls: a snapshot names every moved field, and every export is exercised on real inputs
+//! (not only probes); what the compiler makes of its probes.
 
-use solid_diff::{Compiler, Input, InputKind, Legacy, Outcome, Task, all_tasks, compare};
+use solid_diff::{Compiler, Input, InputKind, Outcome, Task, all_tasks, snapshot};
 
-/// The legacy compiler with one planted change.
+/// The compiler with one planted change.
 struct Mutant(fn(&Task, &mut Outcome));
 
 impl Compiler for Mutant {
@@ -11,18 +12,17 @@ impl Compiler for Mutant {
     }
 
     fn run(&self, task: &Task, input: &Input) -> Outcome {
-        let mut outcome = Legacy.run(task, input);
+        let mut outcome = solid_diff::Rebuilt.run(task, input);
         (self.0)(task, &mut outcome);
         outcome
     }
 }
 
 fn inputs() -> Vec<Input> {
-    vec![
-        Input {
-            path: "control/app.tsx".into(),
-            filename: "app.tsx".into(),
-            source: r#"
+    vec![Input {
+        path: "control/app.tsx".into(),
+        filename: "app.tsx".into(),
+        source: r#"
                 "use server";
                 import { lazy } from "solid-js";
                 const Page = lazy(() => import("./page"));
@@ -31,379 +31,41 @@ fn inputs() -> Vec<Input> {
                   return <div class={props.n > 1 ? "a" : "b"} onClick={() => save(1)}><Page />{props.n}</div>;
                 }
             "#
-            .into(),
-            kind: InputKind::Jsx,
-        },
-    ]
+        .into(),
+        kind: InputKind::Jsx,
+    }]
 }
 
-/// Where the rebuild differs from legacy on purpose: the output changes of
-/// `docs/simplification.md` that have landed (`docs/simplification-batch-1.md`). The checks that
-/// hold the rebuild to legacy skip these, until the harness compares against a snapshot of the
-/// rebuild instead (`docs/legacy-removal.md` §4.1).
-fn intended_change(task: &Task, input: &Input) -> bool {
-    // Step 1: legacy zeroes every TSRX span without a source map; the rebuild keeps them.
-    let tsrx_spans = input.kind == InputKind::Tsrx && !task.name.contains("source-map");
-    // Step 2: legacy keys built-in shadowing by span start, and generated TSRX tags share 0.
-    let tsrx_shadowing =
-        input.kind == InputKind::Tsrx && input.filename.starts_with("tsrx-shadow-");
-    // Step 5: legacy's DOM and universal transforms report the last of several errors; the
-    // rebuild stops at the first. Batch 5: the first in source order, in every mode (legacy
-    // lowered a root nested in a declaration's root after the next statement's roots).
-    let first_error = (!task.name.starts_with("jsx/ssr")
-        && [
-            "dom-error-call-declarator.tsx",
-            "dom-error-last-class-field.tsx",
-            "dom-error-last-declarator.tsx",
-            "dom-error-wrapped-declarator.tsx",
-            "dynamic-error-declarators.tsx",
-        ]
-        .contains(&input.filename.as_str()))
-        || input.filename == "dom-removed-nested.tsx";
-    // Step 6: a fragment class arrow's `this` capture goes in the arrow (legacy never declared
-    // it, or declared it in a later method).
-    let fragment_arrow = task.name.starts_with("jsx/dom") || task.name == "vite/client-dev";
-    let fragment_arrow = fragment_arrow
-        && [
-            "dom-this-fragment-arrow.tsx",
-            "dom-this-fragment-arrows-method.tsx",
-        ]
-        .contains(&input.filename.as_str());
-    // Step 16: an SSR statement root's temps are declared before its statement, not in a
-    // function body legacy's walk entered first.
-    let ssr_temps = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
-        && (input
-            .path
-            .ends_with("solid-primitives@94c849d5292a/packages/date/dev/lib.tsx")
-            || [
-                "dom-this-function-top-statement.tsx",
-                "ssr-attrs-runtime.tsx",
-                "ssr-components-statements.tsx",
-                "ssr-holes-beside.tsx",
-                "ssr-holes-stolen-setup-value.tsx",
-                "ssr-holes-stolen-setup.tsx",
-                "ssr-nested-stolen-setup.tsx",
-                "ssr-stolen-setup-attribute-arrow-hydratable.tsx",
-                "ssr-stolen-setup-attribute-arrow.tsx",
-                "ssr-stolen-setup-capture-declarator.tsx",
-                "ssr-stolen-setup-capture-later.tsx",
-                "ssr-stolen-setup-marked-attribute.tsx",
-                "ssr-this-capture-two-declarators.tsx",
-                "universal-declarators.tsx",
-                "universal-nested-inline.tsx",
-                "universal-this.tsx",
-            ]
-            .contains(&input.filename.as_str()));
-    // Batch 5, C2: universal output keeps a nested root's own `this` tag as the DOM does, and
-    // the root's other captures do not join its parent's (legacy captured both with the parent's
-    // `_self$` when it lowered the root inline, in the middle of its parent).
-    let universal_this_tag = (task.name.starts_with("jsx/universal")
-        || task.name.starts_with("jsx/dynamic"))
-        && ["universal-this-tags.tsx", "universal-this.tsx"].contains(&input.filename.as_str());
-    // Batch 5, C4: universal-this-tags.tsx compiles in SSR (legacy declared a hole's temp in
-    // a hoisted props getter and read the class method's `this` in a function's nested root).
-    let ssr_this_tags = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
-        && input.filename == "universal-this-tags.tsx";
-    // Step 7: a bare `this` as a ref or handler is the captured value, a callable ref (legacy
-    // read its `_self$` as an assignable binding, and assigned the `const`).
-    let this_ref =
-        ["dom-this-ref.tsx", "dom-this-ref-forms.tsx"].contains(&input.filename.as_str());
-    // Step 8: a hole claims no node inside its run as its marker (legacy claimed a folded value
-    // the run inserts, and never declared it).
-    let claimed_marker = [
-        "dom-marker-claim-component.tsx",
-        "dom-marker-claim-run.tsx",
-        "dom-static-child-marker-reused.tsx",
-    ]
-    .contains(&input.filename.as_str());
-    // Step 9: a nested SSR template of one part keeps its ref temps, assigned before its name
-    // (legacy wrote the name alone and dropped them).
-    let nested_ref = task.name.starts_with("jsx/ssr")
-        && (input
-            .path
-            .ends_with("web/test/hydration/ref-snapshot-read-5232.spec.tsx")
-            || [
-                "ssr-nested-ref-one-part.tsx",
-                "ssr-nested-ref-dropped.tsx",
-                "ssr-nested-temps-dropped-root.tsx",
-            ]
-            .contains(&input.filename.as_str()));
-    // Step 10: `hoistProps` never captures the `Array` and `undefined` the builder generates
-    // (legacy captured a binding of that name, or kept the literal for it).
-    let generated_globals = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
-        && [
-            "ssr-hoist-props-array.tsx",
-            "ssr-hoist-props-shadowed-undefined.tsx",
-        ]
-        .contains(&input.filename.as_str());
-    // Step 13: an `import` or `export` outside the module top is a compile error (legacy read
-    // the import's bindings as locals, and walked the export's declaration as a statement).
-    let module_declaration = task.name.starts_with("jsx/") || task.name.starts_with("vite/");
-    let module_declaration = module_declaration
-        && [
-            "dom-labeled-import.tsx",
-            "ssr-export-in-function.tsx",
-            "ssr-import-in-function-hoist-props.tsx",
-        ]
-        .contains(&input.filename.as_str());
-    // Step 12: of several `value` (or `selected`) attributes on an `<option>`, or `value`s on a
-    // `<select>`, SSR selection reads the last, as its markup does (legacy read one as written
-    // and another as the value).
-    let several_values = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
-        && [
-            "ssr-option-several-values.tsx",
-            "ssr-select-several-values-runtime.tsx",
-        ]
-        .contains(&input.filename.as_str());
-    // Objects: an object attribute with a method or an accessor is not split, and an object
-    // handler's values are not folded (legacy split the first, and folded the second in place).
-    let objects = [
-        "dom-attrs-object-method.tsx",
-        "dom-attrs-object-getter.tsx",
-        "dom-attrs-object-handler-fold.tsx",
-    ]
-    .contains(&input.filename.as_str());
-    // Batch 3, step 1 (`docs/simplification-batch-3.md`): a `prop:` name that is not an
-    // identifier is written as a computed member; legacy wrote `_el$.max-length`.
-    let dashed_prop = input.filename == "dom-prop-dashed-names.tsx";
-    // Batch 3, step 2: a member tag that does not start with a value is a compile error, and the
-    // printer keeps the parentheses legacy dropped.
-    let fuzz_defects = [
-        "dom-error-keyword-member-tag.tsx",
-        "dom-error-dashed-member-tag.tsx",
-        "print-parenthesized-operands.tsx",
-    ]
-    .contains(&input.filename.as_str());
-    // Batch 3, step 3: a value that folds to text through a binding is template text and ends a
-    // run of holes (legacy inserted it as a hole with no marker, out of source order).
-    let folded_text = (task.name.starts_with("jsx/dom")
-        || task.name.starts_with("jsx/dynamic")
-        || task.name == "vite/client-dev")
-        && [
-            "dom-child-order-folded.tsx",
-            "dom-holes-values.tsx",
-            "dom-marker-claim-component.tsx",
-            "dom-static-child-marker-reused.tsx",
-        ]
-        .contains(&input.filename.as_str());
-    // Batch 6, step 1: a value that folds to the empty string is no child, in every mode
-    // (legacy inserted it as a hole, out of source order).
-    let empty_value = input.filename == "dom-child-order-empty-folded.tsx";
-    // Batch 6, step 2: SSR writes as they are a bound select's object value and a hydratable
-    // `textContent`'s `value || " "`; a boolean child property writes no content (legacy
-    // folded, lowered or wrote them).
-    let ssr_values = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
-        && [
-            "ssr-select-written-values.tsx",
-            "ssr-child-property-forms.tsx",
-        ]
-        .contains(&input.filename.as_str());
-    // Batch 6, step 2: a class object with a key that has no text is written whole, scoping
-    // decides built-in shadowing (step 11), a marked `<Show>` keeps the component, and a
-    // written arrow call is not split out of a getter (legacy dropped the key, registered
-    // type-only imports, lowered the marked `<Show>`, and split the call).
-    let kept_as_written = [
-        "dom-attrs-object-key-without-text.tsx",
-        "dom-builtin-type-shadow.tsx",
-        "dom-show-marked-element.tsx",
-        "ssr-component-fragment-arrow-call.tsx",
-    ]
-    .contains(&input.filename.as_str());
-    // Step 19: dynamic mode's DOM half compiles as `generate: "dom"` does: dev checks without
-    // hydration, and source names in dev (legacy wrote neither).
-    let dynamic_dev = task.name.starts_with("jsx/dynamic") && task.name.contains("dev");
-    // An unknown `generate` mode on a TSRX module is the mode's error (legacy parsed the TSRX
-    // as TSX and reported a parse error).
-    let unknown_generate = task.name == "jsx/unsupported-generate" && input.kind == InputKind::Tsrx;
-    // Bindings: scoping and source order answer what legacy's walk saw differently (a namespace
-    // `var` stays in the namespace, an earlier declarator is learned, and a nested root reads a
-    // later `const` folded in every mode).
-    let bindings = [
-        "dom-nested-late-binding.tsx",
-        "dom-static-fallback-namespace.tsx",
-        "dom-static-fallback-split.tsx",
-    ]
-    .contains(&input.filename.as_str());
-    // An `&&` whose left holds JSX is not memoized (legacy read the left twice, and built its
-    // JSX twice).
-    let copied = [
-        "dom-nested-copied.tsx",
-        "dom-static-mixed.tsx",
-        "universal-fuzz-findings.tsx",
-    ]
-    .contains(&input.filename.as_str());
-    // An assignable ref target holding JSX has its object and key evaluated once, into temps,
-    // and keeps its assignment (legacy read it twice, building its JSX twice, to assign it).
-    let ref_jsx = input.filename == "dom-nested-ref-assignable.tsx";
-    // A JSX element written as an attribute value is the container it means (legacy raised
-    // "JSX attribute values are not implemented yet").
-    let attribute_jsx = input.filename == "dom-show-jsx-fallback.tsx";
-    // A bare or boolean textarea default value is empty content, not a `{true}` hole.
-    let textarea = input.filename == "dom-textarea-boolean.tsx";
-    // An SSR `children` object is written as it is (legacy folded its values in place).
-    let children_object = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
-        && input.filename == "ssr-children-object-fold.tsx";
-    // A `<Show>` callback with a bare parameter read, a shape-deciding `u()` or a static marker
-    // keeps the component (legacy lowered it).
-    let show_kept = [
-        "dom-show-callback-bare.tsx",
-        "dom-show-callback-marked.tsx",
-        "dom-show-callback-marked-body.tsx",
-        "dom-show-callback-shape.tsx",
-    ]
-    .contains(&input.filename.as_str());
-    // Batch 4 follow-up A: a component ref that is an optional chain other than `a?.b` is a
-    // compile error (legacy dropped the prop), and `a?.b!` keeps `a?.b`'s guarded assignment
-    // (legacy dropped it: oxc keeps the `!` in the chain). The Babel `components` fixtures
-    // write two such refs.
-    let ref_optional = (task.name.starts_with("jsx/") || task.name.starts_with("vite/"))
-        && ([
-            "dom-error-ref-optional-call.tsx",
-            "dom-error-ref-optional-computed.tsx",
-            "dom-error-ref-optional-deep.tsx",
-            "dom-error-ref-optional-nested.tsx",
-            "dom-ref-optional-kept.tsx",
-        ]
-        .contains(&input.filename.as_str())
-            || input
-                .path
-                .ends_with("babel-plugin/test/__dom_fixtures__/components/code.js")
-            || input
-                .path
-                .ends_with("babel-plugin/test/__universal_fixtures__/components/code.js"));
-    // Batch 5, C5d: a class inside a root compiles; `this` in its members is the instance
-    // (legacy lowered its property values with the deferred walk, out of source order, and read
-    // a `_self$` declared elsewhere or not at all).
-    let class_inside_root = input.filename == "dom-class-inside-root.tsx";
-    // A fragment in a condition branch that does more than pass its value on is a value of its
-    // own, so the universal test is memoized, as in DOM output and Babel's (legacy's universal
-    // walk read the fragment's lowered value as static).
-    let branch_fragment_value = (task.name.starts_with("jsx/universal")
-        || task.name.starts_with("jsx/dynamic"))
-        && [
-            "universal-conditions-deep-object.tsx",
-            "universal-condition-branch-fragment-value.tsx",
-        ]
-        .contains(&input.filename.as_str());
-    // A root in a function's parameters captures `this` where the parameters see it: around
-    // its value in a function's own parameters, outside an arrow's (legacy, like Babel, wrote
-    // the capture at the top of the body, which the parameters do not see).
-    let this_parameters = [
-        "dom-this-parameter-default.tsx",
-        "dom-class-arrow-param-jsx.tsx",
-    ]
-    .contains(&input.filename.as_str());
-    // Batch 5, C5a-b: JSX in a declaration pattern, a class property key or decorator compiles.
-    // SSR declares a pattern default's temps where the module reads them (legacy declared the
-    // next declarator's in the default's arrow); in dynamic output legacy also named the
-    // renderer's `createElement` import `_$createElement2`.
-    let c5_positions = ((task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
-        && input.filename == "dom-declaration-pattern-jsx.tsx")
-        || (task.name.starts_with("jsx/dynamic")
-            && [
-                "dom-declaration-pattern-jsx.tsx",
-                "dom-class-property-key-jsx.tsx",
-            ]
-            .contains(&input.filename.as_str()));
-    // JSX in an `<option>`'s value, `selected` or text that SSR reads again is a compile error
-    // (`solid/option-value-jsx`; legacy rendered the JSX twice).
-    let option_value_jsx = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
-        && [
-            "ssr-error-option-value-jsx.tsx",
-            "ssr-error-option-selected-jsx.tsx",
-            "ssr-error-option-child-jsx.tsx",
-        ]
-        .contains(&input.filename.as_str());
-    tsrx_spans
-        || tsrx_shadowing
-        || option_value_jsx
-        || class_inside_root
-        || this_parameters
-        || c5_positions
-        || branch_fragment_value
-        || ref_optional
-        || show_kept
-        || children_object
-        || textarea
-        || attribute_jsx
-        || ref_jsx
-        || copied
-        || bindings
-        || dynamic_dev
-        || unknown_generate
-        || module_declaration
-        || several_values
-        || objects
-        || first_error
-        || fragment_arrow
-        || ssr_temps
-        || this_ref
-        || universal_this_tag
-        || ssr_this_tags
-        || claimed_marker
-        || nested_ref
-        || generated_globals
-        || dashed_prop
-        || fuzz_defects
-        || folded_text
-        || empty_value
-        || ssr_values
-        || kept_as_written
-}
-
-/// Step 4: legacy's DOM spans a fragment's array like its first child, the rebuild like the
-/// fragment (as universal and SSR output already did). Only the map moves, so in these tasks the
-/// code, and every field but the map, must still agree.
-fn fragment_array_spans(task: &Task) -> bool {
-    task.name == "jsx/dom/source-map" || task.name == "vite/client-dev"
-}
-
-/// The rebuild's outcome is legacy's up to numbering (`solid_diff::canonical`: batch 5 lays
-/// roots out in source order, legacy in its walks' order), except where [`intended_change`] says
-/// it moved, and except for the maps of [`fragment_array_spans`].
-fn assert_agrees(task: &Task, input: &Input) {
-    if intended_change(task, input) {
-        return;
-    }
-    let mut rebuilt = solid_diff::Rebuilt.run(task, input);
-    let mut legacy = Legacy.run(task, input);
-    if fragment_array_spans(task) {
-        rebuilt.map = None;
-        legacy.map = None;
-    }
-    if rebuilt != legacy {
-        assert_eq!(
-            solid_diff::canonical(&rebuilt, &input.filename),
-            solid_diff::canonical(&legacy, &input.filename),
-            "{} on {:?}",
-            task.name,
-            input.path
-        );
-    }
-}
-
-fn differences(mutant: Mutant) -> Vec<(String, &'static str)> {
-    compare(&Legacy, &mutant, &inputs(), &all_tasks(), 1)
-        .differences
+/// The (task, field) pairs a snapshot of the mutant moves against one of the compiler.
+fn moved(mutant: Mutant) -> Vec<(String, &'static str)> {
+    let before = snapshot::record(&solid_diff::Rebuilt, &inputs(), &all_tasks(), 1);
+    let after = snapshot::record(&mutant, &inputs(), &all_tasks(), 1);
+    snapshot::compare(&before, &after)
         .into_iter()
-        .map(|d| (d.task, d.field))
+        .flat_map(|moved| {
+            moved
+                .fields
+                .into_iter()
+                .map(move |field| (moved.task.clone(), field))
+        })
         .collect()
 }
 
 #[test]
-fn identical_compilers_agree() {
-    let report = compare(&Legacy, &Legacy, &inputs(), &all_tasks(), 2);
+fn a_snapshot_of_the_same_compiler_does_not_move() {
+    let before = snapshot::record(&solid_diff::Rebuilt, &inputs(), &all_tasks(), 2);
     assert!(
-        report.comparisons > 40,
-        "too few comparisons: {}",
-        report.comparisons
+        before.lines().count() > 40,
+        "too few outcomes: {}",
+        before.lines().count()
     );
-    assert!(report.differences.is_empty(), "{:?}", report.differences);
+    let after = snapshot::record(&solid_diff::Rebuilt, &inputs(), &all_tasks(), 1);
+    assert!(snapshot::compare(&before, &after).is_empty());
 }
 
 #[test]
-fn a_code_change_in_one_task_is_reported_for_that_task_only() {
-    let found = differences(Mutant(|task, out| {
+fn a_code_change_in_one_task_moves_that_task_only() {
+    let found = moved(Mutant(|task, out| {
         if task.name == "jsx/ssr" {
             out.code.push(' ');
         }
@@ -412,8 +74,8 @@ fn a_code_change_in_one_task_is_reported_for_that_task_only() {
 }
 
 #[test]
-fn every_field_is_compared() {
-    let found = differences(Mutant(|task, out| match task.name.as_str() {
+fn every_field_is_hashed() {
+    let found = moved(Mutant(|task, out| match task.name.as_str() {
         "jsx/dom/source-map" => out.map = Some("{}".into()),
         "lazy" => out.css = Some("x".into()),
         "refresh/vite" => out.css_hash = Some("x".into()),
@@ -423,7 +85,7 @@ fn every_field_is_compared() {
     }));
     let fields: Vec<_> = found.iter().map(|(_, field)| *field).collect();
     for field in ["map", "css", "css_hash", "meta", "error"] {
-        assert!(fields.contains(&field), "{field} not compared: {found:?}");
+        assert!(fields.contains(&field), "{field} not hashed: {found:?}");
     }
 }
 
@@ -439,9 +101,9 @@ fn every_task_applies_to_some_input() {
     }
 }
 
-/// The rebuilt `lazy` export is exercised: it rewrites real inputs, and agrees with legacy on them.
+/// The `lazy` export is exercised: it rewrites real inputs.
 #[test]
-fn rebuilt_lazy_rewrites_real_inputs() {
+fn lazy_rewrites_real_inputs() {
     let inputs = solid_diff::inputs::discover();
     let task = all_tasks().into_iter().find(|t| t.name == "lazy").unwrap();
     let rewritten: Vec<_> = inputs
@@ -454,18 +116,12 @@ fn rebuilt_lazy_rewrites_real_inputs() {
         "only {} inputs rewritten",
         rewritten.len()
     );
-    for input in rewritten {
-        assert_eq!(
-            solid_diff::Rebuilt.run(&task, input),
-            Legacy.run(&task, input)
-        );
-    }
 }
 
-/// The rebuilt `refresh` export is exercised: under every option variant it rewrites real
-/// inputs (registrations, render fixes, reloads), and agrees with legacy on each of them.
+/// The `refresh` export is exercised: under every option variant it rewrites real inputs
+/// (registrations, render fixes, reloads).
 #[test]
-fn rebuilt_refresh_rewrites_real_inputs() {
+fn refresh_rewrites_real_inputs() {
     let inputs = solid_diff::inputs::discover();
     for task in all_tasks()
         .into_iter()
@@ -475,16 +131,6 @@ fn rebuilt_refresh_rewrites_real_inputs() {
         let mut errors = 0;
         for input in inputs.iter().filter(|input| task.applies_to(input)) {
             let rebuilt = solid_diff::Rebuilt.run(&task, input);
-            if intended_change(&task, input) {
-                continue;
-            }
-            assert_eq!(
-                rebuilt,
-                Legacy.run(&task, input),
-                "{} on {:?}",
-                task.name,
-                input.path
-            );
             if rebuilt.error.is_some() {
                 errors += 1;
             } else if rebuilt.code != input.source {
@@ -505,10 +151,10 @@ fn rebuilt_refresh_rewrites_real_inputs() {
     }
 }
 
-/// The rebuilt `source-names` export is exercised: in every option set it rewrites real inputs
-/// and the probes, and agrees with legacy on them.
+/// The `source-names` export is exercised: in every option set it rewrites real inputs and the
+/// probes.
 #[test]
-fn rebuilt_source_names_rewrites_real_inputs() {
+fn source_names_rewrites_real_inputs() {
     let inputs = solid_diff::inputs::discover();
     for task in all_tasks()
         .into_iter()
@@ -532,23 +178,14 @@ fn rebuilt_source_names_rewrites_real_inputs() {
                 task.name
             );
         }
-        for input in rewritten {
-            assert_eq!(
-                solid_diff::Rebuilt.run(&task, input),
-                Legacy.run(&task, input),
-                "{}: {}",
-                task.name,
-                input.path.display()
-            );
-        }
     }
 }
 
-/// The rebuilt `transformDirectives` is exercised: in every option set it extracts functions
-/// from many inputs (fixtures, probes, corpus) and agrees with legacy on each, and the client
-/// build's dead-code removal takes code out of the probes written for it.
+/// `transformDirectives` is exercised: in every option set it extracts functions from many
+/// inputs (fixtures, probes, corpus), and the client build's dead-code removal takes code out of
+/// the probes written for it.
 #[test]
-fn rebuilt_directives_extract_functions_from_real_inputs() {
+fn directives_extract_functions_from_real_inputs() {
     let inputs = solid_diff::inputs::discover();
     for task in all_tasks()
         .into_iter()
@@ -558,16 +195,6 @@ fn rebuilt_directives_extract_functions_from_real_inputs() {
         let mut rejected = 0;
         for input in inputs.iter().filter(|input| task.applies_to(input)) {
             let rebuilt = solid_diff::Rebuilt.run(&task, input);
-            if intended_change(&task, input) {
-                continue;
-            }
-            assert_eq!(
-                rebuilt,
-                Legacy.run(&task, input),
-                "{}: {}",
-                task.name,
-                input.path.display()
-            );
             if rebuilt.error.is_some() {
                 rejected += 1;
             } else if rebuilt
@@ -614,10 +241,11 @@ fn rebuilt_directives_extract_functions_from_real_inputs() {
     assert!(probe("server-fn-eval.ts").contains("./server-only"));
 }
 
-/// A custom directive (`directive: "use action"`) behaves as the default one does, on every
-/// directives probe and fixture rewritten to use it.
+/// A custom directive (`directive: "use action"`) behaves as the default one does: every
+/// directives probe and fixture rewritten to use it compiles to the output the default directive
+/// gives the original, with the directive text replaced.
 #[test]
-fn rebuilt_directives_honor_a_custom_directive() {
+fn directives_honor_a_custom_directive() {
     let inputs: Vec<_> = solid_diff::inputs::discover()
         .into_iter()
         .filter(|input| {
@@ -625,6 +253,8 @@ fn rebuilt_directives_honor_a_custom_directive() {
                 || input.path.to_string_lossy().contains("directives")
         })
         .filter(|input| input.mentions("use server"))
+        // A directive spelled with an escape (`"use\x20server"`) is not rewritten.
+        .filter(|input| !input.source.contains("use\\"))
         .collect();
     assert!(inputs.len() >= 60, "only {} inputs", inputs.len());
     let mut extracted = 0;
@@ -635,12 +265,12 @@ fn rebuilt_directives_honor_a_custom_directive() {
             ("client", None),
             ("client", Some("development")),
         ] {
-            let options = || solidjs_compiler::TransformDirectivesOptions {
+            let options = |directive: Option<&str>| solidjs_compiler::TransformDirectivesOptions {
                 filename: Some(input.filename.clone()),
                 root: Some("/".into()),
                 mode: Some(mode.into()),
                 env: env.map(Into::into),
-                directive: Some("use action".into()),
+                directive: directive.map(Into::into),
                 ..Default::default()
             };
             let summary = |result: napi::Result<solidjs_compiler::TransformDirectivesResult>| {
@@ -651,34 +281,38 @@ fn rebuilt_directives_honor_a_custom_directive() {
                             .iter()
                             .map(|f| format!("{}|{}|{}", f.id, f.name, f.exports.join(",")))
                             .collect();
-                        (out.code, out.map, out.valid, functions)
+                        (
+                            out.code.replace("use server", "use action"),
+                            out.valid,
+                            functions,
+                        )
                     })
-                    .map_err(|error| error.reason.clone())
+                    .map_err(|error| error.reason.replace("use server", "use action"))
             };
-            let legacy = summary(solidjs_compiler::legacy::transform_directives(
+            let default = summary(solidjs_compiler::transform_directives(
+                input.source.clone(),
+                Some(options(None)),
+            ));
+            let custom = summary(solidjs_compiler::transform_directives(
                 source.clone(),
-                Some(options()),
+                Some(options(Some("use action"))),
             ));
-            let rebuilt = summary(solidjs_compiler::rebuilt::transform_directives(
-                &source,
-                Some(&options()),
-            ));
-            if legacy
+            if default
                 .as_ref()
-                .is_ok_and(|(_, _, _, functions)| !functions.is_empty())
+                .is_ok_and(|(_, _, functions)| !functions.is_empty())
             {
                 extracted += 1;
             }
-            assert_eq!(rebuilt, legacy, "{mode}: {}", input.path.display());
+            assert_eq!(custom, default, "{mode}: {}", input.path.display());
         }
     }
     assert!(extracted >= 100, "only {extracted} runs extract");
 }
 
-/// The rebuilt `transform` is exercised: under every DOM option variant it compiles real inputs
-/// (not just probes) with templates and with component calls, and agrees with legacy on every input it compiles.
+/// `transform` is exercised: under every DOM option variant it compiles real inputs (not just
+/// probes) with templates and with component calls.
 #[test]
-fn rebuilt_transform_compiles_real_inputs() {
+fn transform_compiles_real_inputs() {
     use solid_diff::{Coverage, rebuild_coverage};
     let inputs = solid_diff::inputs::discover();
     let tasks: Vec<_> = all_tasks()
@@ -694,10 +328,6 @@ fn rebuilt_transform_compiles_real_inputs() {
                 let mut components = 0;
                 for input in inputs.iter().filter(|input| task.applies_to(input)) {
                     let coverage = rebuild_coverage(task, input).expect("a transform task");
-                    if matches!(coverage, Coverage::Fallback(_)) {
-                        continue;
-                    }
-                    assert_agrees(task, input);
                     let probe = input.path.components().any(|c| c.as_os_str() == "probes");
                     if coverage == Coverage::Templates && !probe {
                         templates += 1;
@@ -727,10 +357,9 @@ fn rebuilt_transform_compiles_real_inputs() {
     });
 }
 
-/// A module is compiled by the rebuild only as a whole: one unported root sends all of it to
-/// legacy, and so does a binding the static-values fact cannot answer.
+/// What the DOM `transform` makes of its probes: templates, component calls, or a compile error.
 #[test]
-fn rebuilt_transform_falls_back_per_module() {
+fn dom_transform_probes() {
     use solid_diff::{Coverage, rebuild_coverage};
     let inputs = solid_diff::inputs::discover();
     let task = all_tasks()
@@ -806,7 +435,7 @@ fn rebuilt_transform_falls_back_per_module() {
     ] {
         assert_eq!(coverage(probe), Coverage::Components, "{probe}");
     }
-    // A fragment child of a native element is legacy's compile error, reported by the rebuild.
+    // A fragment child of a native element is a compile error.
     assert_eq!(
         coverage("dom-fragments-child-error.tsx"),
         Coverage::NoTemplates
@@ -890,10 +519,9 @@ fn rebuilt_transform_falls_back_per_module() {
     }
 }
 
-/// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their
-/// expressions (the `rebuilt_transform_compiles_real_inputs` control checks they agree).
+/// Nested roots are exercised: real inputs whose roots hold roots in their expressions compile.
 #[test]
-fn rebuilt_transform_compiles_real_nested_roots() {
+fn transform_compiles_real_nested_roots() {
     use solid_diff::{Coverage, rebuild_coverage};
     use solid_semantic::{Needs, Options};
     let inputs = solid_diff::inputs::discover();
@@ -948,11 +576,10 @@ fn rebuilt_transform_compiles_real_nested_roots() {
     );
 }
 
-/// The rebuilt SSR `transform` is exercised: under every SSR option variant it compiles real
-/// inputs with templates and with component calls only, and agrees with legacy on every input it
-/// compiles.
+/// The SSR `transform` is exercised: under every SSR option variant it compiles real inputs with
+/// templates and with component calls only.
 #[test]
-fn rebuilt_ssr_transform_compiles_real_inputs() {
+fn ssr_transform_compiles_real_inputs() {
     use solid_diff::{Coverage, rebuild_coverage};
     let inputs = solid_diff::inputs::discover();
     let tasks: Vec<_> = all_tasks()
@@ -968,10 +595,6 @@ fn rebuilt_ssr_transform_compiles_real_inputs() {
                 let mut components = 0;
                 for input in inputs.iter().filter(|input| task.applies_to(input)) {
                     let coverage = rebuild_coverage(task, input).expect("a transform task");
-                    if matches!(coverage, Coverage::Fallback(_)) {
-                        continue;
-                    }
-                    assert_agrees(task, input);
                     let probe = input.path.components().any(|c| c.as_os_str() == "probes");
                     if coverage == Coverage::Templates && !probe {
                         templates += 1;
@@ -1000,9 +623,9 @@ fn rebuilt_ssr_transform_compiles_real_inputs() {
     });
 }
 
-/// What the rebuilt SSR `transform` compiles and refuses, on its probes.
+/// What the SSR `transform` makes of its probes.
 #[test]
-fn rebuilt_ssr_transform_probes() {
+fn ssr_transform_probes() {
     use solid_diff::{Coverage, rebuild_coverage};
     let inputs = solid_diff::inputs::discover();
     let task = all_tasks()
@@ -1128,11 +751,10 @@ fn rebuilt_ssr_transform_probes() {
     );
 }
 
-/// The rebuilt universal `transform` is exercised: under every universal option variant it
-/// compiles real inputs with `createElement` calls, and agrees with legacy on every input it
-/// compiles.
+/// The universal `transform` is exercised: under every universal option variant it compiles
+/// real inputs with `createElement` calls.
 #[test]
-fn rebuilt_universal_transform_compiles_real_inputs() {
+fn universal_transform_compiles_real_inputs() {
     use solid_diff::{Coverage, rebuild_coverage};
     let inputs = solid_diff::inputs::discover();
     let tasks: Vec<_> = all_tasks()
@@ -1147,10 +769,6 @@ fn rebuilt_universal_transform_compiles_real_inputs() {
                 let mut elements = 0;
                 for input in inputs.iter().filter(|input| task.applies_to(input)) {
                     let coverage = rebuild_coverage(task, input).expect("a transform task");
-                    if matches!(coverage, Coverage::Fallback(_)) {
-                        continue;
-                    }
-                    assert_agrees(task, input);
                     let probe = input.path.components().any(|c| c.as_os_str() == "probes");
                     if coverage == Coverage::Templates && !probe {
                         elements += 1;
@@ -1167,9 +785,9 @@ fn rebuilt_universal_transform_compiles_real_inputs() {
     });
 }
 
-/// What the rebuilt universal `transform` compiles and refuses, on its probes.
+/// What the universal `transform` makes of its probes.
 #[test]
-fn rebuilt_universal_transform_probes() {
+fn universal_transform_probes() {
     use solid_diff::{Coverage, rebuild_coverage};
     let inputs = solid_diff::inputs::discover();
     let task = all_tasks()
@@ -1211,11 +829,11 @@ fn rebuilt_universal_transform_probes() {
     }
 }
 
-/// Error parity: over the probes, the rebuild raises every kind of error it implements itself,
-/// with legacy's message and position: parse errors, removed 1.x attributes, the validator,
-/// fragment children, the server-function rules, and option errors.
+/// Every kind of compile error is reached by some probe: parse errors, removed 1.x attributes,
+/// the validator, fragment children, the passes' option checks, the server-function rules, and
+/// the compiler's own codes. (Each error's text is in the snapshot's `error` field.)
 #[test]
-fn rebuilt_errors_match_legacy() {
+fn every_error_kind_is_reached() {
     let inputs: Vec<_> = solid_diff::inputs::discover()
         .into_iter()
         .filter(|input| input.path.components().any(|c| c.as_os_str() == "probes"))
@@ -1238,52 +856,14 @@ fn rebuilt_errors_match_legacy() {
             ) || task.name.starts_with("config/")
         })
         .collect();
-    // The intended changes are left out: TSRX error positions without a source map (step 1),
-    // checked against legacy's with a source map below, and the first of several errors
-    // (step 5).
-    let (tsrx, inputs): (Vec<_>, Vec<_>) = inputs
-        .into_iter()
-        .filter(|input| {
-            input.kind == InputKind::Tsrx || !tasks.iter().any(|task| intended_change(task, input))
-        })
-        .partition(|input| input.kind == InputKind::Tsrx);
-    let report = solid_diff::errors::error_parity(&inputs, &tasks, 4);
-    let disagreed: Vec<_> = report
-        .classes
-        .iter()
-        .filter(|(_, class)| class.differed > 0)
-        .collect();
-    assert!(disagreed.is_empty(), "{disagreed:?}");
-    let mapped: Vec<_> = all_tasks()
-        .into_iter()
-        .filter(|task| {
-            tasks.iter().any(|t| t.name == task.name) && !intended_change(task, &tsrx[0])
-        })
-        .collect();
-    let tsrx_report = solid_diff::errors::error_parity(&tsrx, &mapped, 4);
-    assert!(
-        tsrx_report
-            .classes
-            .values()
-            .all(|class| class.differed == 0),
-        "{:?}",
-        tsrx_report.classes
-    );
-    let map_task = tasks
-        .iter()
-        .find(|task| task.name == "jsx/dom/source-map")
-        .unwrap();
-    for probe in &tsrx {
-        let dom = tasks.iter().find(|task| task.name == "jsx/dom").unwrap();
-        assert_eq!(
-            solid_diff::Rebuilt.run(dom, probe).error,
-            Legacy.run(map_task, probe).error,
-            "{:?}",
-            probe.path
-        );
+    let mut errors = Vec::new();
+    for input in &inputs {
+        for task in tasks.iter().filter(|task| task.applies_to(input)) {
+            errors.extend(solid_diff::Rebuilt.run(task, input).error);
+        }
     }
     for kind in [
-        "on <_> was removed in Solid",
+        "was removed in Solid",
         "namespace, which was removed in Solid",
         "The HTML provided is malformed",
         "Fragments can only be used top level in JSX",
@@ -1293,33 +873,27 @@ fn rebuilt_errors_match_legacy() {
         "Identifiers in JSX cannot contain hyphens",
         "Missing initializer in const declaration",
         "Unexpected token",
-        "transformRefresh _ option must be",
+        "option must be \"vite\" or \"standard\"",
         "transformRefresh does not support",
-        "transformDirectives requires a _ option of",
-        "transformDirectives _ option must be",
-        "transformDirectives requires a _ option",
+        "transformDirectives requires a `mode` option",
+        "transformDirectives `env` option must be",
         "server functions cannot capture",
         "module can only export server functions",
+        "import and export declarations are only allowed at the top level of a module",
+        "A component ref cannot be an optional chain",
+        "An <option>'s value, selected and text cannot be JSX",
     ] {
-        let rebuilt: usize = report
-            .classes
-            .iter()
-            .filter(|(class, _)| class.contains(kind))
-            .map(|(_, class)| class.rebuilt)
-            .sum();
         assert!(
-            rebuilt > 0,
-            "no error of kind {kind:?} raised by the rebuild"
+            errors.iter().any(|error| error.contains(kind)),
+            "no error of kind {kind:?}"
         );
     }
 }
 
 /// The `.tsrx` probes are TSRX inputs: they get `tsrx-projection` and neither `refresh` nor
-/// `source-names`; with or without a source map the rebuilt `transform` compiles them (slices
-/// S3 to S6, and simplification steps 1 and 2), reporting the error of every one the TSRX
-/// frontend rejects; and legacy's outcome on each is
-/// either an error or a stylesheet (empty without a `<style>`), so the harness compares `css`
-/// and `css_hash` for TSRX.
+/// `source-names`; with or without a source map `transform` compiles them, reporting the error
+/// of every one the TSRX frontend rejects; and the outcome of each is either an error or a
+/// stylesheet (empty without a `<style>`), so the snapshot hashes `css` and `css_hash` for TSRX.
 #[test]
 fn tsrx_probes_are_tsrx_and_covered() {
     use solid_diff::{Coverage, rebuild_coverage};
@@ -1335,7 +909,7 @@ fn tsrx_probes_are_tsrx_and_covered() {
     for probe in &probes {
         assert_eq!(probe.kind, InputKind::Tsrx, "{}", probe.filename);
         let dom = tasks.iter().find(|task| task.name == "jsx/dom").unwrap();
-        let legacy = Legacy.run(dom, probe);
+        let outcome = solid_diff::Rebuilt.run(dom, probe);
         for task in &tasks {
             let applies = task.applies_to(probe);
             if task.name == "tsrx-projection" || task.name.starts_with("jsx/") {
@@ -1350,8 +924,8 @@ fn tsrx_probes_are_tsrx_and_covered() {
             ) {
                 match rebuild_coverage(task, probe) {
                     Some(Coverage::Templates) => compiled += 1,
-                    // The frontend's error, which legacy reports too.
-                    Some(Coverage::NoTemplates) if legacy.error.is_some() => reported += 1,
+                    // The frontend's error.
+                    Some(Coverage::NoTemplates) if outcome.error.is_some() => reported += 1,
                     // The `requireImportSource` skip.
                     Some(Coverage::NoTemplates) => {}
                     other => panic!("{} on {}: {other:?}", task.name, probe.filename),
@@ -1365,12 +939,6 @@ fn tsrx_probes_are_tsrx_and_covered() {
         ] {
             let plain = tasks.iter().find(|task| task.name == plain).unwrap();
             let mapped = tasks.iter().find(|task| task.name == mapped).unwrap();
-            if [plain, mapped]
-                .iter()
-                .any(|task| matches!(rebuild_coverage(task, probe), Some(Coverage::Fallback(_))))
-            {
-                continue;
-            }
             let (plain_out, mapped_out) = (
                 solid_diff::Rebuilt.run(plain, probe),
                 solid_diff::Rebuilt.run(mapped, probe),
@@ -1383,9 +951,9 @@ fn tsrx_probes_are_tsrx_and_covered() {
                 probe.filename
             );
         }
-        match (&legacy.error, &legacy.css) {
+        match (&outcome.error, &outcome.css) {
             (Some(_), _) => errors += 1,
-            (None, Some(_)) => styled += usize::from(legacy.css_hash.is_some()),
+            (None, Some(_)) => styled += usize::from(outcome.css_hash.is_some()),
             (None, None) => panic!("{}: a TSRX output without css", probe.filename),
         }
     }

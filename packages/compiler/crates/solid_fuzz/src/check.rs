@@ -142,10 +142,10 @@ pub struct Stats {
     pub generated: u64,
     pub mutated: u64,
     /// Inputs the rebuild compiled itself, to templates or component calls, under `jsx/dom` and
-    /// `jsx/ssr` (the rest it refused, or they hold no JSX or are compile errors).
+    /// `jsx/ssr` (the rest hold no JSX or are compile errors).
     pub rebuilt_dom: u64,
     pub rebuilt_ssr: u64,
-    /// Inputs rejected under `jsx/dom` (by the rebuild, or legacy for the modules it refuses).
+    /// Inputs rejected under `jsx/dom`.
     pub errors_dom: u64,
     pub comparisons: u64,
     /// Outputs whose code was checked, and span comparisons.

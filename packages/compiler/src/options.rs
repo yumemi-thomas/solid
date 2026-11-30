@@ -1,6 +1,6 @@
 //! The napi option and result types of the `transform*` exports. `index.js` validates and
 //! normalizes the options JavaScript passes before they reach these types; `types.d.ts` is the
-//! public contract. `rebuilt.rs` and `legacy.rs` turn them into each compiler's own options.
+//! public contract. `rebuilt.rs` turns them into the pipeline's options.
 
 use napi::Either;
 use napi_derive::napi;

@@ -4,28 +4,21 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
-description = "Runs two compilers over every input and option set and compares their output byte for byte."
+description = "Runs the compiler over every input and option set and compares its outcomes with a snapshot."
 
 [dependencies]
-solid_legacy = { path = "../solid_legacy", features = ["trace"] }
 solidjs-compiler = { path = "../.." }
 solid_kernel.workspace = true
 solid_syntax.workspace = true
-solid_semantic.workspace = true
-# The plan answers what legacy asks about the nodes its rewrites produce (`--facts`).
-solid_plan.workspace = true
 solid_compile.workspace = true
 # The `tsrx-projection` task.
 solid_tsrx_typecheck.workspace = true
-# `hoistProps` records each props object it considers (`--facts`).
-solid_emit_ssr = { workspace = true, features = ["trace"] }
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_ast_visit.workspace = true
 # `--canonical` tokenizes outputs.
 oxc_parser.workspace = true
 oxc_span.workspace = true
-oxc_syntax.workspace = true
 oxc_sourcemap.workspace = true
 # `--passes` reprints outputs without comments.
 oxc_codegen.workspace = true
@@ -34,8 +27,9 @@ rustc-hash.workspace = true
 napi = { version = "3.12", default-features = false, features = ["napi4", "noop"] }
 
 [dev-dependencies]
-# The DOM precheck's control.
-solid_emit_dom.workspace = true
+# The nested-roots control builds plans; the golden facts test analyzes the probes.
+solid_plan.workspace = true
+solid_semantic.workspace = true
 
 [[bin]]
 name = "solid-diff"

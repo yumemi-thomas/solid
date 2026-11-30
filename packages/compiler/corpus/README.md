@@ -27,11 +27,6 @@ node scripts/corpus.mjs show <source> <file> <task>
 cargo bench --bench compile                   # wall time locally; CodSpeed counts instructions in CI
 ```
 
-By default (and with `SOLID_COMPILER_PIPELINE=new`), `run` takes the rebuilt `transform` for
-every module it implements and legacy for the rest; with `legacy`, legacy for every module. The
-ledger is the contract under the default pipeline only: once an intended output change lands, it
-moves under `legacy`, which is a rollback switch, not a contract (`docs/legacy-removal.md`).
-
 `run` needs a built binding (`pnpm run build`) and, for the Babel verdicts, a built
 `@solidjs/babel-plugin`.
 

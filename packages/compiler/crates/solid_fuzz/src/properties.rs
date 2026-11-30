@@ -8,13 +8,10 @@ use oxc_allocator::Allocator;
 use oxc_ast_visit::VisitMut;
 use oxc_span::{SPAN, SourceType, Span};
 use solid_compile::{
-    DomOptions, DynamicOptions, Generate, SsrOptions, TransformOptions, Transformed,
-    UniversalOptions,
+    DomOptions, DynamicOptions, Generate, SsrOptions, TransformOptions, UniversalOptions,
 };
-use solid_diff::tasks::{TaskKind, vite_chain_refused};
-use solid_diff::{
-    Compiler, Coverage, Difference, Input, InputKind, Outcome, Rebuilt, Task, rebuild_coverage,
-};
+use solid_diff::tasks::TaskKind;
+use solid_diff::{Compiler, Difference, Input, InputKind, Outcome, Rebuilt, Task};
 use solid_kernel::Document;
 
 /// What one input's checks covered.
@@ -22,7 +19,7 @@ use solid_kernel::Document;
 pub struct Checked {
     /// Outputs parsed, reprinted and searched for undeclared names.
     pub outputs: u64,
-    /// Modes compiled with and without spans, both to code or both refused.
+    /// Modes compiled with and without spans, both to code or both to an error.
     pub spans: u64,
 }
 
@@ -49,14 +46,20 @@ pub fn violations(input: &Input, tasks: &[Task], checked: &mut Checked) -> Vec<D
                 format!("{field} changed on a second run"),
             ));
         }
+        // No input breaks an invariant (`solid/internal`).
+        if let Some(error) = &outcome.error
+            && error.starts_with("Internal compiler error")
+        {
+            found.push(violation(
+                task,
+                input,
+                "internal",
+                "no internal compile error",
+                error.clone(),
+            ));
+        }
         // A pass with nothing to do (or an input it cannot parse) returns the source as it is.
-        // A module the rebuild refuses is legacy's output, not checked until the refusals are
-        // gone.
-        if outcome.error.is_none()
-            && checkable
-            && emits_code(task)
-            && outcome.code != input.source
-            && !refused(task, input)
+        if outcome.error.is_none() && checkable && emits_code(task) && outcome.code != input.source
         {
             checked.outputs += 1;
             output(task, input, &outcome.code, &mut found);
@@ -108,18 +111,6 @@ fn checkable(input: &Input) -> bool {
             &Document::new(&input.source, &input.filename),
         )
         .is_ok()
-}
-
-/// Whether the host compiled `input` with legacy under `task`: a `transform` the rebuild
-/// refuses (in the Vite chain, the module as `transform` receives it).
-pub fn refused(task: &Task, input: &Input) -> bool {
-    match &task.kind {
-        TaskKind::Transform(_) => {
-            matches!(rebuild_coverage(task, input), Some(Coverage::Fallback(_)))
-        }
-        TaskKind::ViteChain { ssr } => vite_chain_refused(input, *ssr),
-        _ => false,
-    }
 }
 
 /// Every task returns code, except the typecheck projection, which returns TSX checked by its own
@@ -206,7 +197,7 @@ impl<'a> VisitMut<'a> for ClearSpans {
 
 /// Span independence: under each mode, the module with every span cleared compiles as it does
 /// with them. Modules with comments are left out (comments are placed by position), and so is
-/// SSR's `hoistProps` (its sites are keyed by span, as legacy's are).
+/// SSR's `hoistProps` (its sites are keyed by span).
 fn spans(input: &Input, found: &mut Vec<Difference>, checked: &mut Checked) {
     if input.kind != InputKind::Jsx {
         return;
@@ -231,7 +222,7 @@ fn spans(input: &Input, found: &mut Vec<Difference>, checked: &mut Checked) {
     }
 }
 
-/// The code, or what the transform gave instead (`refused: …`, `error`); `None` when the module
+/// The code, or what the transform gave instead (`error`); `None` when the module
 /// does not parse or holds a comment.
 fn compile(input: &Input, generate: Generate<'_>, clear: bool) -> Option<Result<String, String>> {
     let allocator = Allocator::default();
@@ -257,10 +248,7 @@ fn compile(input: &Input, generate: Generate<'_>, clear: bool) -> Option<Result<
     };
     Some(
         match solid_compile::transform_module(&allocator, module, &options) {
-            Ok(Transformed::Output(output)) => Ok(output.code),
-            Ok(Transformed::Unsupported(unsupported)) => {
-                Err(format!("refused: {}", unsupported.reason))
-            }
+            Ok(output) => Ok(output.code),
             Err(_) => Err("error".to_owned()),
         },
     )

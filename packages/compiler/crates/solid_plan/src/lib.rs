@@ -73,47 +73,35 @@ impl PlanOptions<'_> {
 /// module reaches. Public surface.
 pub const INTERNAL: &str = "solid/internal";
 
-/// Why the rebuild stops on a module: the first construct met that it does not implement yet
-/// (the caller compiles the module some other way), or a broken invariant ([`Self::internal`]).
+/// A broken invariant of the rebuild, on input no valid module reaches: reported as the internal
+/// compile error [`INTERNAL`], never compiled another way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unsupported {
     pub span: Span,
+    /// The invariant that broke.
     pub reason: &'static str,
-    /// An invariant broke: reported as an internal compile error, never compiled another way.
-    pub internal: bool,
 }
 
 impl Unsupported {
-    pub fn new(span: Span, reason: &'static str) -> Self {
-        Self {
-            span,
-            reason,
-            internal: false,
-        }
-    }
-
     /// An invariant that no valid input breaks, named by `invariant`.
     pub fn internal(span: Span, invariant: &'static str) -> Self {
         Self {
             span,
             reason: invariant,
-            internal: true,
         }
     }
 
-    /// The internal compile error ([`INTERNAL`]), for a broken invariant.
-    pub fn internal_error(&self) -> Option<solid_kernel::Diagnostic> {
-        self.internal.then(|| {
-            solid_kernel::Diagnostic::error(
-                INTERNAL,
-                self.span,
-                format!(
-                    "Internal compiler error ({}). Please report this module at \
-                     https://github.com/solidjs/solid/issues",
-                    self.reason
-                ),
-            )
-        })
+    /// The internal compile error ([`INTERNAL`]).
+    pub fn diagnostic(&self) -> solid_kernel::Diagnostic {
+        solid_kernel::Diagnostic::error(
+            INTERNAL,
+            self.span,
+            format!(
+                "Internal compiler error ({}). Please report this module at \
+                 https://github.com/solidjs/solid/issues",
+                self.reason
+            ),
+        )
     }
 }
 

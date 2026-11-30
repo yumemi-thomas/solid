@@ -1,16 +1,19 @@
-//! The napi host. Each export runs either the legacy compiler or the rebuilt pipeline
-//! (`exports.rs`); `options.rs` holds the napi option and result types, which `rebuilt.rs`
-//! adapts to the pipeline and `legacy.rs` to the legacy compiler; `stats.rs` counts, when asked,
-//! how many `transform` calls the rebuild took; `typecheck.rs` is the TSRX typecheck
+//! The compiler's host crate: the host-independent Rust API (`api.rs`, see the README) and the
+//! napi binding. Each napi export (`exports.rs`) runs the compiler's pipeline (`rebuilt.rs`) on
+//! the napi option and result types (`options.rs`); `typecheck.rs` is the TSRX typecheck
 //! projection's export.
+
+mod api;
 
 // The host-independent Rust API (see the README).
 #[cfg(all(feature = "tsrx", not(feature = "node")))]
-pub use solid_legacy::project_tsrx_for_typecheck;
-pub use solid_legacy::{
+pub use api::project_tsrx_for_typecheck;
+pub use api::{
     CompileError, CompileErrorKind, CompileOptions, CompileOutput, Generate, Renderer, SourceNames,
-    Syntax, Wrapper, compile, compile_program, style,
+    Syntax, Wrapper, compile, compile_program,
 };
+/// The scoped-CSS engine, which lives in its own crate.
+pub use solid_style as style;
 #[cfg(feature = "tsrx")]
 pub use solid_tsrx_typecheck::{
     TsrxEmbeddedRegion, TsrxEmbeddedRegionKind, TsrxTypecheckMapping, TsrxTypecheckProjection,
@@ -20,13 +23,9 @@ pub use solid_tsrx_typecheck::{
 #[cfg(feature = "node")]
 mod exports;
 #[cfg(feature = "node")]
-pub mod legacy;
-#[cfg(feature = "node")]
 mod options;
 #[cfg(feature = "node")]
 pub mod rebuilt;
-#[cfg(feature = "node")]
-mod stats;
 #[cfg(all(feature = "node", feature = "tsrx"))]
 mod typecheck;
 
