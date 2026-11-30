@@ -948,10 +948,14 @@ of three times (a change in `solidjs/solid-vite-plugin`, after this lands).
 - **Rust fixtures** per crate: `crates/<crate>/tests/fixtures/<case>/input.tsx` and one
   `output.<mode>.js` per mode, run by a shared harness without Node.
 - **Corpus ledger**: the contract above.
-- **Differential harness** (`crates/solid_diff`): runs the legacy and the rebuilt exports over
-  every input (fixtures, this repository's Solid 2 code, the fetched corpus) and 54 tasks (each
-  mode, one variant per option, each pass, the Vite chain) and compares code, maps, CSS,
-  metadata and error messages byte for byte. `cargo run -p solid_diff --release`.
+- **Snapshot harness** (`crates/solid_diff`): runs the rebuilt exports over every input
+  (fixtures, this repository's Solid 2 code, the fetched corpus) and 84 tasks (each mode, one
+  variant per option, each pass, the Vite chain) and compares a hash of each field (code, maps,
+  CSS, metadata, error message) with a snapshot: `crates/solid_diff/snapshot.tsv` (committed,
+  the in-repo inputs) and `corpus/.cache/snapshot.tsv` (the corpus, recorded locally or as a CI
+  artifact). `cargo run -p solid_diff --release`; `-- --record` accepts an intended change.
+  While legacy is in the tree, `-- --legacy` compares the two compilers in-process, byte for
+  byte (`docs/legacy-removal.md`).
 - **Benchmarks**: `benches/compile.rs`, under CodSpeed in CI.
 - **Structure**: `tests/structure.rs` for crate dependencies and the `analyze` rule.
 

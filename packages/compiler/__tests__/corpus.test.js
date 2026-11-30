@@ -4,15 +4,7 @@
 //
 // The sources are fetched, not committed. Without them the suite is skipped,
 // unless SOLID_CORPUS_REQUIRED is set.
-//
-// With SOLID_CORPUS_BOTH set, the ledger also runs under
-// SOLID_COMPILER_PIPELINE=both: every `transform` the rebuild implements is
-// compiled by the rebuild and by legacy, and any difference throws, which
-// moves a ledger cell. The binding reads the variable once per process, so
-// that run happens in a child process per source.
 
-const { spawnSync } = require("child_process");
-const path = require("path");
 const corpus = require("../corpus/lib.js");
 const compiler = require("..");
 
@@ -46,31 +38,3 @@ describe("real-world corpus ledger", () => {
     );
   });
 });
-
-describe.runIf(process.env.SOLID_CORPUS_BOTH)(
-  "real-world corpus ledger, SOLID_COMPILER_PIPELINE=both",
-  () => {
-    if (missing.length && process.env.SOLID_CORPUS_REQUIRED) {
-      it("has every source fetched", () => {
-        throw new Error(`corpus sources not fetched: ${missing.map(s => s.name).join(", ")}.`);
-      });
-    }
-    if (!fetched.length) {
-      it.skip("no corpus source fetched (run `node scripts/corpus.mjs fetch`)", () => {});
-      return;
-    }
-    const script = path.join(__dirname, "..", "scripts", "corpus.mjs");
-    it.each(fetched.map(source => [source.name]))(
-      "%s",
-      name => {
-        const child = spawnSync(process.execPath, [script, "run", "--no-babel", "--source", name], {
-          env: { ...process.env, SOLID_COMPILER_PIPELINE: "both" },
-          encoding: "utf8"
-        });
-        if (child.status !== 0) throw new Error(`${child.stdout}${child.stderr}`);
-        expect(child.stdout).toMatch(/ 0 moved /);
-      },
-      120_000
-    );
-  }
-);

@@ -1,10 +1,11 @@
 //! `solid-diff`: compare compilers over every input and task.
 //!
 //! ```sh
-//! solid-diff [--filter <path text>] [--task <prefix>] [--show <n>]   # legacy vs rebuilt, in-process
-//! solid-diff --record [<file>]                                       # snapshot this build's outputs
-//! solid-diff --against [<file>]                                      # compare this build with a snapshot
-//! solid-diff --dump <task> <path>                                    # print one outcome
+//! solid-diff [--filter <path text>] [--task <prefix>] [--show <n>]   # the rebuild against the default snapshots
+//! solid-diff --legacy [--filter …]                                   # legacy vs rebuilt, in-process
+//! solid-diff --record [<file>] [--legacy]                            # snapshot the rebuild's (legacy's) outputs
+//! solid-diff --against [<file>] [--legacy]                           # compare the rebuild (legacy) with a snapshot
+//! solid-diff --dump <task> <path> [--legacy]                         # print one outcome of the rebuild (legacy)
 //! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task, and why `jsx/dom`, `jsx/ssr`, `jsx/ssr/hoist-props-off`, `jsx/universal` and `jsx/dynamic` fall back
 //! solid-diff --bench [--task <prefix>] [--plain]                      # time rebuilt vs legacy `transform` where the rebuild compiles
 //! solid-diff --try <file> [--task <prefix>]                          # legacy's output and the rebuild's verdict, per DOM task
@@ -20,8 +21,13 @@
 //! `--inputs-from <file>` keeps only the inputs whose paths the file lists, one per line;
 //! `--list` prints the paths of the inputs `jsx/dom` applies to.
 //!
-//! Exits 1 when anything differs. The in-process comparison runs every task through legacy and
-//! through the rebuild (ported exports rebuilt, the others legacy).
+//! With no mode flag, the rebuild is compared with the default snapshots; without a corpus
+//! snapshot (a fresh checkout), the corpus inputs are compared with legacy in-process instead.
+//! `--legacy` is the in-process comparison for every input: each task through legacy and
+//! through the rebuild as the host routes it (refused modules fall back to legacy). It goes
+//! with legacy.
+//!
+//! Exits 1 when anything differs or moved.
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -141,7 +147,11 @@ fn main() -> ExitCode {
             .iter()
             .find(|input| input.path.to_string_lossy() == path.as_str())
             .expect("unknown input path");
-        let outcome = Legacy.run(task, input);
+        let outcome = if args.iter().any(|arg| arg == "--legacy") {
+            Legacy.run(task, input)
+        } else {
+            Rebuilt.run(task, input)
+        };
         println!("{}", outcome.code);
         for (name, value) in [
             ("map", &outcome.map),
@@ -400,6 +410,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    let legacy = args.iter().any(|arg| arg == "--legacy");
     let filtered =
         filter.is_some() || task_prefix.is_some() || args.iter().any(|a| a == "--inputs-from");
     // `--record` / `--against` with no file use the default snapshots: the committed one for
@@ -424,6 +435,10 @@ fn main() -> ExitCode {
         )
     };
 
+    // The compiler a snapshot records or is compared with: the rebuild, or legacy under
+    // `--legacy` while it is in the tree.
+    let subject: &dyn Compiler = if legacy { &Legacy } else { &Rebuilt };
+
     if let Some(files) = snapshot_files("--record") {
         if filtered
             && args
@@ -438,9 +453,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
         for (file, inputs) in files {
-            let text = snapshot::record(&Legacy, &inputs, &tasks, threads);
+            let text = snapshot::record(subject, &inputs, &tasks, threads);
             std::fs::write(&file, &text).expect("write snapshot");
-            println!("recorded {} outcomes to {file}", text.lines().count());
+            println!(
+                "recorded {} outcomes of {} to {file}",
+                text.lines().count(),
+                subject.name()
+            );
         }
         return ExitCode::SUCCESS;
     }
@@ -448,18 +467,7 @@ fn main() -> ExitCode {
     if let Some(files) = snapshot_files("--against") {
         let mut failed = false;
         for (file, inputs) in files {
-            let Ok(mut before) = std::fs::read_to_string(&file) else {
-                eprintln!("no snapshot at {file} (--record writes it)");
-                failed = true;
-                continue;
-            };
-            let after = snapshot::record(&Legacy, &inputs, &tasks, threads);
-            if filtered {
-                before = snapshot::restrict(&before, &after);
-            }
-            let moved = snapshot::compare(&before, &after);
-            failed |= !moved.is_empty();
-            report_moved(&file, &moved, after.lines().count(), show);
+            failed |= !against(subject, &file, &inputs, &tasks, filtered, threads, show);
         }
         return if failed {
             ExitCode::FAILURE
@@ -469,16 +477,48 @@ fn main() -> ExitCode {
     }
 
     let started = std::time::Instant::now();
-    let report = compare(&Legacy, &Rebuilt, &inputs, &tasks, threads);
-    println!(
-        "{} inputs × {} tasks: {} comparisons ({} agreed errors), {} differences in {:.1}s",
-        report.inputs,
-        tasks.len(),
-        report.comparisons,
-        report.errors_agreed,
-        report.differences.len(),
-        started.elapsed().as_secs_f64()
-    );
+    let passed = if legacy {
+        // The in-process comparison with legacy, the oracle before the snapshot.
+        differential(&inputs, &tasks, threads, show)
+    } else {
+        // The rebuild against the default snapshots. Without a corpus snapshot (a fresh
+        // checkout, CI), the corpus is compared with legacy in-process while legacy remains.
+        let (corpus, repo): (Vec<_>, Vec<_>) = inputs
+            .iter()
+            .cloned()
+            .partition(solid_diff::Input::in_corpus);
+        let mut passed = against(
+            subject,
+            &snapshot::repo_file().display().to_string(),
+            &repo,
+            &tasks,
+            filtered,
+            threads,
+            show,
+        );
+        let corpus_file = snapshot::corpus_file();
+        if corpus.is_empty() {
+            // No corpus fetched: nothing to compare.
+        } else if corpus_file.exists() {
+            passed &= against(
+                subject,
+                &corpus_file.display().to_string(),
+                &corpus,
+                &tasks,
+                filtered,
+                threads,
+                show,
+            );
+        } else {
+            println!(
+                "no corpus snapshot at {} (--record writes it): the corpus against legacy, in-process",
+                corpus_file.display()
+            );
+            passed &= differential(&corpus, &tasks, threads, show);
+        }
+        passed
+    };
+    println!("({:.1}s)", started.elapsed().as_secs_f64());
     for (task, total, templates, components, plain) in coverage(&inputs, &tasks, threads)
         .into_iter()
         .filter(|(task, ..)| task == "jsx/dom" || task == "jsx/ssr" || task == "jsx/universal")
@@ -488,6 +528,53 @@ fn main() -> ExitCode {
             templates + components + plain
         );
     }
+    if passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// Records `subject` over `inputs` and compares it with the snapshot in `file`, cut to what was
+/// recorded when the run is `filtered`. Whether nothing moved.
+fn against(
+    subject: &dyn Compiler,
+    file: &str,
+    inputs: &[solid_diff::Input],
+    tasks: &[solid_diff::Task],
+    filtered: bool,
+    threads: usize,
+    show: usize,
+) -> bool {
+    let Ok(mut before) = std::fs::read_to_string(file) else {
+        eprintln!("no snapshot at {file} (--record writes it)");
+        return false;
+    };
+    let after = snapshot::record(subject, inputs, tasks, threads);
+    if filtered {
+        before = snapshot::restrict(&before, &after);
+    }
+    let moved = snapshot::compare(&before, &after);
+    report_moved(file, subject.name(), &moved, after.lines().count(), show);
+    moved.is_empty()
+}
+
+/// Legacy and the rebuild in-process, field by field. Whether they agree.
+fn differential(
+    inputs: &[solid_diff::Input],
+    tasks: &[solid_diff::Task],
+    threads: usize,
+    show: usize,
+) -> bool {
+    let report = compare(&Legacy, &Rebuilt, inputs, tasks, threads);
+    println!(
+        "legacy vs rebuilt: {} inputs × {} tasks: {} comparisons ({} agreed errors), {} differences",
+        report.inputs,
+        tasks.len(),
+        report.comparisons,
+        report.errors_agreed,
+        report.differences.len(),
+    );
     for difference in report.differences.iter().take(show) {
         let (expected, actual) = first_line_diff(&difference.expected, &difference.actual);
         println!(
@@ -497,22 +584,30 @@ fn main() -> ExitCode {
             difference.input.display(),
         );
     }
-    if report.differences.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
+    report.differences.is_empty()
 }
 
 /// What moved against one snapshot, per task and field, with a few examples.
-fn report_moved(file: &str, moved: &[snapshot::Moved], outcomes: usize, show: usize) {
+fn report_moved(
+    file: &str,
+    subject: &str,
+    moved: &[snapshot::Moved],
+    outcomes: usize,
+    show: usize,
+) {
     let mut by_task: BTreeMap<(&str, String), usize> = BTreeMap::new();
     for entry in moved {
         *by_task
             .entry((entry.task.as_str(), entry.fields.join("+")))
             .or_default() += 1;
     }
-    println!("{file}: {} of {outcomes} outcomes moved", moved.len());
+    let file = file
+        .strip_prefix(&format!("{}/", solid_diff::repo_dir().display()))
+        .unwrap_or(file);
+    println!(
+        "{subject} against {file}: {} of {outcomes} outcomes moved",
+        moved.len()
+    );
     for ((task, fields), count) in &by_task {
         println!("  {count:>6}  {task} [{fields}]");
     }
