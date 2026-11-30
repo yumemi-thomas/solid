@@ -75,4 +75,4 @@ name = "compile"
 harness = false
 
 [build-dependencies]
-napi-build = "2.4"
+napi-build = "2.7"
