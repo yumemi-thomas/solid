@@ -172,7 +172,8 @@ impl Precheck<'_> {
                     }
                 }
                 Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
-                    self.fail(attribute.span, "JSX attribute value");
+                    // Wrapped before the precheck (`solid_syntax::normalize_jsx_attribute_values`); the
+                    // builder refuses one that was not.
                 }
                 Some(JSXAttributeValue::StringLiteral(_)) | None => {}
             }

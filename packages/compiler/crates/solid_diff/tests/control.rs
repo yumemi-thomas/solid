@@ -197,8 +197,12 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     // An assignable ref target holding JSX is read once and applied when callable (legacy read
     // it twice, building its JSX twice, to assign it).
     let ref_jsx = input.filename == "dom-nested-ref-assignable.tsx";
+    // A JSX element written as an attribute value is the container it means (legacy raised
+    // "JSX attribute values are not implemented yet").
+    let attribute_jsx = input.filename == "dom-show-jsx-fallback.tsx";
     tsrx_spans
         || tsrx_shadowing
+        || attribute_jsx
         || ref_jsx
         || copied
         || bindings
@@ -759,13 +763,34 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         memo_wrapper: true,
         dom_elements: None,
     };
+    // No real input reaches a precheck refusal any more: these handwritten ones do.
+    let handwritten: Vec<(std::path::PathBuf, String)> = [
+        "class K { [(<p />).x] = 1; }",
+        "export const a = <div>{new (class { [(<i />).k] = 1; })()}</div>;",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(index, source)| {
+        (
+            format!("handwritten-{index}.tsx").into(),
+            (*source).to_owned(),
+        )
+    })
+    .collect();
+    let sources = inputs
+        .iter()
+        .filter(|input| input.kind == InputKind::Jsx)
+        .map(|input| (input.path.clone(), input.source.clone()))
+        .chain(handwritten);
     let mut refused = 0;
-    for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
+    for (path, source) in sources {
+        let filename = path.file_name().unwrap().to_string_lossy().into_owned();
         let allocator = oxc_allocator::Allocator::default();
-        let document = solid_kernel::Document::new(&input.source, &input.filename);
-        let Ok(module) = solid_syntax::parse(&allocator, &document) else {
+        let document = solid_kernel::Document::new(&source, &filename);
+        let Ok(mut module) = solid_syntax::parse(&allocator, &document) else {
             continue;
         };
+        solid_syntax::normalize_jsx_attribute_values(&allocator, &mut module.program);
         // A compile error (`Rejected::Error`) is not a refusal.
         if !matches!(
             solid_plan::precheck(&module, &options),
@@ -797,15 +822,12 @@ fn precheck_refuses_only_what_the_builder_refuses() {
             );
             assert!(
                 solid_plan::build(&module, &facts, &options).is_err(),
-                "precheck refused {:?}, the builder did not ({collect_at:?}, universal {universal})",
-                input.path
+                "precheck refused {path:?}, the builder did not ({collect_at:?}, universal {universal})",
             );
         }
     }
     eprintln!("precheck refused {refused}");
-    // The floor falls as the builder learns what the precheck used to refuse; it only keeps
-    // the check from passing on nothing.
-    assert!(refused >= 1, "only {refused} refused");
+    assert!(refused >= 2, "only {refused} refused");
 }
 
 /// The DOM precheck only refuses what the DOM emitter refuses: every module it rejects either
@@ -851,9 +873,10 @@ fn dom_precheck_refuses_only_what_the_emitter_refuses() {
     for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
         let allocator = oxc_allocator::Allocator::default();
         let document = solid_kernel::Document::new(&input.source, &input.filename);
-        let Ok(module) = solid_syntax::parse(&allocator, &document) else {
+        let Ok(mut module) = solid_syntax::parse(&allocator, &document) else {
             continue;
         };
+        solid_syntax::normalize_jsx_attribute_values(&allocator, &mut module.program);
         let Ok(prechecked) = solid_plan::precheck(&module, &options) else {
             continue;
         };
@@ -919,7 +942,8 @@ fn rebuilt_transform_compiles_real_nested_roots() {
         }
         let allocator = oxc_allocator::Allocator::default();
         let document = solid_kernel::Document::new(&input.source, &input.filename);
-        let module = solid_syntax::parse(&allocator, &document).expect("it compiled");
+        let mut module = solid_syntax::parse(&allocator, &document).expect("it compiled");
+        solid_syntax::normalize_jsx_attribute_values(&allocator, &mut module.program);
         let facts = solid_semantic::analyze(
             &module,
             Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,

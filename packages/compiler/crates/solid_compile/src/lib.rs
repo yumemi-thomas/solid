@@ -567,6 +567,8 @@ pub fn transform_module<'a>(
             Generate::Dom(_) | Generate::Ssr(_) | Generate::Universal(_) => None,
         },
     };
+    // `a=<b />` means `a={<b />}`.
+    solid_syntax::normalize_jsx_attribute_values(allocator, &mut module.program);
     // Refuse before analysis what the plan would refuse on syntax alone, and fail on what is
     // not JavaScript.
     let prechecked = match solid_plan::precheck(&module, &plan_options) {

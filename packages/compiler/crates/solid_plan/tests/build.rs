@@ -24,7 +24,8 @@ fn with_plans<T>(
     then: impl FnOnce(&oxc_ast::ast::Program<'_>, &Extents, Result<Plans, Unsupported>) -> T,
 ) -> T {
     let allocator = Allocator::default();
-    let module = solid_syntax::parse(&allocator, &Document::new(source, "t.tsx")).unwrap();
+    let mut module = solid_syntax::parse(&allocator, &Document::new(source, "t.tsx")).unwrap();
+    solid_syntax::normalize_jsx_attribute_values(&allocator, &mut module.program);
     let facts = analyze(
         &module,
         Needs::STATIC_VALUES | Needs::JSX | Needs::BUILTIN_SHADOWING | Needs::SHOW,
@@ -212,10 +213,8 @@ fn anything_dynamic_is_unsupported() {
     ] {
         plans(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));
     }
-    assert_eq!(
-        reason("const a = <p {...x} title=<b /> />;"),
-        "JSX attribute value"
-    );
+    // A JSX attribute value is the expression container it means.
+    plans("const a = <p {...x} title=<b /> />;").expect("planned");
     assert_eq!(
         reason("class K { x = (a = <p />) => <b />; }"),
         "JSX in a class property arrow"

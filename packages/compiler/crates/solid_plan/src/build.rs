@@ -716,7 +716,11 @@ impl Builder<'_, '_> {
                     }
                 }
                 Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
-                    return Err(Unsupported::new(attribute.span, "JSX attribute value"));
+                    // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
+                    return Err(Unsupported::new(
+                        attribute.span,
+                        "JSX attribute value not normalized",
+                    ));
                 }
             };
             let text_span = match &attribute.value {
@@ -931,7 +935,11 @@ impl Builder<'_, '_> {
                 }
             }
             Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
-                return Err(Unsupported::new(attribute.span, "JSX attribute value"));
+                // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
+                return Err(Unsupported::new(
+                    attribute.span,
+                    "JSX attribute value not normalized",
+                ));
             }
         })
     }
@@ -1114,7 +1122,8 @@ impl Builder<'_, '_> {
                 }
             }
             Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
-                return Err(Unsupported::new(span, "JSX attribute value"));
+                // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
+                return Err(Unsupported::new(span, "JSX attribute value not normalized"));
             }
         };
         spread.entries.push(if name == "$key" {
