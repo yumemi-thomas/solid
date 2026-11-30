@@ -15,6 +15,8 @@ solid_semantic.workspace = true
 # The plan answers what legacy asks about the nodes its rewrites produce (`--facts`).
 solid_plan.workspace = true
 solid_compile.workspace = true
+# The `tsrx-projection` task.
+solid_tsrx_typecheck.workspace = true
 # `hoistProps` records each props object it considers (`--facts`).
 solid_emit_ssr = { workspace = true, features = ["trace"] }
 oxc_allocator.workspace = true

@@ -660,10 +660,10 @@ pub(crate) fn run(exports: &Exports, task: &Task, input: &Input) -> Outcome {
             outcome_of((exports.source_names)(code, Some(options)))
         }
         TaskKind::TsrxProjection => {
-            let options = solid_legacy::TsrxTypecheckProjectionOptions {
+            let options = solid_tsrx_typecheck::TsrxTypecheckProjectionOptions {
                 filename: filename(input),
             };
-            match solid_legacy::project_tsrx_for_typecheck(&code, &options) {
+            match solid_tsrx_typecheck::project_tsrx_for_typecheck(&code, &options) {
                 Ok(out) => Outcome {
                     meta: Some(format!("{:?} {:?}", out.mappings, out.embedded_regions)),
                     code: out.code,

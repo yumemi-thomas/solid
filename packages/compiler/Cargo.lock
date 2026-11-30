@@ -1547,6 +1547,7 @@ dependencies = [
  "solid_plan",
  "solid_semantic",
  "solid_syntax",
+ "solid_tsrx_typecheck",
  "solidjs-compiler",
 ]
 
