@@ -238,8 +238,11 @@ The classification rules move here from `shared/classify.rs`; the hand-written s
 imports and the syntax around them. The plan writes the ternary as `PlanExpr::Show` (or
 `FragmentChild::Show`), its consequent as the nested root `RootKey::ShowBody` planned from the
 element's children, and classifies the ternary from its parts' contributions
-(`solid_plan::show::dynamics`, a nested fragment opaque); `solid-diff --facts` checks those
+(`solid_semantic::show::dynamics`, a nested fragment opaque); `solid-diff --facts` checks those
 answers against what legacy asks about the nodes it built (6,765 questions, 0 disagreements).
+The JSX facts use the same answer for a `<Show>` lowered in place: as `{ternary}` it
+contributes what the ternary reads to the element or fragment holding it, which legacy
+classifies after the rewrite.
 The emitter builds the ternary from the moved `when` and `fallback` and the consequent root,
 built from the same moved expressions. A callback child (`{u => <b>{u().name}</b>}`) lowers,
 as legacy's `callback_lowerable` decides (a plain-read `when`: `const` signal and memo getters,

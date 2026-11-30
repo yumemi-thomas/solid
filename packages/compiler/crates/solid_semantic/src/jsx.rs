@@ -102,6 +102,7 @@ pub(crate) fn analyze(
         substitutions: shows
             .map(|shows| shows.substitutions().collect())
             .unwrap_or_default(),
+        shows: shows.filter(|shows| !shows.is_empty()),
         module,
         scoping,
         marker: options.static_marker,
@@ -193,6 +194,8 @@ impl Bits {
 struct Collector<'m, 'a> {
     /// Each `u()` of a lowered `<Show>` callback, by the `when` legacy reads it as.
     substitutions: FxHashMap<NodeId, NodeId>,
+    /// The `<Show>` elements legacy lowers, when there are any.
+    shows: Option<&'m crate::ShowFacts>,
     module: &'m Module<'a>,
     scoping: &'m Scoping,
     marker: &'m str,
@@ -233,7 +236,10 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
                 };
                 (bits, bits)
             }
-            None => self.classify(kind, children),
+            None => {
+                let (root, contribution) = self.classify(kind, children);
+                (root, self.lowered_show(kind).unwrap_or(contribution))
+            }
         };
         // Only a subtree that holds JSX has an extent, and only its children that hold JSX
         // extend it: the roots it holds lie in them.
@@ -289,6 +295,26 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
 }
 
 impl Collector<'_, '_> {
+    /// What a `<Show>` legacy lowers in place (`{when ? <>children</> : fallback}`, the child of
+    /// an element or fragment) contributes to its parent: what the ternary reads, not an
+    /// opaque element. Legacy classifies the parent after the rewrite.
+    fn lowered_show(&self, kind: AstKind<'_>) -> Option<Bits> {
+        let AstKind::JSXElement(element) = kind else {
+            return None;
+        };
+        let lowering = self.shows?.get(element.node_id())?;
+        if lowering.form != crate::ShowForm::Container {
+            return None;
+        }
+        let ternary = crate::show::dynamics(&self.facts, element, lowering)?.ternary;
+        Some(Bits {
+            with_tags: ternary.with_tags,
+            without_tags: ternary.without_tags,
+            jsx: true,
+            ..Bits::NONE
+        })
+    }
+
     /// The node's answer when asked about directly, and what it contributes to its parent.
     fn classify(&self, kind: AstKind<'_>, children: Bits) -> (Bits, Bits) {
         let (root, contribution) = self.classify_dynamic(kind, children);
