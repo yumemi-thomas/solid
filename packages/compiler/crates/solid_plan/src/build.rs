@@ -562,16 +562,10 @@ impl Builder<'_, '_> {
                         _ => continue,
                     };
                     if folded.is_some() || child.is_some() {
-                        let object = matches!(
-                            &attribute.value,
-                            Some(JSXAttributeValue::ExpressionContainer(container))
-                                if matches!(container.expression, JSXExpression::ObjectExpression(_))
-                        );
                         attrs.push(AttrSlot::Children(Box::new(ChildrenAttribute {
                             span,
                             folded,
                             child,
-                            object,
                         })));
                         continue;
                     }

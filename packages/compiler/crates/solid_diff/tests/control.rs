@@ -202,8 +202,12 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     let attribute_jsx = input.filename == "dom-show-jsx-fallback.tsx";
     // A bare or boolean textarea default value is empty content, not a `{true}` hole.
     let textarea = input.filename == "dom-textarea-boolean.tsx";
+    // An SSR `children` object is written as it is (legacy folded its values in place).
+    let children_object = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
+        && input.filename == "ssr-children-object-fold.tsx";
     tsrx_spans
         || tsrx_shadowing
+        || children_object
         || textarea
         || attribute_jsx
         || ref_jsx

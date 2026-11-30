@@ -449,9 +449,6 @@ pub struct ChildrenAttribute {
     pub folded: Option<InlineValue>,
     /// The expression planned as a child (`span` the attribute's), when it does not fold.
     pub child: Option<Insert>,
-    /// The value is an object literal as written (whose confident values Babel's server
-    /// transform folds in place).
-    pub object: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
