@@ -59,7 +59,7 @@ On the lane 2 host that line is `src/exports.rs:196`. The fallback path stays as
 
 - The module docs and comments that say `transform` defaults to legacy: `src/exports.rs:1-9` and
   `:244-245`, `src/rebuilt.rs:148-151`, `DESIGN.md:879-887` (Hosts), `corpus/README.md:30-33`,
-  `docs/legacy-universal-inventory.md:801`.
+  `docs/archive/legacy-universal-inventory.md:801`.
 - `__tests__/pipeline-routing.test.js`. The routing cases still hold, because unset, `legacy`,
   `new` and `both` all return the same results (`:81-83`). The stats case does not: "prints …
   nothing when unset or on legacy" (`:122-128`) spawns with no pipeline and expects no report, but

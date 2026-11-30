@@ -3,10 +3,8 @@
 //! Implemented: native elements (static and runtime attributes, object values, spreads, text,
 //! holes, nested elements), components (`component.rs`), fragments and lowered `<Show>`s
 //! (`show.rs`), at every site legacy lowers a root at, and the roots nested in their
-//! expressions (planned where they are, in source order: `Plans::order`). Everything
-//! else (the root's `this`, a `<Show>` callback, coverage pragmas, JSX in refs, in object
-//! values and in classes inside a root, positions the legacy transform reaches out of source
-//! order) is [`Unsupported`].
+//! expressions (planned where they are, in source order: `Plans::order`). A broken invariant
+//! is [`Unsupported`], the internal compile error.
 
 use std::cell::Cell;
 
@@ -844,6 +842,7 @@ impl Builder<'_, '_> {
         }
         let mut value = None;
         let mut selected = None;
+        let mut jsx = None;
         for (name, attribute) in attributes {
             if name != "value" && name != "selected" {
                 continue;
@@ -852,15 +851,11 @@ impl Builder<'_, '_> {
             if matches!(written, SelectionValue::Empty) {
                 continue;
             }
-            // The server reads an option's value and `selected` again in its option hole: JSX in
-            // them would be built twice.
-            if let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
+            if jsx.is_none()
+                && let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
                 && contains_jsx(|find| find.visit_jsx_expression_container(container))
             {
-                return Err(Unsupported::new(
-                    attribute.span,
-                    "JSX in a copied expression",
-                ));
+                jsx = Some(attribute.span);
             }
             let slot = if name == "value" {
                 &mut value
@@ -872,9 +867,17 @@ impl Builder<'_, '_> {
         }
         let value = match value {
             Some(value) => OptionValue::Attribute(value),
-            None => self.option_text(&element.children)?,
+            None => {
+                let (text, child_jsx) = self.option_text(&element.children)?;
+                jsx = jsx.or(child_jsx);
+                text
+            }
         };
-        Ok(Some(Selection::Option { value, selected }))
+        Ok(Some(Selection::Option {
+            value,
+            selected,
+            jsx,
+        }))
     }
 
     fn selection_value(&self, attribute: &JSXAttribute<'_>) -> Result<SelectionValue, Unsupported> {
@@ -911,8 +914,12 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// An `<option>`'s text, when it has no `value` (Babel's `optionHole`).
-    fn option_text(&self, children: &[JSXChild<'_>]) -> Result<OptionValue, Unsupported> {
+    /// An `<option>`'s text, when it has no `value` (Babel's `optionHole`), and the span of its
+    /// one child when that child is an expression holding JSX.
+    fn option_text(
+        &self,
+        children: &[JSXChild<'_>],
+    ) -> Result<(OptionValue, Option<Span>), Unsupported> {
         let mut text = String::new();
         for child in children {
             match child {
@@ -928,29 +935,22 @@ impl Builder<'_, '_> {
                     lookup.check(container.span)?;
                     match folded {
                         Some(folded) => text.push_str(&folded.into_text()),
-                        // The server reads the text again in the option's hole: JSX in it would be
-                        // built twice.
-                        None if children.len() == 1
-                            && contains_jsx(|find| find.visit_expression(expression)) =>
-                        {
-                            return Err(Unsupported::new(
-                                container.span,
-                                "JSX in a copied expression",
-                            ));
-                        }
                         None if children.len() == 1 => {
-                            return Ok(OptionValue::Child(ExprRef(expression.node_id())));
+                            let jsx = contains_jsx(|find| find.visit_expression(expression))
+                                .then_some(container.span);
+                            return Ok((OptionValue::Child(ExprRef(expression.node_id())), jsx));
                         }
-                        None => return Ok(OptionValue::Unknown),
+                        None => return Ok((OptionValue::Unknown, None)),
                     }
                 }
                 JSXChild::Element(_) | JSXChild::Fragment(_) | JSXChild::Spread(_) => {
-                    return Ok(OptionValue::Unknown);
+                    return Ok((OptionValue::Unknown, None));
                 }
             }
         }
-        Ok(OptionValue::Text(
-            text.split_ascii_whitespace().collect::<Vec<_>>().join(" "),
+        Ok((
+            OptionValue::Text(text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")),
+            None,
         ))
     }
 

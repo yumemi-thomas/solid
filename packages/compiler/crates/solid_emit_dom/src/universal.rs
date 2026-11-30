@@ -1,6 +1,6 @@
 //! The universal output mode (`generate: "universal"`): each native element becomes a call of the
 //! custom renderer's `createElement`, and its attributes, children and holes the renderer calls
-//! that set it up (`docs/legacy-universal-inventory.md`).
+//! that set it up (`docs/archive/legacy-universal-inventory.md`).
 //!
 //! Universal shares everything but native elements with the DOM: components, fragments, holes
 //! and their conditions, the layout order and the splicer are the DOM emitter's, laid out by the same

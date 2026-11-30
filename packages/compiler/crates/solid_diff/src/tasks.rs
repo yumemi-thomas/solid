@@ -6,48 +6,10 @@
 use solidjs_compiler::{
     RefreshPassOption, TransformDirectivesOptions, TransformLazyOptions, TransformOptions,
     TransformPassesOption, TransformRefreshOptions, TransformResult, TransformSourceNamesOptions,
-    legacy,
+    transform, transform_directives, transform_lazy, transform_refresh, transform_source_names,
 };
 
 use crate::{Input, InputKind, Outcome, dom_renderer, either_bool, either_name, source_names_all};
-
-type Export<O, R> = fn(String, Option<O>) -> napi::Result<R>;
-
-/// One implementation of each public export, as the napi binding exposes them.
-pub struct Exports {
-    pub transform: Export<TransformOptions, TransformResult>,
-    pub lazy: Export<TransformLazyOptions, TransformResult>,
-    pub refresh: Export<TransformRefreshOptions, TransformResult>,
-    pub directives: Export<TransformDirectivesOptions, solidjs_compiler::TransformDirectivesResult>,
-    pub source_names: Export<TransformSourceNamesOptions, TransformResult>,
-}
-
-/// Today's compiler.
-pub const LEGACY: Exports = Exports {
-    transform: legacy::transform,
-    lazy: legacy::transform_lazy,
-    refresh: legacy::transform_refresh,
-    directives: legacy::transform_directives,
-    source_names: legacy::transform_source_names,
-};
-
-/// The rebuild: every export on the rebuilt pipeline (`transform` where it implements the
-/// module).
-pub const REBUILT: Exports = Exports {
-    // The rebuild where it implements the module, legacy for the rest.
-    transform: |code, options| {
-        solidjs_compiler::rebuilt::try_transform(&code, options.as_ref())
-            .unwrap_or_else(|| legacy::transform(code, options))
-    },
-    lazy: |code, options| solidjs_compiler::rebuilt::transform_lazy(&code, options.as_ref()),
-    refresh: |code, options| solidjs_compiler::rebuilt::transform_refresh(&code, options.as_ref()),
-    source_names: |code, options| {
-        solidjs_compiler::rebuilt::transform_source_names(&code, options.as_ref())
-    },
-    directives: |code, options| {
-        solidjs_compiler::rebuilt::transform_directives(&code, options.as_ref())
-    },
-};
 
 pub enum TaskKind {
     /// `transform()`; the function adjusts the options after `filename` is set.
@@ -525,8 +487,8 @@ fn filename(input: &Input) -> Option<String> {
     Some(input.filename.clone())
 }
 
-/// Whether the rebuild implements `input` under a `transform` task (rather than falling back to
-/// legacy), and whether its output then holds a template; `None` for the other tasks.
+/// Whether the output of `input` under a `transform` task holds a template, or component calls
+/// only; `None` for the other tasks.
 pub fn rebuild_coverage(task: &Task, input: &Input) -> Option<Coverage> {
     let TaskKind::Transform(adjust) = &task.kind else {
         return None;
@@ -547,20 +509,17 @@ pub fn rebuild_coverage(task: &Task, input: &Input) -> Option<Coverage> {
         Some("dynamic") => ("_$template(", Some("_$createElement")),
         _ => ("_$template(", None),
     };
-    Some(
-        match solidjs_compiler::rebuilt::transform_or_reason(&input.source, Some(&options)) {
-            Err(reason) => Coverage::Fallback(reason),
-            Ok(Ok(out))
-                if out.code.contains(template)
-                    || other.is_some_and(|other| out.code.contains(other)) =>
-            {
-                Coverage::Templates
-            }
-            Ok(Ok(out)) if out.code.contains("_$createComponent(") => Coverage::Components,
-            Ok(Ok(_)) if ssr && holds_jsx(input) => Coverage::Components,
-            Ok(_) => Coverage::NoTemplates,
-        },
-    )
+    Some(match transform(input.source.clone(), Some(options)) {
+        Ok(out)
+            if out.code.contains(template)
+                || other.is_some_and(|other| out.code.contains(other)) =>
+        {
+            Coverage::Templates
+        }
+        Ok(out) if out.code.contains("_$createComponent(") => Coverage::Components,
+        Ok(_) if ssr && holds_jsx(input) => Coverage::Components,
+        _ => Coverage::NoTemplates,
+    })
 }
 
 /// Whether the input parses and holds a JSX element or fragment.
@@ -586,18 +545,16 @@ fn holds_jsx(input: &Input) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coverage {
-    /// Legacy compiles it; the rebuild met this first.
-    Fallback(&'static str),
-    /// The rebuild compiles it, and emits templates.
+    /// The output holds templates.
     Templates,
-    /// The rebuild compiles it, and emits component calls but no template.
+    /// The output holds component calls but no template.
     Components,
-    /// The rebuild compiles it without a template: no JSX, an import-source skip, or the
-    /// compile error legacy reports.
+    /// No template: no JSX, an import-source skip, or a compile error.
     NoTemplates,
 }
 
-pub(crate) fn run(exports: &Exports, task: &Task, input: &Input) -> Outcome {
+/// `task` on `input`, through the exports as the binding exposes them.
+pub(crate) fn run(task: &Task, input: &Input) -> Outcome {
     let code = input.source.clone();
     match &task.kind {
         TaskKind::Transform(adjust) => {
@@ -606,9 +563,9 @@ pub(crate) fn run(exports: &Exports, task: &Task, input: &Input) -> Outcome {
                 ..Default::default()
             };
             adjust(&mut options);
-            outcome_of((exports.transform)(code, Some(options)))
+            outcome_of(transform(code, Some(options)))
         }
-        TaskKind::Lazy { source_map } => outcome_of((exports.lazy)(
+        TaskKind::Lazy { source_map } => outcome_of(transform_lazy(
             code,
             Some(TransformLazyOptions {
                 filename: filename(input),
@@ -622,7 +579,7 @@ pub(crate) fn run(exports: &Exports, task: &Task, input: &Input) -> Outcome {
                 ..Default::default()
             };
             adjust(&mut options);
-            outcome_of((exports.refresh)(code, Some(options)))
+            outcome_of(transform_refresh(code, Some(options)))
         }
         TaskKind::Directives(adjust) => {
             let mut options = TransformDirectivesOptions {
@@ -631,7 +588,7 @@ pub(crate) fn run(exports: &Exports, task: &Task, input: &Input) -> Outcome {
                 ..Default::default()
             };
             adjust(&mut options);
-            match (exports.directives)(code, Some(options)) {
+            match transform_directives(code, Some(options)) {
                 Ok(out) => {
                     let functions: Vec<String> = out
                         .functions
@@ -658,7 +615,7 @@ pub(crate) fn run(exports: &Exports, task: &Task, input: &Input) -> Outcome {
                 ..Default::default()
             };
             adjust(&mut options);
-            outcome_of((exports.source_names)(code, Some(options)))
+            outcome_of(transform_source_names(code, Some(options)))
         }
         TaskKind::TsrxProjection => {
             let options = solid_tsrx_typecheck::TsrxTypecheckProjectionOptions {
@@ -679,12 +636,12 @@ pub(crate) fn run(exports: &Exports, task: &Task, input: &Input) -> Outcome {
                 },
             }
         }
-        TaskKind::ViteChain { ssr } => vite_chain(exports, input, *ssr),
+        TaskKind::ViteChain { ssr } => vite_chain(input, *ssr),
     }
 }
 
-fn vite_chain(exports: &Exports, input: &Input, ssr: bool) -> Outcome {
-    let (code, mut maps) = match vite_passes(exports, input, ssr) {
+fn vite_chain(input: &Input, ssr: bool) -> Outcome {
+    let (code, mut maps) = match vite_passes(input, ssr) {
         Ok(passed) => passed,
         Err(error) => {
             return Outcome {
@@ -693,23 +650,13 @@ fn vite_chain(exports: &Exports, input: &Input, ssr: bool) -> Outcome {
             };
         }
     };
-    let jsx = (exports.transform)(code, Some(vite_transform_options(input, ssr)));
+    let jsx = transform(code, Some(vite_transform_options(input, ssr)));
     let mut outcome = outcome_of(jsx);
     if let Some(map) = outcome.map.take() {
         maps.push(map);
     }
     outcome.map = Some(maps.join("\n"));
     outcome
-}
-
-/// Whether the rebuild refuses the module the Vite chain hands `transform` (the host then
-/// compiles it with legacy). `false` when an earlier pass fails.
-pub fn vite_chain_refused(input: &Input, ssr: bool) -> bool {
-    let Ok((code, _)) = vite_passes(&REBUILT, input, ssr) else {
-        return false;
-    };
-    solidjs_compiler::rebuilt::transform_or_reason(&code, Some(&vite_transform_options(input, ssr)))
-        .is_err()
 }
 
 /// `transform`'s options in the Vite chain.
@@ -726,13 +673,9 @@ fn vite_transform_options(input: &Input, ssr: bool) -> TransformOptions {
 
 /// The chain's passes before `transform`: lazy, then refresh on the client. The code they leave
 /// and their maps, or the first error.
-fn vite_passes(
-    exports: &Exports,
-    input: &Input,
-    ssr: bool,
-) -> Result<(String, Vec<String>), String> {
+fn vite_passes(input: &Input, ssr: bool) -> Result<(String, Vec<String>), String> {
     let mut maps = Vec::new();
-    let lazy = (exports.lazy)(
+    let lazy = transform_lazy(
         input.source.clone(),
         Some(TransformLazyOptions {
             filename: filename(input),
@@ -743,7 +686,7 @@ fn vite_passes(
     maps.push(lazy.map.unwrap_or_default());
     let mut code = lazy.code;
     if !ssr {
-        let refresh = (exports.refresh)(code, Some(vite_refresh_options(input)))
+        let refresh = transform_refresh(code, Some(vite_refresh_options(input)))
             .map_err(|error| format!("refresh: {}", error.reason))?;
         maps.push(refresh.map.unwrap_or_default());
         code = refresh.code;
@@ -753,7 +696,7 @@ fn vite_passes(
 
 /// `transformRefresh` on the source itself, with the Vite chain's options.
 pub fn refresh_source(input: &Input) -> Outcome {
-    outcome_of((REBUILT.refresh)(
+    outcome_of(transform_refresh(
         input.source.clone(),
         Some(vite_refresh_options(input)),
     ))
@@ -771,7 +714,7 @@ fn vite_refresh_options(input: &Input) -> TransformRefreshOptions {
     }
 }
 
-/// The Vite chain in one `transform` call (`passes`), through the export as the host routes it.
+/// The Vite chain in one `transform` call (`passes`).
 pub fn vite_one_call(input: &Input, ssr: bool) -> Outcome {
     let mut options = vite_transform_options(input, ssr);
     options.passes = Some(TransformPassesOption {
@@ -783,13 +726,10 @@ pub fn vite_one_call(input: &Input, ssr: bool) -> Outcome {
             granular: None,
         }),
     });
-    outcome_of(solidjs_compiler::transform(
-        input.source.clone(),
-        Some(options),
-    ))
+    outcome_of(transform(input.source.clone(), Some(options)))
 }
 
-/// [`vite_chain`] on the rebuild, its maps composed into one as the bundler composes them: what
+/// [`vite_chain`], its maps composed into one as the bundler composes them: what
 /// [`vite_one_call`] has to equal.
 pub struct Chained {
     /// A pass's error without the pass name the chain prefixes.
@@ -801,7 +741,7 @@ pub struct Chained {
 }
 
 pub fn vite_chain_composed(input: &Input, ssr: bool) -> Chained {
-    let (code, maps) = match vite_passes(&REBUILT, input, ssr) {
+    let (code, maps) = match vite_passes(input, ssr) {
         Ok(passed) => passed,
         Err(error) => {
             let error = error
@@ -830,7 +770,7 @@ pub fn vite_chain_composed(input: &Input, ssr: bool) -> Chained {
     };
     let maps: Vec<String> = maps.into_iter().filter(|map| !map.is_empty()).collect();
     let passes_map = compose(&mut maps.iter().cloned());
-    let mut outcome = outcome_of((REBUILT.transform)(
+    let mut outcome = outcome_of(transform(
         code.clone(),
         Some(vite_transform_options(input, ssr)),
     ));

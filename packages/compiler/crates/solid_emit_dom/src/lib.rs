@@ -7,8 +7,8 @@
 //! 1. [`DomEmitter::layout`] decides each root's output in emit order: its template HTML (the
 //!    templates registered and deduplicated as they are met), its `_el$`/`_c$` names, the
 //!    positional walks and operations of its setup, and the helpers it imports, with one shared
-//!    [`Names`] and [`Imports`]. It answers [`Refusal::Unsupported`] for anything outside the
-//!    implemented subset, and [`Refusal::Error`] for a template a browser would parse
+//!    [`Names`] and [`Imports`]. It answers [`Refusal::Unsupported`] for a broken invariant (the
+//!    internal compile error), and [`Refusal::Error`] for a template a browser would parse
 //!    differently (`validate`).
 //! 2. [`build`] turns a layout into nodes for the `jsx` pass to splice, moving the hole
 //!    expressions out of the root's JSX.
@@ -95,6 +95,7 @@ pub struct DynamicOptions<'o> {
 /// Why the DOM emitter does not produce output for a module.
 #[derive(Debug)]
 pub enum Refusal {
+    /// A broken invariant: the internal compile error.
     Unsupported(Unsupported),
     /// The compile error legacy reports.
     Error(Diagnostic),

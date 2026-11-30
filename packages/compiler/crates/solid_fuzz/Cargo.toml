@@ -4,7 +4,7 @@ version = "0.0.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
-description = "Generates and mutates JSX modules, and checks properties of every outcome (or, with `--legacy`, that the rebuild matches legacy byte for byte)."
+description = "Generates and mutates JSX modules, and checks properties of every outcome."
 
 [features]
 # The checks need the harness, which links the napi layer (and legacy). Without it (the

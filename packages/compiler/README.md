@@ -135,6 +135,15 @@ Pass `sourceMap: true` to receive a JSON source map string in `result.map`. For 
 - `renderers`
 - `passes` (`{ lazy?: boolean; refresh?: boolean | { bundler?, fixRender?, granular?, importSource? } }`, experimental): run `transformLazy` and then `transformRefresh` (with this call's `filename` and `sourceMap`) on the tree the JSX transform compiles, with one parse and one print instead of three calls. The map is against the source, and dev locations, error positions and refresh `location`s are positions in the source.
 
+### Compile errors
+
+Besides parse errors and the errors `@solidjs/babel-plugin` raises, `transform` rejects code that would otherwise compile to something wrong. Each is a compile error with a stable code (the Rust API's `CompileError` carries the message; the codes name them in the compiler and its docs):
+
+- `solid/module-declaration-position`: an `import` or `export` declaration anywhere but the top level of a module (inside a block, a function body, a label's or a branch's body), which is not JavaScript.
+- `solid/ref-optional-target`: a component `ref` whose value is an optional chain other than `object?.property` (`ref={a?.[k]}`, `ref={a.b?.c}`, `ref={a?.()}`): nothing can be assigned to it. `ref={a?.b}` assigns when `a` is set.
+- `solid/option-value-jsx`: in SSR output, JSX in an `<option>`'s `value`, `selected`, or sole text child where the server reads it again to mark the selected option (under a `<select value>`, or outside any `<select>`), which would render the JSX twice. An option's value, `selected` and text cannot be JSX there; under a `<select>` without a `value`, and in DOM, universal and dynamic output, it compiles.
+- `solid/internal`: an internal compiler error, raised instead of output when an invariant breaks. Please report the module.
+
 ### Server function directives (experimental)
 
 `transformDirectives(code, options)` is a second pass for `"use server"`. It accepts ordinary JavaScript/TypeScript, including JSX/TSX. For a `.tsrx` module, run `transform()` first, then pass its generated code to `transformDirectives()` with the same original `.tsrx` filename so function IDs use the manifest path. `transformDirectives()` does not parse raw TSRX syntax itself.
@@ -253,4 +262,4 @@ Native throughput stays roughly flat as input grows, while Babel's per-file cost
 
 ## Architecture
 
-Parse with Oxc, transform JSX with `VisitMut`, build replacements with `AstBuilder`, codegen once. Unsupported features are rejected rather than silently ignored. The module layout follows the Babel plugin (`shared`, `dom`, `ssr`, `universal`) where that mapping is useful.
+Parse once with Oxc, compute the facts every pass needs on the untouched tree (`solid_semantic`), plan each JSX root independently of the output mode (`solid_plan`), lay out and splice each mode's output (`solid_emit_dom` for DOM and universal, `solid_emit_ssr`), run the passes on one tree and print once (`solid_compile`). The napi binding and the Rust API decode their options into that pipeline. See `DESIGN.md` for the crates and their rules.

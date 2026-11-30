@@ -325,10 +325,7 @@ impl<'a> VisitMut<'a> for Hoister<'_, 'a> {
         let Some(site) = self.registry.site_of(literal) else {
             return;
         };
-        let plan = self.plan_site(literal, site);
-        #[cfg(feature = "trace")]
-        trace::record(literal.span, plan.as_ref());
-        if let Some(plan) = plan {
+        if let Some(plan) = self.plan_site(literal, site) {
             *expression = self.emit_site(literal, &plan);
         }
     }
@@ -1277,53 +1274,4 @@ fn var_statement<'a>(
         false,
         ast,
     ))
-}
-
-/// Recorder for the props objects the pass considers (inside a function, a component's) and its
-/// plan for each: the `--facts` harness checks them against legacy's planner.
-#[cfg(feature = "trace")]
-pub mod trace {
-    use std::cell::RefCell;
-
-    use super::{Binding, SitePlan};
-
-    /// A considered object: its span, and its plan (captured names in order, each method's
-    /// moved temps), or `None` when it keeps its literal.
-    pub type Site = ((u32, u32), Option<(Vec<String>, Vec<Vec<String>>)>);
-
-    thread_local! {
-        static TRACE: RefCell<Option<Vec<Site>>> = const { RefCell::new(None) };
-    }
-
-    pub(super) fn record(span: oxc_span::Span, plan: Option<&SitePlan<'_>>) {
-        TRACE.with(|trace| {
-            if let Some(sites) = trace.borrow_mut().as_mut() {
-                let plan = plan.map(|plan| {
-                    (
-                        plan.captures
-                            .iter()
-                            .map(|capture| match capture.binding {
-                                Binding::Source(_) | Binding::Generated(_) => {
-                                    capture.name.to_owned()
-                                }
-                            })
-                            .collect(),
-                        plan.methods
-                            .iter()
-                            .map(|method| method.temps.iter().map(|t| (*t).to_owned()).collect())
-                            .collect(),
-                    )
-                });
-                sites.push(((span.start, span.end), plan));
-            }
-        });
-    }
-
-    /// Runs `run` and returns every object the pass considered.
-    pub fn capture<T>(run: impl FnOnce() -> T) -> (T, Vec<Site>) {
-        TRACE.with(|trace| *trace.borrow_mut() = Some(Vec::new()));
-        let result = run();
-        let sites = TRACE.with(|trace| trace.borrow_mut().take().unwrap_or_default());
-        (result, sites)
-    }
 }

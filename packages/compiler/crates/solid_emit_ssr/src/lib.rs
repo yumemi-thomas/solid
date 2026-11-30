@@ -7,7 +7,7 @@
 //! 1. [`SsrEmitter::layout`] decides each root's output in emit order: its template parts (the
 //!    templates registered and deduplicated as they are met), its `_v$` temps and what each holds,
 //!    and the helpers it imports, with one shared [`Names`] and [`Imports`]. It answers
-//!    [`Refusal::Unsupported`] for anything outside the implemented subset, and
+//!    [`Refusal::Unsupported`] for a broken invariant (the internal compile error), and
 //!    [`Refusal::Error`] for the compile errors legacy reports while lowering a root (a removed
 //!    attribute, a fragment child, markup a browser would parse differently).
 //! 2. [`build`] turns a layout into nodes for the `jsx` pass to splice, moving the hole
@@ -66,6 +66,7 @@ pub struct SsrOptions<'o> {
 /// Why the SSR emitter does not produce output for a module.
 #[derive(Debug)]
 pub enum Refusal {
+    /// A broken invariant: the internal compile error.
     Unsupported(Unsupported),
     /// The compile error legacy reports.
     Error(Diagnostic),

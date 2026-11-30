@@ -1540,13 +1540,9 @@ dependencies = [
  "oxc_parser 0.160.0",
  "oxc_sourcemap",
  "oxc_span 0.160.0",
- "oxc_syntax 0.160.0",
  "rustc-hash",
  "solid_compile",
- "solid_emit_dom",
- "solid_emit_ssr",
  "solid_kernel",
- "solid_legacy",
  "solid_plan",
  "solid_semantic",
  "solid_syntax",
@@ -1630,27 +1626,6 @@ dependencies = [
  "oxc_span 0.160.0",
  "oxc_syntax 0.160.0",
  "rustc-hash",
-]
-
-[[package]]
-name = "solid_legacy"
-version = "0.0.0"
-dependencies = [
- "html5ever",
- "htmlize",
- "markup5ever_rcdom",
- "oxc_allocator 0.160.0",
- "oxc_ast 0.160.0",
- "oxc_ast_visit 0.160.0",
- "oxc_codegen",
- "oxc_parser 0.160.0",
- "oxc_semantic 0.160.0",
- "oxc_span 0.160.0",
- "oxc_str 0.160.0",
- "oxc_syntax 0.160.0",
- "solid_style",
- "solid_tsrx",
- "solid_tsrx_typecheck",
 ]
 
 [[package]]
@@ -1786,7 +1761,8 @@ dependencies = [
  "oxc_sourcemap",
  "oxc_span 0.160.0",
  "solid_compile",
- "solid_legacy",
+ "solid_style",
+ "solid_tsrx",
  "solid_tsrx_typecheck",
 ]
 

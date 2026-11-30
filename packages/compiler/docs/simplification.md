@@ -469,7 +469,7 @@ property arrow parameters, class inside a root) went on `rebuild-21-zero-refusal
   `parse_tape`: `tsrx_syntax` scan and projection, then a parse with the engine's own oxc 0.140),
   then `LeafProgram::parse` scans and projects again and parses the scaffold with oxc 0.160
   (`crates/solid_tsrx/src/leaf.rs:30-58`).
-- **Legacy.** The same lowering, which the rebuild shares with legacy (`legacy-tsrx-inventory.md`
+- **Legacy.** The same lowering, which the rebuild shares with legacy (`archive/legacy-tsrx-inventory.md`
   §2.4: one projection and one reparse "relative to the engine's internal oxc 0.140 parse").
 - **Clean.** One scan, one projection and one parse: the engine accepts the overlay and projection
   `leaf.rs` already computes and returns the tape without parsing, or the scaffold parse with oxc

@@ -382,26 +382,10 @@ pub fn default_built_ins() -> Vec<String> {
         .collect()
 }
 
-/// A module the rebuild stopped on: compiled some other way, or an internal compile error when
-/// an invariant broke.
-fn refused(unsupported: Unsupported) -> Result<Transformed, Diagnostic> {
-    match unsupported.internal_error() {
-        Some(error) => Err(error),
-        None => Ok(Transformed::Unsupported(unsupported)),
-    }
-}
-
-/// What the rebuilt JSX transform makes of a module.
-pub enum Transformed {
-    Output(Output),
-    /// The module holds something the rebuild does not implement yet.
-    Unsupported(Unsupported),
-}
-
-/// The JSX transform (`transform` with `generate: "dom"`, `"ssr"`, `"universal"` or `"dynamic"`), for the modules the
-/// rebuild implements. A parse error is the compile error the parser reports, and an unknown
-/// extension is a configuration error (`solid/configuration`).
-pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transformed, Diagnostic> {
+/// The JSX transform (`transform` with `generate: "dom"`, `"ssr"`, `"universal"` or
+/// `"dynamic"`). A parse error is the compile error the parser reports, and an unknown extension
+/// is a configuration error (`solid/configuration`).
+pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Output, Diagnostic> {
     let configuration = |message: &str| {
         Err(Diagnostic::error(
             "solid/configuration",
@@ -471,22 +455,18 @@ pub fn transform_unknown_generate(
 /// cleared), so comments, static markers, `loc` and error positions do not depend on
 /// `sourceMap`.
 #[cfg(feature = "tsrx")]
-fn transform_tsrx(source: &str, options: &TransformOptions<'_>) -> Result<Transformed, Diagnostic> {
+fn transform_tsrx(source: &str, options: &TransformOptions<'_>) -> Result<Output, Diagnostic> {
     let allocator = Allocator::default();
     let lowered = solid_syntax::tsrx::lower(&allocator, source, options.filename)?;
     let module = lowered.module;
     // TSRX reports its stylesheet, empty without a `<style>`, on every output (the
     // `requireImportSource` skip included).
-    Ok(match transform_module(&allocator, module, options)? {
-        Transformed::Output(mut output) => {
-            output.css = Some(Stylesheet {
-                css: lowered.css,
-                hash: lowered.css_hash,
-            });
-            Transformed::Output(output)
-        }
-        unsupported => unsupported,
-    })
+    let mut output = transform_module(&allocator, module, options)?;
+    output.css = Some(Stylesheet {
+        css: lowered.css,
+        hash: lowered.css_hash,
+    });
+    Ok(output)
 }
 
 /// The JSX transform of a parsed module, whatever built its tree: nothing downstream reads a
@@ -495,7 +475,7 @@ pub fn transform_module<'a>(
     allocator: &'a Allocator,
     mut module: Module<'a>,
     options: &TransformOptions<'_>,
-) -> Result<Transformed, Diagnostic> {
+) -> Result<Output, Diagnostic> {
     // As `transformLazy`: without a filename there is nothing to resolve against.
     let lazy = (options.passes.lazy && options.filename.is_some()).then_some(Lazy);
     let refresh = options
@@ -518,7 +498,7 @@ pub fn transform_module<'a>(
     let passed = run_passes(allocator, &mut module, &before, refresh.as_ref())?;
     if skipped {
         if !passed {
-            return Ok(Transformed::Output(Output::source(module.source())));
+            return Ok(Output::source(module.source()));
         }
         // What the passes left, as their own export would print it.
         let printed = solid_kernel::print(
@@ -528,13 +508,13 @@ pub fn transform_module<'a>(
                 .source_map
                 .then_some(options.filename.unwrap_or("module.tsx")),
         );
-        return Ok(Transformed::Output(Output {
+        return Ok(Output {
             code: printed.code,
             map: printed.map,
             diagnostics: Vec::new(),
             server_functions: ServerFunctions::default(),
             css: None,
-        }));
+        });
     }
     // The mode's options the plan reads, and when the transform learns a statement's bindings:
     // the DOM and universal after the statement, SSR before it.
@@ -606,7 +586,7 @@ pub fn transform_module<'a>(
     let facts = solid_semantic::analyze(&module, needs, &analysis);
     let plans = match solid_plan::build(&module, &facts, &plan_options) {
         Ok(plans) => plans,
-        Err(unsupported) => return refused(unsupported),
+        Err(unsupported) => return Err(unsupported.diagnostic()),
     };
     let mut diagnostics = Diagnostics::default();
     let mut cx = PassCx::new(allocator, &facts, &mut diagnostics).with_plans(&plans);
@@ -615,7 +595,7 @@ pub fn transform_module<'a>(
     }
     jsx.run(&mut module, &mut cx);
     if let Some(unsupported) = cx.unsupported.take() {
-        return refused(unsupported);
+        return Err(unsupported.diagnostic());
     }
     if let Some(error) = diagnostics
         .iter()
@@ -633,13 +613,13 @@ pub fn transform_module<'a>(
         &mut module.program,
         options.source_map.then_some(map_path),
     );
-    Ok(Transformed::Output(Output {
+    Ok(Output {
         code: printed.code,
         map: printed.map,
         diagnostics: diagnostics.into_vec(),
         server_functions: ServerFunctions::default(),
         css: None,
-    }))
+    })
 }
 
 /// Runs `passes` on the parsed module, on facts of the untouched tree; whether they changed it.

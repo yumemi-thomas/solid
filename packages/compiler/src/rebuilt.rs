@@ -1,5 +1,6 @@
-//! The rebuilt pipeline behind the napi option and result types.
+//! The compiler behind the napi option and result types.
 
+use crate::api::{self, CompileOptions, Generate, Renderer, SourceNames, Syntax, Wrapper};
 use crate::options::{
     DirectiveImportOption, ServerFunctionMeta, TransformDirectivesOptions,
     TransformDirectivesResult, TransformLazyOptions, TransformOptions, TransformPassesOption,
@@ -138,7 +139,7 @@ pub fn transform_directives(
         create: options.and_then(|o| o.create.as_ref()).map(import_option),
     };
     let output = solid_compile::transform_directives(code, &options).map_err(error)?;
-    // Warnings go to stderr, as the legacy pass printed them.
+    // Warnings go to stderr.
     for diagnostic in &output.diagnostics {
         eprintln!("{}", diagnostic.message);
     }
@@ -167,185 +168,100 @@ fn import_option(option: &DirectiveImportOption) -> solid_compile::ImportOption<
     }
 }
 
-/// The JSX transform on the rebuild, for the modules it implements: `None` when the module (or
-/// an option) is outside what is ported, and the caller must compile it with legacy.
-/// `generate: "dom"`, `"ssr"`, `"universal"` and `"dynamic"` are ported.
-pub fn try_transform(
-    code: &str,
-    options: Option<&TransformOptions>,
-) -> Option<Result<TransformResult>> {
-    transform_or_reason(code, options).ok()
-}
-
-/// [`try_transform`], with the reason the rebuild refused the module (the first unported
-/// construct or option) in place of `None`.
-pub fn transform_or_reason(
-    code: &str,
-    options: Option<&TransformOptions>,
-) -> std::result::Result<Result<TransformResult>, &'static str> {
-    let default = TransformOptions::default();
-    let options = options.unwrap_or(&default);
-    // Dynamic mode without a renderer named "dom" is universal output (legacy ignores every
-    // other renderer).
-    let dom_renderer = options
-        .renderers
-        .iter()
-        .flatten()
-        .find(|renderer| renderer.name == "dom");
-    let (ssr, universal, dynamic) = match options.generate.as_deref() {
-        None | Some("dom") => (false, false, None),
-        Some("ssr") => (true, false, None),
-        Some("universal") => (false, true, None),
-        Some("dynamic") => match dom_renderer {
-            None => (false, true, None),
-            Some(renderer) => (false, false, Some(renderer)),
-        },
+/// The JSX transform: the napi options decoded into the Rust API's [`CompileOptions`] (the
+/// public defaults applied), and a `generate` mode it does not implement reported after the
+/// module's parse error.
+pub fn transform(code: &str, options: Option<TransformOptions>) -> Result<TransformResult> {
+    let options = options.unwrap_or_default();
+    // Same fallthrough as the Babel plugin's `isTsrxSource`: any value other than "tsrx"/"jsx"
+    // behaves as "auto".
+    let syntax = match options.syntax.as_deref() {
+        Some("tsrx") => Syntax::Tsrx,
+        Some("jsx") => Syntax::Jsx,
+        _ => Syntax::Auto,
+    };
+    let generate = match options.generate.as_deref() {
+        None | Some("dom") => Generate::Dom,
+        Some("ssr") => Generate::Ssr,
+        Some("universal") => Generate::Universal,
+        Some("dynamic") => Generate::Dynamic,
         Some(_) => {
             let filename = options.filename.as_deref();
-            let tsrx = match options.syntax.as_deref() {
-                Some("tsrx") => true,
-                Some("jsx") => false,
-                _ => filename.is_some_and(|name| name.ends_with(".tsrx")),
-            };
-            return Ok(solid_compile::transform_unknown_generate(
+            return solid_compile::transform_unknown_generate(
                 code,
                 filename,
-                tsrx,
+                api::is_tsrx(syntax, filename),
                 options.require_import_source.as_deref(),
             )
             .map(to_napi)
-            .map_err(error));
+            .map_err(error);
         }
     };
-    let filename = options.filename.as_deref();
-    let tsrx = match options.syntax.as_deref() {
-        Some("tsrx") => true,
-        Some("jsx") => false,
-        _ => filename.is_some_and(|name| name.ends_with(".tsrx")),
-    };
+    let passes_option = options.passes;
+    let passes = passes(passes_option.as_ref())?;
     let dev = options.dev.unwrap_or(false);
-    let (components, bindings, locations) = match &options.source_names {
-        None => (dev, dev, dev),
-        Some(Either::A(enabled)) => (*enabled, *enabled, *enabled),
-        Some(Either::B(picked)) => (
-            picked.components.unwrap_or(dev),
-            picked.bindings.unwrap_or(dev),
-            picked.locations.unwrap_or(dev),
-        ),
-    };
-    let default_built_ins;
-    let built_ins = match &options.built_ins {
-        Some(built_ins) => built_ins.as_slice(),
-        None => {
-            default_built_ins = solid_compile::default_built_ins();
-            default_built_ins.as_slice()
-        }
-    };
-    let location_base = filename
-        .filter(|_| locations)
-        .map(|filename| solid_compile::location::relative_path(options.root.as_deref(), filename));
-    let memo_wrapper = match &options.memo_wrapper {
-        None | Some(Either::A(true)) => Some("memo"),
-        Some(Either::A(false)) => None,
-        Some(Either::B(name)) if name.is_empty() => None,
-        Some(Either::B(name)) => Some(name.as_str()),
-    };
-    let effect_wrapper = match &options.effect_wrapper {
-        None | Some(Either::A(true)) => Some("effect"),
-        Some(Either::A(false)) => None,
-        Some(Either::B(name)) if name.is_empty() => None,
-        Some(Either::B(name)) => Some(name.as_str()),
-    };
-    let module_name = options.module_name.as_deref().unwrap_or("@solidjs/web");
-    let wrap_conditionals = options.wrap_conditionals.unwrap_or(true);
-    let validate = options.validate.unwrap_or(true);
-    let generate = if let Some(renderer) = dynamic {
-        // The DOM half compiles as `generate: "dom"` does under the same options.
-        let delegated_events = options.delegated_events.as_deref().unwrap_or_default();
-        solid_compile::Generate::Dynamic(solid_compile::DynamicOptions {
-            dom: solid_compile::DomOptions {
-                module_name: renderer.module_name.as_deref().unwrap_or(module_name),
-                hydratable: options.hydratable.unwrap_or(false),
-                context_to_custom_elements: options.context_to_custom_elements.unwrap_or(true),
-                omit_quotes: options.omit_quotes.unwrap_or(true),
-                omit_attribute_spacing: options.omit_attribute_spacing.unwrap_or(true),
-                inline_styles: options.inline_styles.unwrap_or(true),
-                omit_nested_closing_tags: options.omit_nested_closing_tags.unwrap_or(false),
-                omit_last_closing_tag: options.omit_last_closing_tag.unwrap_or(true),
-                validate,
-                wrap_conditionals,
-                effect_wrapper,
-                dev,
-                delegate_events: options.delegate_events.unwrap_or(true),
-                delegated_events,
-                memo_wrapper,
-                binding_names: bindings,
-                location_base: location_base.as_deref(),
-                component_names: components,
-            },
-            module_name,
-            elements: &renderer.elements,
-        })
-    } else if universal {
-        solid_compile::Generate::Universal(solid_compile::UniversalOptions {
-            module_name,
-            effect_wrapper,
-            memo_wrapper,
-            wrap_conditionals,
-        })
-    } else if ssr {
-        solid_compile::Generate::Ssr(solid_compile::SsrOptions {
-            module_name,
-            hydratable: options.hydratable.unwrap_or(false),
-            validate,
-            wrap_conditionals,
-            memo_wrapper,
-            component_names: components,
-            location_base: location_base.as_deref(),
-            hoist_props: options.hoist_props.unwrap_or(true),
-            dev,
-        })
-    } else {
-        let delegated_events = options.delegated_events.as_deref().unwrap_or_default();
-        solid_compile::Generate::Dom(solid_compile::DomOptions {
-            module_name,
-            hydratable: options.hydratable.unwrap_or(false),
-            context_to_custom_elements: options.context_to_custom_elements.unwrap_or(true),
-            omit_quotes: options.omit_quotes.unwrap_or(true),
-            omit_attribute_spacing: options.omit_attribute_spacing.unwrap_or(true),
-            inline_styles: options.inline_styles.unwrap_or(true),
-            omit_nested_closing_tags: options.omit_nested_closing_tags.unwrap_or(false),
-            omit_last_closing_tag: options.omit_last_closing_tag.unwrap_or(true),
-            validate,
-            wrap_conditionals,
-            effect_wrapper,
-            dev,
-            delegate_events: options.delegate_events.unwrap_or(true),
-            delegated_events,
-            memo_wrapper,
-            binding_names: bindings,
-            location_base: location_base.as_deref(),
-            component_names: components,
-        })
-    };
-    let passes = match passes(options.passes.as_ref()) {
-        Ok(passes) => passes,
-        Err(error) => return Ok(Err(error)),
-    };
-    let transform_options = solid_compile::TransformOptions {
-        filename,
-        require_import_source: options.require_import_source.as_deref(),
-        tsrx,
-        source_map: options.source_map.unwrap_or(false),
-        static_marker: options.static_marker.as_deref().unwrap_or("@static"),
-        built_ins,
-        lower_show: options.lower_show.unwrap_or(!dev),
+    let options = CompileOptions {
+        filename: options.filename,
+        root: options.root,
+        syntax,
+        module_name: options
+            .module_name
+            .unwrap_or_else(|| api::DEFAULT_MODULE_NAME.to_owned()),
         generate,
-        passes,
+        hydratable: options.hydratable.unwrap_or(false),
+        hoist_props: options.hoist_props.unwrap_or(true),
+        dev,
+        // `sourceNames` follows `dev`: unset, every kind is `dev`; in the object form each kind
+        // left unspecified is `dev`. Production output is untouched unless asked for. Same
+        // resolution as the Babel plugin's `sourceNames()`.
+        source_names: match options.source_names {
+            None => SourceNames::all(dev),
+            Some(Either::A(enabled)) => SourceNames::all(enabled),
+            Some(Either::B(picked)) => SourceNames {
+                components: picked.components.unwrap_or(dev),
+                bindings: picked.bindings.unwrap_or(dev),
+                locations: picked.locations.unwrap_or(dev),
+            },
+        },
+        source_map: options.source_map.unwrap_or(false),
+        context_to_custom_elements: options.context_to_custom_elements.unwrap_or(true),
+        delegate_events: options.delegate_events.unwrap_or(true),
+        delegated_events: options.delegated_events.unwrap_or_default(),
+        omit_quotes: options.omit_quotes.unwrap_or(true),
+        omit_attribute_spacing: options.omit_attribute_spacing.unwrap_or(true),
+        inline_styles: options.inline_styles.unwrap_or(true),
+        effect_wrapper: wrapper(options.effect_wrapper),
+        wrap_conditionals: options.wrap_conditionals.unwrap_or(true),
+        lower_show: options.lower_show.unwrap_or(!dev),
+        memo_wrapper: wrapper(options.memo_wrapper),
+        static_marker: options.static_marker.unwrap_or_else(|| "@static".into()),
+        require_import_source: options.require_import_source,
+        validate: options.validate.unwrap_or(true),
+        omit_nested_closing_tags: options.omit_nested_closing_tags.unwrap_or(false),
+        omit_last_closing_tag: options.omit_last_closing_tag.unwrap_or(true),
+        built_ins: options
+            .built_ins
+            .unwrap_or_else(solid_compile::default_built_ins),
+        renderers: options
+            .renderers
+            .unwrap_or_default()
+            .into_iter()
+            .map(|renderer| Renderer {
+                name: renderer.name,
+                module_name: renderer.module_name,
+                elements: renderer.elements,
+            })
+            .collect(),
     };
-    match solid_compile::transform(code, &transform_options) {
-        Ok(solid_compile::Transformed::Output(output)) => Ok(Ok(to_napi(output))),
-        Ok(solid_compile::Transformed::Unsupported(unsupported)) => Err(unsupported.reason),
-        Err(diagnostic) => Ok(Err(error(diagnostic))),
+    api::transform(code, &options, passes)
+        .map(to_napi)
+        .map_err(error)
+}
+
+fn wrapper(option: Option<Either<bool, String>>) -> Wrapper {
+    match option {
+        None | Some(Either::A(true)) => Wrapper::Default,
+        Some(Either::A(false)) => Wrapper::Disabled,
+        Some(Either::B(name)) => Wrapper::Name(name),
     }
 }

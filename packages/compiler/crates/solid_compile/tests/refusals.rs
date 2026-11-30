@@ -1,7 +1,7 @@
 //! What used to fall back to legacy and now compiles, or is a compile error: the paths no
-//! `solid-diff` task reaches (simplification batch 6).
+//! `solid-diff` task reaches (simplification batch 6), and the option-value error.
 
-use solid_compile::{Generate, Passes, SsrOptions, TransformOptions, Transformed, Unsupported};
+use solid_compile::{Generate, Passes, SsrOptions, TransformOptions, Unsupported};
 
 fn options<'o>(generate: Generate<'o>, tsrx: bool, passes: Passes<'o>) -> TransformOptions<'o> {
     TransformOptions {
@@ -39,11 +39,46 @@ fn ssr_one_wrapped_child_without_a_memo_is_returned_as_written() {
     let source = "export const a = <C> \n  {foo(() => b)}</C>;";
     let code = match solid_compile::transform(source, &options(ssr(None), false, Passes::default()))
     {
-        Ok(Transformed::Output(output)) => output.code,
-        Ok(Transformed::Unsupported(unsupported)) => panic!("refused: {unsupported:?}"),
+        Ok(output) => output.code,
         Err(error) => panic!("error: {}", error.message),
     };
     assert!(code.contains("return foo(() => b);"), "{code}");
+}
+
+/// JSX in an `<option>`'s value, `selected` or text that the server reads again to mark the
+/// option is the compile error `solid/option-value-jsx`; under a `<select>` without a value
+/// (read once) it compiles.
+#[test]
+fn ssr_option_value_jsx_is_a_compile_error() {
+    for source in [
+        "export const a = <select value={v}><option value={<b />}>x</option></select>;",
+        "export const a = <option selected={<b />} />;",
+        "export const a = <option>{x ? <b /> : \"y\"}</option>;",
+    ] {
+        match solid_compile::transform(
+            source,
+            &options(ssr(Some("memo")), false, Passes::default()),
+        ) {
+            Err(error) => {
+                assert_eq!(error.code, solid_plan::OPTION_VALUE_JSX, "{source}");
+                assert_eq!(error.code, "solid/option-value-jsx");
+                assert!(
+                    error.message.starts_with("An <option>'s value"),
+                    "{}",
+                    error.message
+                );
+            }
+            Ok(_) => panic!("compiled: {source}"),
+        }
+    }
+    let unbound = "export const a = <select><option value={<b />}>x</option></select>;";
+    assert!(
+        solid_compile::transform(
+            unbound,
+            &options(ssr(Some("memo")), false, Passes::default())
+        )
+        .is_ok()
+    );
 }
 
 /// `passes` on a TSRX module is a configuration error (lazy and refresh do not read TSRX).
@@ -65,23 +100,16 @@ fn passes_on_tsrx_are_a_configuration_error() {
     }
 }
 
-/// A broken invariant is the one internal compile error, never a fallback.
+/// A broken invariant is the one internal compile error.
 #[test]
 fn a_broken_invariant_is_an_internal_error() {
-    let error = Unsupported::internal(Default::default(), "an invariant")
-        .internal_error()
-        .expect("an internal error");
+    let error = Unsupported::internal(Default::default(), "an invariant").diagnostic();
     assert_eq!(error.code, solid_plan::INTERNAL);
     assert_eq!(error.code, "solid/internal");
     assert!(
         error
             .message
             .starts_with("Internal compiler error (an invariant).")
-    );
-    assert!(
-        Unsupported::new(Default::default(), "not ported")
-            .internal_error()
-            .is_none()
     );
 }
 

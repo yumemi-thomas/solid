@@ -1,8 +1,5 @@
 //! Load ordinary JavaScript, TypeScript, and JSX leaves from the parser's
 //! legal-TSX scaffold without deserializing `FlatTape`.
-//!
-//! Moved from legacy (`solid_legacy/src/tsrx/leaf.rs`), which imports it, so that legacy and
-//! the rebuild build the same tree.
 
 use std::collections::HashMap;
 

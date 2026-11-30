@@ -26,6 +26,16 @@ pub struct Module<'a> {
 }
 
 impl<'a> Module<'a> {
+    /// A module whose tree another frontend built: its spans index `program.source_text`.
+    pub fn from_program(program: Program<'a>) -> Self {
+        Self {
+            source: program.source_text,
+            source_type: program.source_type,
+            program,
+            tsrx: false,
+        }
+    }
+
     pub fn source(&self) -> &'a str {
         self.source
     }

@@ -47,15 +47,18 @@ pub fn canonical(outcome: &Outcome, filename: &str) -> Outcome {
         return outcome.clone();
     };
     Outcome {
-        map: outcome.map.as_deref().map(|map| match map.rsplit_once('\n') {
-            // A Vite chain's maps, one per pass, joined by line breaks: only the last, the
-            // transform's, maps into the code.
-            Some((passes, last)) => {
-                let last = code.map(last).unwrap_or_else(|| last.to_owned());
-                format!("{passes}\n{last}")
-            }
-            None => code.map(map).unwrap_or_else(|| map.to_owned()),
-        }),
+        map: outcome
+            .map
+            .as_deref()
+            .map(|map| match map.rsplit_once('\n') {
+                // A Vite chain's maps, one per pass, joined by line breaks: only the last, the
+                // transform's, maps into the code.
+                Some((passes, last)) => {
+                    let last = code.map(last).unwrap_or_else(|| last.to_owned());
+                    format!("{passes}\n{last}")
+                }
+                None => code.map(map).unwrap_or_else(|| map.to_owned()),
+            }),
         code: code.text,
         ..outcome.clone()
     }
@@ -472,7 +475,6 @@ pub struct Canonicalized<'a>(pub &'a dyn Compiler);
 impl Compiler for Canonicalized<'_> {
     fn name(&self) -> &'static str {
         match self.0.name() {
-            "legacy" => "legacy (canonical)",
             "rebuilt" => "rebuilt (canonical)",
             _ => "canonical",
         }

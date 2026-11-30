@@ -39,7 +39,8 @@ pub struct PassCx<'a, 'f> {
     pub diagnostics: &'f mut Diagnostics,
     /// What the server-function pass extracted, for the host's manifest.
     pub server_functions: ServerFunctions,
-    /// Set by a pass that met a construct it does not implement yet; it left the tree as it was.
+    /// Set by a pass whose invariant broke (the internal compile error); it left the tree as it
+    /// was.
     pub unsupported: Option<Unsupported>,
     changed: bool,
 }

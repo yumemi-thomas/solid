@@ -42,7 +42,7 @@ pub fn lower<'a>(
 ) -> Result<Lowered<'a>, Diagnostic> {
     let lowered = solid_tsrx::lower::frontend(allocator, source, filename).map_err(error)?;
     let mut program = lowered.program;
-    clear_generated_spans(&mut program, true);
+    clear_generated_spans(&mut program);
     Ok(Lowered {
         module: Module {
             source: program.source_text,

@@ -5,7 +5,7 @@
 //! references, and no output-mode decisions (no template strings, walks, markers or names;
 //! those belong to the emitters).
 //!
-//! The builder implements a subset of the constructs `docs/legacy-dom-inventory.md` lists, and
+//! The builder implements a subset of the constructs `docs/archive/legacy-dom-inventory.md` lists, and
 //! answers [`Unsupported`] for the whole module as soon as it meets anything outside it. The
 //! types cover the rest, so a later slice fills in a variant instead of reshaping the plan.
 
@@ -73,47 +73,35 @@ impl PlanOptions<'_> {
 /// module reaches. Public surface.
 pub const INTERNAL: &str = "solid/internal";
 
-/// Why the rebuild stops on a module: the first construct met that it does not implement yet
-/// (the caller compiles the module some other way), or a broken invariant ([`Self::internal`]).
+/// A broken invariant of the rebuild, on input no valid module reaches: reported as the internal
+/// compile error [`INTERNAL`], never compiled another way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unsupported {
     pub span: Span,
+    /// The invariant that broke.
     pub reason: &'static str,
-    /// An invariant broke: reported as an internal compile error, never compiled another way.
-    pub internal: bool,
 }
 
 impl Unsupported {
-    pub fn new(span: Span, reason: &'static str) -> Self {
-        Self {
-            span,
-            reason,
-            internal: false,
-        }
-    }
-
     /// An invariant that no valid input breaks, named by `invariant`.
     pub fn internal(span: Span, invariant: &'static str) -> Self {
         Self {
             span,
             reason: invariant,
-            internal: true,
         }
     }
 
-    /// The internal compile error ([`INTERNAL`]), for a broken invariant.
-    pub fn internal_error(&self) -> Option<solid_kernel::Diagnostic> {
-        self.internal.then(|| {
-            solid_kernel::Diagnostic::error(
-                INTERNAL,
-                self.span,
-                format!(
-                    "Internal compiler error ({}). Please report this module at \
-                     https://github.com/solidjs/solid/issues",
-                    self.reason
-                ),
-            )
-        })
+    /// The internal compile error ([`INTERNAL`]).
+    pub fn diagnostic(&self) -> solid_kernel::Diagnostic {
+        solid_kernel::Diagnostic::error(
+            INTERNAL,
+            self.span,
+            format!(
+                "Internal compiler error ({}). Please report this module at \
+                 https://github.com/solidjs/solid/issues",
+                self.reason
+            ),
+        )
     }
 }
 
@@ -277,8 +265,17 @@ pub enum Selection {
     Option {
         value: OptionValue,
         selected: Option<SelectionValue>,
+        /// The first `value` or `selected` attribute holding JSX, else the one child that does
+        /// (when the text is the value): where the server, which reads them again to mark the
+        /// option, reports [`OPTION_VALUE_JSX`].
+        jsx: Option<Span>,
     },
 }
+
+/// The code of the compile error for JSX in an `<option>`'s `value`, `selected` or text (its
+/// one child) where the server reads it again to mark the selected option: the copy would build
+/// the JSX a second time. Public surface.
+pub const OPTION_VALUE_JSX: &str = "solid/option-value-jsx";
 
 #[derive(Debug)]
 pub enum SelectionValue {
