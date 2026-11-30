@@ -100,88 +100,14 @@ fn first_field(a: &Outcome, b: &Outcome) -> Option<&'static str> {
 
 /// Whether the outputs of `input` are expected to have the output properties: the input parses
 /// (the passes take a module with errors the parser recovers from, an `export` in a function,
-/// and print it back), and holds none of the [`known_defect`]s.
+/// and print it back).
 fn checkable(input: &Input) -> bool {
-    if input.kind == InputKind::Tsrx {
-        return true;
-    }
-    let allocator = Allocator::default();
-    let Ok(module) =
-        solid_syntax::parse(&allocator, &Document::new(&input.source, &input.filename))
-    else {
-        return false;
-    };
-    known_defect(&module.program).is_none()
-}
-
-/// The output defects legacy and the rebuild share, each left for an intended output change
-/// (`docs/legacy-removal.md`, step 5): the input construct whose output does not parse.
-///
-/// - `keyword member`: a JSX member name whose object is a reserved word (`<class.v />`) is
-///   written as the expression `class.v`.
-/// - `dashed name`: a JSX member name or a `prop:` attribute with a dash (`<e-.m />`,
-///   `prop:a-b`) is written as an identifier or a property name.
-/// - `JSX operand`: JSX as an operand of a comparison (`<`, `>`, `<=`, `>=`) or of TypeScript's `!`
-///   (`(<a />) < b`, `(<a />)!`) is printed without its parentheses, and so is a comparison
-///   operand of a comparison (`(a < b) > c`), which then reads as JSX.
-pub fn known_defect(program: &oxc_ast::ast::Program<'_>) -> Option<&'static str> {
-    use oxc_ast::ast::{
-        BinaryExpression, Expression, JSXAttributeName, JSXMemberExpression,
-        JSXMemberExpressionObject, TSNonNullExpression,
-    };
-    struct Known(Option<&'static str>);
-    impl<'a> oxc_ast_visit::Visit<'a> for Known {
-        fn visit_jsx_member_expression(&mut self, member: &JSXMemberExpression<'a>) {
-            if member.property.name.contains('-') {
-                self.0 = Some("dashed name");
-            }
-            if let JSXMemberExpressionObject::IdentifierReference(identifier) = &member.object {
-                if oxc_syntax::keyword::is_reserved_keyword(&identifier.name) {
-                    self.0 = Some("keyword member");
-                } else if identifier.name.contains('-') {
-                    self.0 = Some("dashed name");
-                }
-            }
-            oxc_ast_visit::walk::walk_jsx_member_expression(self, member);
-        }
-        fn visit_jsx_attribute_name(&mut self, name: &JSXAttributeName<'a>) {
-            if let JSXAttributeName::NamespacedName(name) = name
-                && name.namespace.name == "prop"
-                && name.name.name.contains('-')
-            {
-                self.0 = Some("dashed name");
-            }
-        }
-        fn visit_binary_expression(&mut self, binary: &BinaryExpression<'a>) {
-            let jsx = |expression: &Expression<'_>| {
-                matches!(
-                    expression,
-                    Expression::JSXElement(_) | Expression::JSXFragment(_)
-                )
-            };
-            let relational = |expression: &Expression<'_>| matches!(expression, Expression::BinaryExpression(inner) if inner.operator.is_compare());
-            if binary.operator.is_compare()
-                && [&binary.left, &binary.right]
-                    .into_iter()
-                    .any(|operand| jsx(operand) || relational(operand))
-            {
-                self.0 = Some("JSX operand");
-            }
-            oxc_ast_visit::walk::walk_binary_expression(self, binary);
-        }
-        fn visit_ts_non_null_expression(&mut self, non_null: &TSNonNullExpression<'a>) {
-            if matches!(
-                non_null.expression,
-                Expression::JSXElement(_) | Expression::JSXFragment(_)
-            ) {
-                self.0 = Some("JSX operand");
-            }
-            oxc_ast_visit::walk::walk_ts_non_null_expression(self, non_null);
-        }
-    }
-    let mut known = Known(None);
-    oxc_ast_visit::Visit::visit_program(&mut known, program);
-    known.0
+    input.kind == InputKind::Tsrx
+        || solid_syntax::parse(
+            &Allocator::default(),
+            &Document::new(&input.source, &input.filename),
+        )
+        .is_ok()
 }
 
 /// Whether the host compiled `input` with legacy under `task`: a `transform` the rebuild
@@ -212,7 +138,7 @@ fn output(task: &Task, input: &Input, code: &str, found: &mut Vec<Difference>) {
     };
     let allocator = Allocator::default();
     let document = Document::new(code, &input.filename);
-    let module = match solid_syntax::parse_as(&allocator, &document, source_type) {
+    let mut module = match solid_syntax::parse_as(&allocator, &document, source_type) {
         Ok(module) => module,
         Err(error) => {
             found.push(violation(task, input, "parses", "", error.message));
@@ -222,7 +148,7 @@ fn output(task: &Task, input: &Input, code: &str, found: &mut Vec<Difference>) {
     // Layout and comments aside: comments inside a call's arguments reflow, a static marker
     // before a parenthesized expression is not kept, and oxc prints `a < b > (c)` in TypeScript
     // the way it prints `a<b>(c)`.
-    let reprinted = solid_kernel::print(&module.program, None).code;
+    let reprinted = solid_kernel::print(&allocator, &mut module.program, None).code;
     let reparsed_allocator = Allocator::default();
     let reparsed = solid_syntax::parse_as(
         &reparsed_allocator,

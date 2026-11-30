@@ -17,12 +17,10 @@ const KNOWN: &[(u64, &str)] = &[];
 /// `docs/simplification.md`. Goes with legacy.
 const KNOWN_LEGACY: &[(u64, &str)] = &[
     // Step 16: an SSR statement root's temps are declared before its statement.
-    (67, "5eed-67-ssr-temps.tsx"),
     (706, "5eed-706-ssr-temps.tsx"),
-    (907, "5eed-907-ssr-temps-capture.tsx"),
-    (995, "5eed-995-ssr-temps-hydration-key.tsx"),
-    // Step 6: a fragment class arrow's `this` capture goes in the arrow.
-    (903, "5eed-903-fragment-arrow-this.tsx"),
+    (1577, "5eed-1577-ssr-temps-wrapped.tsx"),
+    // Batch 3, step 2: the printer keeps the parentheses of a comparison operand.
+    (1537, "5eed-1537-comparison-operand.tsx"),
 ];
 
 #[test]

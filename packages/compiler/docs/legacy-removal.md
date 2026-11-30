@@ -40,14 +40,15 @@ and 903 for step 6). The property gate's list stays empty.
 **Step 5 findings.** The first long run (seed 0x1) found that SSR identified a bound
 `<select value>` attribute by span, so with spans cleared every attribute was dropped: fixed
 (5c9cc2c3b), output unchanged. The other findings are output defects legacy and the rebuild
-share, each the subject of an intended output change, not of this plan. The fuzzer leaves their
-inputs out of the output checks (`properties::known_defect`) until they are fixed:
+share, each the subject of an intended output change, not of this plan. The fuzzer left their
+inputs out of the output checks (`properties::known_defect`) until simplification batch 3
+(`simplification-batch-3.md`, steps 1 and 2) fixed all three, and `known_defect` is gone:
 
-| Class | Input | Output |
-| --- | --- | --- |
-| keyword member | `<class.v />` | `class.v`, not an expression |
-| dashed name | `<e-.m />`, `<t prop:s-={e} />` | `e-.m`; `_el$.s- = e` |
-| JSX operand | `(<a />) < b`, `(<a />)!` (TSX), `(a < b) > c` | printed without the parentheses (`<a /> < b`, `<a />!`), which no longer parses, or parses as JSX |
+| Class | Input | Output then | Output now |
+| --- | --- | --- | --- |
+| keyword member | `<class.v />` | `class.v`, not an expression | compile error (`solid/parse`) |
+| dashed name | `<e-.m />`, `<t prop:s-={e} />` | `e-.m`; `_el$.s- = e` | compile error; `_el$["s-"] = e` |
+| JSX operand | `(<a />) < b`, `(<a />)!` (TSX), `(a < b) > c`, `(e as T) < b` | printed without the parentheses | printed with them |
 
 The `reprints` check compares without whitespace and comments: a static-marker comment before
 a parenthesized expression (`/*@static*/ (a, b)`) is not kept by a second print, comments inside

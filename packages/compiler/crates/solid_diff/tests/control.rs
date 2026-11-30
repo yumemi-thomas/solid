@@ -96,7 +96,21 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     // Batch 3, step 1 (`docs/simplification-batch-3.md`): a `prop:` name that is not an
     // identifier is written as a computed member; legacy wrote `_el$.max-length`.
     let dashed_prop = input.filename == "dom-prop-dashed-names.tsx";
-    tsrx_spans || tsrx_shadowing || first_error || fragment_arrow || ssr_temps || dashed_prop
+    // Batch 3, step 2: a member tag that does not start with a value is a compile error, and the
+    // printer keeps the parentheses legacy dropped.
+    let fuzz_defects = [
+        "dom-error-keyword-member-tag.tsx",
+        "dom-error-dashed-member-tag.tsx",
+        "print-parenthesized-operands.tsx",
+    ]
+    .contains(&input.filename.as_str());
+    tsrx_spans
+        || tsrx_shadowing
+        || first_error
+        || fragment_arrow
+        || ssr_temps
+        || dashed_prop
+        || fuzz_defects
 }
 
 fn differences(mutant: Mutant) -> Vec<(String, &'static str)> {
@@ -192,6 +206,9 @@ fn rebuilt_refresh_rewrites_real_inputs() {
         let mut errors = 0;
         for input in inputs.iter().filter(|input| task.applies_to(input)) {
             let rebuilt = solid_diff::Rebuilt.run(&task, input);
+            if intended_change(&task, input) {
+                continue;
+            }
             assert_eq!(
                 rebuilt,
                 Legacy.run(&task, input),
@@ -272,6 +289,9 @@ fn rebuilt_directives_extract_functions_from_real_inputs() {
         let mut rejected = 0;
         for input in inputs.iter().filter(|input| task.applies_to(input)) {
             let rebuilt = solid_diff::Rebuilt.run(&task, input);
+            if intended_change(&task, input) {
+                continue;
+            }
             assert_eq!(
                 rebuilt,
                 Legacy.run(&task, input),
@@ -615,7 +635,11 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         let Ok(module) = solid_syntax::parse(&allocator, &document) else {
             continue;
         };
-        if solid_plan::precheck(&module, &options).is_ok() {
+        // A member tag error (`Rejected::Error`) is a compile error, not a refusal.
+        if !matches!(
+            solid_plan::precheck(&module, &options),
+            Err(solid_plan::Rejected::Unsupported(_))
+        ) {
             continue;
         }
         refused += 1;

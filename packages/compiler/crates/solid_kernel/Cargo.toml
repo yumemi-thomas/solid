@@ -7,7 +7,10 @@ publish = false
 description = "Documents, spans, diagnostics and printing. Knows nothing about Solid."
 
 [dependencies]
+oxc_allocator.workspace = true
 oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
 oxc_codegen.workspace = true
 oxc_span.workspace = true
+oxc_syntax.workspace = true
 rustc-hash.workspace = true
