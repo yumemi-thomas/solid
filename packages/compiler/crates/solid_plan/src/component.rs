@@ -198,17 +198,14 @@ impl Builder<'_, '_> {
                     return Err(Unsupported::new(container.span, "empty component prop"));
                 };
                 if is_ref {
-                    let entry = self.component_ref(expression, span)?;
-                    // An assignable target is read twice (its value, then the assignment).
-                    if matches!(
-                        entry,
-                        Some(PropEntry::Ref {
-                            kind: ComponentRef::Assignable,
-                            ..
-                        })
-                    ) && crate::build::contains_jsx(|find| find.visit_expression(expression))
+                    let mut entry = self.component_ref(expression, span)?;
+                    // An assignable target is read twice (its value, then the assignment): one
+                    // holding JSX is read once, and applied when it is callable.
+                    if let Some(PropEntry::Ref { kind, .. }) = &mut entry
+                        && *kind == ComponentRef::Assignable
+                        && crate::build::contains_jsx(|find| find.visit_expression(expression))
                     {
-                        return Err(Unsupported::new(span, "JSX in a ref"));
+                        *kind = ComponentRef::Call;
                     }
                     return Ok(entry);
                 }

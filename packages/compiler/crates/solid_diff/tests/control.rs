@@ -194,8 +194,12 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         "universal-fuzz-findings.tsx",
     ]
     .contains(&input.filename.as_str());
+    // An assignable ref target holding JSX is read once and applied when callable (legacy read
+    // it twice, building its JSX twice, to assign it).
+    let ref_jsx = input.filename == "dom-nested-ref-assignable.tsx";
     tsrx_spans
         || tsrx_shadowing
+        || ref_jsx
         || copied
         || bindings
         || dynamic_dev
@@ -613,6 +617,10 @@ fn rebuilt_transform_falls_back_per_module() {
     }
     // The validate error is the rebuild's own.
     assert_eq!(coverage("dom-static-invalid.tsx"), Coverage::NoTemplates);
+    assert_eq!(
+        coverage("dom-nested-ref-assignable.tsx"),
+        Coverage::Templates
+    );
     // JSX in the left of a memoized `&&` keeps the `&&` as written (read once).
     assert_eq!(coverage("dom-static-mixed.tsx"), Coverage::Templates);
     // A reassigned name never folds: it is inserted as a hole.
@@ -718,7 +726,6 @@ fn rebuilt_transform_falls_back_per_module() {
         assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
     }
     for (probe, reason) in [
-        ("dom-nested-ref-assignable.tsx", "JSX in a ref"),
         ("dom-nested-class.tsx", "JSX in a class inside a root"),
         (
             "dom-this-computed-key.tsx",

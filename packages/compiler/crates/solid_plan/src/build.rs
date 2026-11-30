@@ -1550,13 +1550,12 @@ impl Builder<'_, '_> {
         let value = PlanExpr::Source(ExprRef(expression.node_id()));
         // A ref or a handler is passed as written: an object handler's values are not folded.
         if name == "ref" {
-            let kind = self.ref_kind(expression)?;
-            // An assignable target is read twice (its value, then the assignment); a ref that is
-            // JSX itself is returned from the `_$ref` thunk without its TypeScript wrappers.
-            if contains_jsx(|find| find.visit_expression(expression))
-                && (kind == RefKind::Assignable || is_jsx(expression.get_inner_expression()))
+            let mut kind = self.ref_kind(expression)?;
+            // An assignable target is read twice (its value, then the assignment): one holding
+            // JSX is read once, and applied when it is callable.
+            if kind == RefKind::Assignable && contains_jsx(|find| find.visit_expression(expression))
             {
-                return Err(Unsupported::new(span, "JSX in a ref"));
+                kind = RefKind::Other;
             }
             return Ok(AttrSlot::Ref(RefShape {
                 value,
@@ -2137,13 +2136,6 @@ fn is_fresh_value(expression: &Expression<'_>) -> bool {
         }),
         _ => false,
     }
-}
-
-fn is_jsx(expression: &Expression<'_>) -> bool {
-    matches!(
-        expression,
-        Expression::JSXElement(_) | Expression::JSXFragment(_)
-    )
 }
 
 /// `(() => ...)()` or `(function () { ... })()` with no arguments.

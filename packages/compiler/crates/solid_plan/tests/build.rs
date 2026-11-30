@@ -187,7 +187,7 @@ fn anything_dynamic_is_unsupported() {
         reason("const { a = <b /> } = x, c = <p />;"),
         "JSX in a declaration pattern"
     );
-    assert_eq!(reason("const a = <p ref={r[<b />]} />;"), "JSX in a ref");
+    plans("const a = <p ref={r[<b />]} />;").expect("a ref holding JSX plans");
     assert_eq!(
         reason("const a = <p>{new (class { x = <b />; })().x}</p>;"),
         "JSX in a class inside a root"
