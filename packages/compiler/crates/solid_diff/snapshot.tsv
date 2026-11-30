@@ -449,6 +449,7 @@ config/refresh-jsx	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-d
 config/refresh-jsx	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	af64724c8602eb6e - - - - 4436c9232fdb12db
 config/refresh-jsx	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	af64724c8602eb6e - - - - 4436c9232fdb12db
 config/refresh-jsx	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	af64724c8602eb6e - - - - 4436c9232fdb12db
+config/refresh-jsx	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	af64724c8602eb6e - - - - 4436c9232fdb12db
 config/refresh-jsx	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	af64724c8602eb6e - - - - 4436c9232fdb12db
 config/refresh-jsx	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	af64724c8602eb6e - - - - 4436c9232fdb12db
 config/refresh-jsx	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	af64724c8602eb6e - - - - 4436c9232fdb12db
@@ -2042,6 +2043,7 @@ jsx/dom	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root
 jsx/dom	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -3355,6 +3357,7 @@ jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-d
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	5d1c08813440dda2 - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	e9df4a30bda27caf - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d3240ecc141dc7cd - - - - -
+jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	ccc6d6b2327fa088 - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	5ff29e11dd053d7c - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	06ab5d80ed3774f1 - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	c5360ff0f43eb456 - - - - -
@@ -4668,6 +4671,7 @@ jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-nested-tem
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	d8e2d2985d9fcc97 - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	22b6c683f3a143a4 - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d3240ecc141dc7cd - - - - -
+jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	ccc6d6b2327fa088 - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	eb0c926bbb0b1720 - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	5efbdadae09f5b90 - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	c5360ff0f43eb456 - - - - -
@@ -5981,6 +5985,7 @@ jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dr
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -7294,6 +7299,7 @@ jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/ssr-nested-t
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -8607,6 +8613,7 @@ jsx/dom/dev	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	f7d4638d8bf7bca2 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	458bdfc9a4d52cb9 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/dev	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	ea213985ea37d956 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	a9df8891df550eb1 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	c43eb08bf080b941 - - - - -
@@ -9920,6 +9927,7 @@ jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-nest
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	139243f396582c4b - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	164d34eca6fd8c49 - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	97601fbb58e64a19 - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -11233,6 +11241,7 @@ jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-nested
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	7634e823ff8ca982 - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	6ae10a7c6e066bbd - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	4e68f029511afce6 - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -12546,6 +12555,7 @@ jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-nested-te
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -13859,6 +13869,7 @@ jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/ssr-nes
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	36143e9a96329fc1 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	cf8d5654ebd36dd2 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	e4cf0a7e3aa9893a - - - - -
+jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	ddd36324a853b3d2 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	c166f36e9e169808 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	a559b360ff22ddc2 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d9ab8814af5b9b3e - - - - -
@@ -15172,6 +15183,7 @@ jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-nested-tem
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -16485,6 +16497,7 @@ jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-nested
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	77a2e96feea82f9f - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	2e98ac95a4ef672d - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	09c7f1e7bc09412d - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -17798,6 +17811,7 @@ jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-nested-t
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	658ac9640a10e6f1 - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	df154f4af9d67651 - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	667090994489de61 - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -19111,6 +19125,7 @@ jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	82a5cd2247677dd5 - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	2594401b6e6582db - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	65808294f770a851 - - - - -
+jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	21fb3b711cf85180 - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	51a6cce4a28abab9 - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	0bba7eb50d1a8953 - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	9933d0644f79b0ab - - - - -
@@ -20424,6 +20439,7 @@ jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/ss
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -21737,6 +21753,7 @@ jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/ssr-nested
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	c1bb4e0c32383047 - - - - -
@@ -23050,6 +23067,7 @@ jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/ssr-nested-t
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	c4b6b60fb4d9994e - - - - -
@@ -24363,6 +24381,7 @@ jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-nest
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	03e63f592c5c6077 - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	df154f4af9d67651 - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	dfeed7ac10e6427a - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -25676,6 +25695,7 @@ jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/ss
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	db04ced599111675 - - - - -
@@ -26989,6 +27009,7 @@ jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/ssr-
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	ad872d9aaba52ebb - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -28302,6 +28323,7 @@ jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/ssr-nested-te
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	1b9914e95d4c02ff - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	ff334099fd57aea2 - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	dbeb7d75a5aeefad - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	f1d86e19113568c3 - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	edea96c2d452ffd5 - - - - -
@@ -29615,6 +29637,7 @@ jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/ssr-nes
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	d418a80a3d7a05c2 - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -30928,6 +30951,7 @@ jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-d
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd d1d5e5fd1e41b858 - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b cc451d4a8d9c730d - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 939ac028286dc9c0 - - - -
+jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 0500b71cd2d4c570 - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 5e15e34ee25f55e2 - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 dbe0215da70a764c - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 dad10f0b1065bfba - - - -
@@ -32241,6 +32265,7 @@ jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/ssr-nested-temps
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	f7d4638d8bf7bca2 - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	000a4fc81fba4e6e - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	a9df8891df550eb1 - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -33554,6 +33579,7 @@ jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/ssr-nested-temp
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	3a88221404536e5e - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -34867,6 +34893,7 @@ jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-d
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -36180,6 +36207,7 @@ jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/ssr-nested-temps
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	114747e1a068bdfd - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	67a577ca75f3529b - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	2c6f992e6ffe5ec0 - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e78f4c2d89a38341 - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7a2ae48f88ce6f93 - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -37493,6 +37521,7 @@ jsx/dynamic	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	10559a289b9d3f58 - - - - -
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	7aab1f2468c76612 - - - - -
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dynamic	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	5acdbee8dd51158f - - - - -
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	af64724c8602eb6e - - - - 1a7d068d8ca52d64
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	af64724c8602eb6e - - - - ffa497ef9e512903
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 - - - - -
@@ -38806,6 +38835,7 @@ jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/ssr-nested-tem
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	acf498ddc592aa87 - - - - -
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	ab91c0cfa1db3364 - - - - -
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d3240ecc141dc7cd - - - - -
+jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	325c2bbe0be04533 - - - - -
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	af64724c8602eb6e - - - - 1a7d068d8ca52d64
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	af64724c8602eb6e - - - - ffa497ef9e512903
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	3c0f86e1ba83056d - - - - -
@@ -40119,6 +40149,7 @@ jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-nested
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	782846adca96e5cc - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	32721e691774706f - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d3240ecc141dc7cd - - - - -
+jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	325c2bbe0be04533 - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	af64724c8602eb6e - - - - 1a7d068d8ca52d64
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	af64724c8602eb6e - - - - ffa497ef9e512903
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	3c0f86e1ba83056d - - - - -
@@ -41432,6 +41463,7 @@ jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-drop
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	e929a69ebf3a7f19 - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	056859d10ea14dab - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 - - - - -
+jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	5acdbee8dd51158f - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	af64724c8602eb6e - - - - 1a7d068d8ca52d64
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	af64724c8602eb6e - - - - ffa497ef9e512903
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	148a1ace15b69846 - - - - -
@@ -42745,6 +42777,7 @@ jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/ssr-neste
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	8f86863d6b408b88 - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	eabdb4dbd91e500e - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d2caee75ad5ee81e - - - - -
+jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	98d607a650a9631a - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	11223b036176fdea - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	aeab73be73a4610a - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1f70122312363a3f - - - - -
@@ -44058,6 +44091,7 @@ jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/s
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	0cff10d615e9f247 - - - - -
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	9cf86c30ea5c51e1 - - - - -
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	9bf3522e02c9bf80 - - - - -
+jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	36c8214acb6dd20a - - - - -
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	af64724c8602eb6e - - - - 1a7d068d8ca52d64
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	af64724c8602eb6e - - - - ffa497ef9e512903
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	39095806f78957f4 - - - - -
@@ -45371,6 +45405,7 @@ jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-tem
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	10559a289b9d3f58 6e00fdb5cb705038 - - - -
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	7aab1f2468c76612 cc451d4a8d9c730d - - - -
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	1c54149a426546f1 939ac028286dc9c0 - - - -
+jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	5acdbee8dd51158f 0500b71cd2d4c570 - - - -
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	af64724c8602eb6e - - - - 1a7d068d8ca52d64
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	af64724c8602eb6e - - - - ffa497ef9e512903
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	d75aed8db170d7f3 dad10f0b1065bfba - - - -
@@ -46682,8 +46717,9 @@ jsx/ssr	packages/compiler/crates/solid_diff/probes/ssr-nested-show.tsx	4710c8a12
 jsx/ssr	packages/compiler/crates/solid_diff/probes/ssr-nested-stolen-setup.tsx	0090bada54cb4c00 - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root.tsx	aa7b400f0eecd7d0 - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	c81750986732e6d1 - - - - -
-jsx/ssr	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	886b59669e57dca4 - - - - -
+jsx/ssr	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	c9173f5a5d14260e - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	5cd8f2c45d9652b6 - - - - -
+jsx/ssr	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	532e73dffc9c2faf - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	ce1b31da964a9105 - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	5303aba2459e2822 - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1db219c17e08cba3 - - - - -
@@ -47995,8 +48031,9 @@ jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/ssr-nested-show.ts
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/ssr-nested-stolen-setup.tsx	f0c88feb2b1ed207 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root.tsx	41938f3a084abca8 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	51e5f64015a44402 - - - - -
-jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	447706d63b9d948e - - - - -
+jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	f32bc49618bf2ff8 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	bd80c92622c8ac54 - - - - -
+jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	835a99bf40a79912 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e6f05cb38feef443 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	4a582a7640db3996 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	b37ff4d53d66efa1 - - - - -
@@ -49308,8 +49345,9 @@ jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/ssr-nes
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-stolen-setup.tsx	f0c88feb2b1ed207 1619965cc69bd51c - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root.tsx	41938f3a084abca8 fbe2b466611f6d44 - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	51e5f64015a44402 8df3f4d98c1fbd7e - - - -
-jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	447706d63b9d948e d52660787a18950d - - - -
+jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	f32bc49618bf2ff8 d52660787a18950d - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	bd80c92622c8ac54 e3be13dc118a89e8 - - - -
+jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	835a99bf40a79912 4fb0a98967068970 - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e6f05cb38feef443 499e845cc6250197 - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	4a582a7640db3996 0367365eb18adb18 - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	b37ff4d53d66efa1 43b11f165f03e81e - - - -
@@ -50621,8 +50659,9 @@ jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/ssr-nested-show.tsx	318eb
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/ssr-nested-stolen-setup.tsx	1c53e63a33678f3e - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root.tsx	aa7b400f0eecd7d0 - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	4dc4c1f3afc606a3 - - - - -
-jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	886b59669e57dca4 - - - - -
+jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	c9173f5a5d14260e - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	5cd8f2c45d9652b6 - - - - -
+jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	532e73dffc9c2faf - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	11aa8d48dc338a9c - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	9511233861efba94 - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1db219c17e08cba3 - - - - -
@@ -51934,8 +51973,9 @@ jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-nested-sh
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-nested-stolen-setup.tsx	a6aeb7dbc3bae61b - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root.tsx	aa7b400f0eecd7d0 - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	56019886d0d8798c - - - - -
-jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	886b59669e57dca4 - - - - -
+jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	c9173f5a5d14260e - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	5cd8f2c45d9652b6 - - - - -
+jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	532e73dffc9c2faf - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	ce1b31da964a9105 - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	acc3951aa4720d3b - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1db219c17e08cba3 - - - - -
@@ -53247,8 +53287,9 @@ jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/ss
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-stolen-setup.tsx	a6aeb7dbc3bae61b f0f66b34a6d07945 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root.tsx	aa7b400f0eecd7d0 85350386157a08e7 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	56019886d0d8798c 0320013d03033705 - - - -
-jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	886b59669e57dca4 f465a2841107e362 - - - -
+jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	c9173f5a5d14260e f465a2841107e362 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	5cd8f2c45d9652b6 b3337b8ca13133d2 - - - -
+jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	532e73dffc9c2faf 4fea2042d5eef308 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	ce1b31da964a9105 aa16c88a45449c78 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	acc3951aa4720d3b 7ce22a7c29f49599 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1db219c17e08cba3 12c3addb9b9ebc84 - - - -
@@ -54560,8 +54601,9 @@ jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/ssr-nested-stolen-setup.tsx	033155a95373abb1 - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root.tsx	aa7b400f0eecd7d0 - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	d9536b54bd534bdb - - - - -
-jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	886b59669e57dca4 - - - - -
+jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	c9173f5a5d14260e - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	5cd8f2c45d9652b6 - - - - -
+jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	532e73dffc9c2faf - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	11aa8d48dc338a9c - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	5f4123e2a31b7901 - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1db219c17e08cba3 - - - - -
@@ -55873,8 +55915,9 @@ jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-nest
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-nested-stolen-setup.tsx	0090bada54cb4c00 - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root.tsx	aa7b400f0eecd7d0 - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	6661081f4076af91 - - - - -
-jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	886b59669e57dca4 - - - - -
+jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	c9173f5a5d14260e - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	5cd8f2c45d9652b6 - - - - -
+jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	532e73dffc9c2faf - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	d940a4896e2b4eb5 - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	85a4c6061120bd36 - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1db219c17e08cba3 - - - - -
@@ -57186,8 +57229,9 @@ jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-show.ts
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-stolen-setup.tsx	0090bada54cb4c00 3a4e606f38e76a97 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root.tsx	aa7b400f0eecd7d0 85350386157a08e7 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	c81750986732e6d1 f1a31ae7de3e66d1 - - - -
-jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	886b59669e57dca4 f465a2841107e362 - - - -
+jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	c9173f5a5d14260e f465a2841107e362 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	5cd8f2c45d9652b6 b3337b8ca13133d2 - - - -
+jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	532e73dffc9c2faf 4fea2042d5eef308 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	ce1b31da964a9105 aa16c88a45449c78 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	5303aba2459e2822 3196189161a9488c - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1db219c17e08cba3 12c3addb9b9ebc84 - - - -
@@ -58499,8 +58543,9 @@ jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/ssr-nested-show.
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/ssr-nested-stolen-setup.tsx	1c53e63a33678f3e - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root.tsx	aa7b400f0eecd7d0 - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	615b7d4399762282 - - - - -
-jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	886b59669e57dca4 - - - - -
+jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	c9173f5a5d14260e - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	5cd8f2c45d9652b6 - - - - -
+jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	532e73dffc9c2faf - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	11aa8d48dc338a9c - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	9511233861efba94 - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1db219c17e08cba3 - - - - -
@@ -59814,6 +59859,7 @@ jsx/universal	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-droppe
 jsx/universal	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	8f86863d6b408b88 - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	eabdb4dbd91e500e - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d2caee75ad5ee81e - - - - -
+jsx/universal	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	98d607a650a9631a - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	11223b036176fdea - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	aeab73be73a4610a - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1f70122312363a3f - - - - -
@@ -61127,6 +61173,7 @@ jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/ssr-nested-te
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	8f86863d6b408b88 - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	eabdb4dbd91e500e - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d2caee75ad5ee81e - - - - -
+jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	98d607a650a9631a - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	11223b036176fdea - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	aeab73be73a4610a - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1f70122312363a3f - - - - -
@@ -62440,6 +62487,7 @@ jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ss
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	537b673599422b9e - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	eabdb4dbd91e500e - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d2caee75ad5ee81e - - - - -
+jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	98d607a650a9631a - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	95b4d788ca431c6a - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	aeffd259c89c5d52 - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1f70122312363a3f - - - - -
@@ -63753,6 +63801,7 @@ jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	bb27220a193856f4 - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	eabdb4dbd91e500e - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d2caee75ad5ee81e - - - - -
+jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	98d607a650a9631a - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	6da3353f833d8e23 - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	7420cf52614afcd6 - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1f70122312363a3f - - - - -
@@ -65066,6 +65115,7 @@ jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-nest
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	8f86863d6b408b88 - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	eabdb4dbd91e500e - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d2caee75ad5ee81e - - - - -
+jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	98d607a650a9631a - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	11223b036176fdea - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	aeab73be73a4610a - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1f70122312363a3f - - - - -
@@ -66379,6 +66429,7 @@ jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	e3a6a21814b5835a - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	eabdb4dbd91e500e - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d2caee75ad5ee81e - - - - -
+jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	98d607a650a9631a - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	a36a3b32b62288ce - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	74bab8cc97ba335c - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1f70122312363a3f - - - - -
@@ -67692,6 +67743,7 @@ jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-ne
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	19ce9754c97ad0b3 - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	eabdb4dbd91e500e - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d2caee75ad5ee81e - - - - -
+jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	98d607a650a9631a - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	a6eb13cd7b3a83a5 - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	c9d33840afae7191 - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1f70122312363a3f - - - - -
@@ -69005,6 +69057,7 @@ jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ss
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	632a8272b0452ec1 - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	eabdb4dbd91e500e - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d2caee75ad5ee81e - - - - -
+jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	98d607a650a9631a - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	a6eb13cd7b3a83a5 - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	acbaa4b7212db816 - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1f70122312363a3f - - - - -
@@ -70318,6 +70371,7 @@ jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-t
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	cd3b790572833232 0ae1f0c18f805b46 - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	39e62c81605baaa4 a037ca6150111a6e - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d06ade960f6e1a3b 217bdbe8f0e62898 - - - -
+jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	45f426783ee19588 72052142eb0d77cc - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	ebf237bbd27a94b1 ce22a14f7d3d1f1e - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	e0e07ff7ff55f0f8 e5d8e90d412cdc64 - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	870bbd4426a38880 54c21ebf4047557b - - - -
@@ -71631,6 +71685,7 @@ jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/ssr-neste
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	8f86863d6b408b88 - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	eabdb4dbd91e500e - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d2caee75ad5ee81e - - - - -
+jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	98d607a650a9631a - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	11223b036176fdea - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	aeab73be73a4610a - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	1f70122312363a3f - - - - -
@@ -72944,6 +72999,7 @@ jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/ssr-nested-t
 jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	af64724c8602eb6e - - - - c17af60a2546d42a
 jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	af64724c8602eb6e - - - - c17af60a2546d42a
 jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	af64724c8602eb6e - - - - c17af60a2546d42a
+jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	af64724c8602eb6e - - - - c17af60a2546d42a
 jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	af64724c8602eb6e - - - - c17af60a2546d42a
 jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	af64724c8602eb6e - - - - c17af60a2546d42a
 jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	af64724c8602eb6e - - - - c17af60a2546d42a
@@ -74359,6 +74415,7 @@ lazy	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root.ts
 lazy	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+lazy	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	d418a80a3d7a05c2 - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -75798,6 +75855,7 @@ lazy/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-drop
 lazy/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+lazy/source-map	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	d418a80a3d7a05c2 - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -77097,6 +77155,7 @@ refresh/esm	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-
 refresh/esm	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	af64724c8602eb6e - - - - cdf6f2789db53357
 refresh/esm	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	af64724c8602eb6e - - - - cdf6f2789db53357
 refresh/esm	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	af64724c8602eb6e - - - - cdf6f2789db53357
+refresh/esm	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	af64724c8602eb6e - - - - cdf6f2789db53357
 refresh/esm	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	af64724c8602eb6e - - - - cdf6f2789db53357
 refresh/esm	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	af64724c8602eb6e - - - - cdf6f2789db53357
 refresh/esm	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	af64724c8602eb6e - - - - cdf6f2789db53357
@@ -78331,6 +78390,7 @@ refresh/no-filename	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+refresh/no-filename	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	d6630e4573fdb0fe feb23d289375ab9d - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -79565,6 +79625,7 @@ refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/ssr-nested-temp
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	57766c37de6d4be0 - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -80799,6 +80860,7 @@ refresh/not-granular	packages/compiler/crates/solid_diff/probes/ssr-nested-temps
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+refresh/not-granular	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	968be8ace25a7fb4 - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -82033,6 +82095,7 @@ refresh/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-d
 refresh/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+refresh/source-map	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	57766c37de6d4be0 e77a9b89d6265a9d - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -83267,6 +83330,7 @@ refresh/standard	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dro
 refresh/standard	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+refresh/standard	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	57766c37de6d4be0 - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -84501,6 +84565,7 @@ refresh/vite	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped
 refresh/vite	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+refresh/vite	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	144a05f97c5ac815 - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -85735,6 +85800,7 @@ refresh/webpack5	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dro
 refresh/webpack5	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	af64724c8602eb6e - - - - 150908041c060664
 refresh/webpack5	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	af64724c8602eb6e - - - - 150908041c060664
 refresh/webpack5	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	af64724c8602eb6e - - - - 150908041c060664
+refresh/webpack5	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	af64724c8602eb6e - - - - 150908041c060664
 refresh/webpack5	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	af64724c8602eb6e - - - - 150908041c060664
 refresh/webpack5	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	af64724c8602eb6e - - - - 150908041c060664
 refresh/webpack5	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	af64724c8602eb6e - - - - 150908041c060664
@@ -87820,6 +87886,7 @@ source-names	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped
 source-names	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+source-names	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	d418a80a3d7a05c2 - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -89180,6 +89247,7 @@ source-names/cwd-root	packages/compiler/crates/solid_diff/probes/ssr-nested-temp
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+source-names/cwd-root	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	d418a80a3d7a05c2 - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -90540,6 +90608,7 @@ source-names/no-filename	packages/compiler/crates/solid_diff/probes/ssr-nested-t
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+source-names/no-filename	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	d418a80a3d7a05c2 - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -91900,6 +91969,7 @@ source-names/no-locations	packages/compiler/crates/solid_diff/probes/ssr-nested-
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+source-names/no-locations	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	d418a80a3d7a05c2 - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -93260,6 +93330,7 @@ source-names/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-te
 source-names/source-map	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	1687789e03034d44 - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	5ec2af4241672bd6 - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	57c3c608bc5c6962 - - - - -
+source-names/source-map	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	f94ffc5ce70fda18 - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	1b256dcd76add584 - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	d418a80a3d7a05c2 - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	fe868bd4debefd75 - - - - -
@@ -94635,6 +94706,7 @@ vite/client-dev	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-drop
 vite/client-dev	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	d8e2d2985d9fcc97 7d67371371467866 - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	22b6c683f3a143a4 1e0954be115f3547 - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	d3240ecc141dc7cd c226f3f112a567c3 - - - -
+vite/client-dev	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	ccc6d6b2327fa088 47316f57ed774ad5 - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	eb0c926bbb0b1720 2a1abf4e50a68f1c - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	f804395e62c6ddf6 ae01615d100d4c36 - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	c5360ff0f43eb456 6f537205d9347ef1 - - - -
@@ -95946,8 +96018,9 @@ vite/ssr	packages/compiler/crates/solid_diff/probes/ssr-nested-show.tsx	8ad82e1f
 vite/ssr	packages/compiler/crates/solid_diff/probes/ssr-nested-stolen-setup.tsx	f0c88feb2b1ed207 4baf0dc9096a1854 - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/ssr-nested-temps-dropped-root.tsx	41938f3a084abca8 bf67012cb361d64c - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/ssr-nested-this.tsx	51e5f64015a44402 6e376d47c1be6dc6 - - - -
-vite/ssr	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	447706d63b9d948e 5f9e7b2d447bfd45 - - - -
+vite/ssr	packages/compiler/crates/solid_diff/probes/ssr-option-several-values.tsx	f32bc49618bf2ff8 5f9e7b2d447bfd45 - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/ssr-root-value-root.tsx	bd80c92622c8ac54 0de336426451f920 - - - -
+vite/ssr	packages/compiler/crates/solid_diff/probes/ssr-select-several-values-runtime.tsx	835a99bf40a79912 ae8b314bb22c7728 - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/ssr-selects.tsx	e6f05cb38feef443 8653403ed98cedbf - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/ssr-spreads.tsx	4a582a7640db3996 82bfa81448ac8060 - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/ssr-static-attributes.tsx	b37ff4d53d66efa1 1a8ad88350cb3076 - - - -
