@@ -571,17 +571,12 @@ pub fn transform_module<'a>(
     solid_syntax::normalize_jsx_attribute_values(allocator, &mut module.program);
     // Refuse before analysis what the plan would refuse on syntax alone, and fail on what is
     // not JavaScript.
-    let prechecked = match solid_plan::precheck(&module, &plan_options) {
-        Ok(prechecked) => prechecked,
+    match solid_plan::precheck(&module, &plan_options) {
+        Ok(_) => {}
         Err(solid_plan::Rejected::Unsupported(unsupported)) => {
             return Ok(Transformed::Unsupported(unsupported));
         }
         Err(solid_plan::Rejected::Error(error)) => return Err(error),
-    };
-    if let Generate::Dom(_) = &options.generate
-        && let Err(unsupported) = solid_emit_dom::precheck(&prechecked)
-    {
-        return Ok(Transformed::Unsupported(unsupported));
     }
     let jsx = Jsx {
         generate: match &options.generate {

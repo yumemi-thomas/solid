@@ -23,14 +23,10 @@ use crate::{PlanOptions, Unsupported};
 /// block's. Public surface.
 pub const MODULE_DECLARATION_POSITION: &str = "solid/module-declaration-position";
 
-/// What the walk saw that an output mode may refuse on syntax alone.
+/// What the walk saw that an output mode may refuse on syntax alone: nothing today (the DOM's
+/// boolean textarea value was the last).
 #[derive(Debug, Default)]
-pub struct Prechecked {
-    /// The first native textarea without a spread whose default value (the first
-    /// `defaultValue`, else the first `value`) is bare or a boolean as written: content the DOM
-    /// moves out of its attributes as a hole.
-    pub boolean_textarea: Option<oxc_span::Span>,
-}
+pub struct Prechecked {}
 
 /// Why the precheck stops a module.
 #[derive(Debug)]
@@ -146,17 +142,6 @@ impl Precheck<'_> {
             return;
         }
         self.member_tag(&element.opening_element.name);
-        let attributes = &element.opening_element.attributes;
-        if self.seen.boolean_textarea.is_none()
-            && matches!(&element.opening_element.name,
-                JSXElementName::Identifier(tag) if tag.name.eq_ignore_ascii_case("textarea"))
-            && !attributes
-                .iter()
-                .any(|item| matches!(item, JSXAttributeItem::SpreadAttribute(_)))
-            && boolean_textarea_value(attributes)
-        {
-            self.seen.boolean_textarea = Some(element.span);
-        }
         for item in &element.opening_element.attributes {
             let attribute = match item {
                 JSXAttributeItem::Attribute(attribute) => attribute,
@@ -205,36 +190,6 @@ impl Precheck<'_> {
             self.visit_expression(expression);
         }
     }
-}
-
-/// Whether a textarea's default value is bare or a boolean as written: the first
-/// `defaultValue`, or the first `value` when there is no `defaultValue`.
-fn boolean_textarea_value(attributes: &[JSXAttributeItem<'_>]) -> bool {
-    let first = |key: &str| {
-        attributes.iter().find_map(|item| match item {
-            JSXAttributeItem::Attribute(attribute) => matches!(
-                &attribute.name,
-                JSXAttributeName::Identifier(name) if name.name == key
-            )
-            .then_some(&**attribute),
-            JSXAttributeItem::SpreadAttribute(_) => None,
-        })
-    };
-    let boolean = |attribute: Option<&JSXAttribute<'_>>| {
-        attribute.is_some_and(|attribute| match &attribute.value {
-            None => true,
-            Some(JSXAttributeValue::ExpressionContainer(container)) => {
-                matches!(container.expression, JSXExpression::BooleanLiteral(_))
-            }
-            Some(
-                JSXAttributeValue::StringLiteral(_)
-                | JSXAttributeValue::Element(_)
-                | JSXAttributeValue::Fragment(_),
-            ) => false,
-        })
-    };
-    let default = first("defaultValue");
-    boolean(default) || (default.is_none() && boolean(first("value")))
 }
 
 #[derive(Default)]
