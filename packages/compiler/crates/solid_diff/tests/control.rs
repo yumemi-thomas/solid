@@ -461,9 +461,10 @@ fn rebuilt_transform_falls_back_per_module() {
         coverage("dom-fragments-child-error.tsx"),
         Coverage::NoTemplates
     );
+    // A coverage pragma leads the children getter it guards.
     assert_eq!(
         coverage("dom-components-pragma.tsx"),
-        Coverage::Fallback("coverage pragma")
+        Coverage::Components
     );
     // A string `fallback` keeps the component.
     assert_eq!(coverage("dom-components-show.tsx"), Coverage::Components);

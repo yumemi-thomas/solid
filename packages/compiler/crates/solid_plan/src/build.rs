@@ -55,7 +55,10 @@ pub fn build(
         options,
         source: module.source(),
         sites: FxHashMap::default(),
-        plans: Plans::default(),
+        plans: Plans {
+            coverage: crate::Coverage::of(&module.program, module.source()),
+            ..Plans::default()
+        },
         stack: Vec::new(),
         stack_functions: Vec::new(),
         functions: 0,
@@ -83,7 +86,7 @@ pub(crate) struct Builder<'f, 'm> {
     pub(crate) source: &'m str,
     /// Roots in statement positions, found before their statement is walked.
     sites: FxHashMap<NodeId, RootSite>,
-    plans: Plans,
+    pub(crate) plans: Plans,
     /// The roots whose expressions are being walked, innermost last, each with how many
     /// non-arrow functions were open when its walk began.
     stack: Vec<RootKey>,
@@ -795,7 +798,6 @@ impl Builder<'_, '_> {
                 }
                 JSXChild::ExpressionContainer(container) => {
                     let Some(expression) = container.expression.as_expression() else {
-                        self.check_pragma(container)?;
                         continue;
                     };
                     let follows_expression = self.follows_expression(&element.children, index);

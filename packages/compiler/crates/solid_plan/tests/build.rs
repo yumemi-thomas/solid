@@ -201,10 +201,6 @@ fn anything_dynamic_is_unsupported() {
         "JSX in a class inside a root"
     );
     assert_eq!(
-        reason("const a = <A>{/* c8 ignore next */}</A>;"),
-        "coverage pragma"
-    );
-    assert_eq!(
         reason("class K { x = () => <>{this.y}</>; }"),
         "this in a fragment class arrow"
     );
@@ -239,6 +235,29 @@ fn component(plans: &Plans) -> &solid_plan::Component {
         PlanNode::Component(component) => component,
         _ => unreachable!(),
     }
+}
+
+#[test]
+fn coverage_pragmas_lead_the_children_getter_they_guard() {
+    let pragma = |source: &str| {
+        let plans = plans(source).unwrap();
+        component(&plans)
+            .children_pragma
+            .map(|span| &source[span.start as usize..span.end as usize])
+            .map(str::to_owned)
+    };
+    // The run before the first other child, its first comment's span.
+    assert_eq!(
+        pragma("const a = <A>{/* c8 ignore next */}{/* istanbul ignore next */}<b /></A>;"),
+        Some("/* c8 ignore next */".to_owned())
+    );
+    // A run before a nested component with a getter is that component's; nothing trails.
+    assert_eq!(
+        pragma("const a = <A>{/* c8 ignore next */}<B>{x.y}</B></A>;"),
+        None
+    );
+    assert_eq!(pragma("const a = <A><b />{/* c8 ignore next */}</A>;"), None);
+    assert_eq!(pragma("const a = <A>{/* c8 ignored */}<b /></A>;"), None);
 }
 
 #[test]

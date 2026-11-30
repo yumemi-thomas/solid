@@ -91,6 +91,7 @@ impl Builder<'_, '_> {
             label: tag_label(&opening.name),
             props,
             children,
+            children_pragma: self.plans.coverage.getter_span(element),
             children_span: element
                 .children
                 .first()
@@ -313,7 +314,6 @@ impl Builder<'_, '_> {
                 }
                 JSXChild::ExpressionContainer(container) => {
                     let Some(expression) = container.expression.as_expression() else {
-                        self.check_pragma(container)?;
                         continue;
                     };
                     let dynamic = self.dynamic(expression)?.is_dynamic(true, true);
@@ -399,7 +399,6 @@ impl Builder<'_, '_> {
                 }
                 JSXChild::ExpressionContainer(container) => {
                     let Some(expression) = container.expression.as_expression() else {
-                        self.check_pragma(container)?;
                         continue;
                     };
                     // Babel's `isDynamic(expr, { checkMember: true })`: tags do not count.
@@ -442,32 +441,6 @@ impl Builder<'_, '_> {
             children,
         })
     }
-
-    /// A coverage pragma (`{/* c8 ignore next */}`) moves its comment onto a children getter;
-    /// that re-anchoring is not implemented.
-    pub(crate) fn check_pragma(
-        &self,
-        container: &JSXExpressionContainer<'_>,
-    ) -> Result<(), Unsupported> {
-        if has_coverage_pragma(self.source, container.span) {
-            Err(Unsupported::new(container.span, "coverage pragma"))
-        } else {
-            Ok(())
-        }
-    }
-}
-
-/// Whether the source at `span` holds a block comment that starts like an `istanbul`/`c8`
-/// coverage pragma (a superset of legacy's `/^\s*(istanbul|c8)\s+ignore\b/`).
-pub(crate) fn has_coverage_pragma(source: &str, span: Span) -> bool {
-    let text = &source[span.start as usize..span.end as usize];
-    text.match_indices("/*").any(|(start, _)| {
-        let body = text[start + 2..].trim_start();
-        ["istanbul", "c8"].iter().any(|tool| {
-            body.strip_prefix(tool)
-                .is_some_and(|rest| rest.starts_with(char::is_whitespace))
-        })
-    })
 }
 
 /// How many children Babel's `filterChildren` keeps: all but empty containers and text that
