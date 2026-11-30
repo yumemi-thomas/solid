@@ -242,7 +242,8 @@ outside the package).
 
 ### 6.4 D. Legacy walk order the traversal does not replay (11)
 
-All of these disappear when numbering follows source order (`simplification.md` step 26).
+All of these disappear when numbering follows source order (`simplification.md` step 26), except
+`binding the transform may not see`, which goes when static values follow scope (step 23).
 
 | Reason | Where |
 | --- | --- |
@@ -318,7 +319,7 @@ All of these disappear when numbering follows source order (`simplification.md` 
 | A. options | 4 | port the `generate` error and the extension message; `dynamic option` becomes an output change (`simplification.md` step 19); `TSRX syntax` goes with the non-`tsrx` build |
 | B. TSRX | 3 | intended output changes (`simplification.md` steps 1-3) |
 | C. legacy bugs | 15 | intended output changes that fix the bug (`simplification.md` steps 6-16) |
-| D. walk order | 11 | numbering in source order (`simplification.md` step 26), or port each one under the replay |
+| D. walk order | 11 | numbering in source order (`simplification.md` step 26) and static values by scope (step 23), or port each one under the replay |
 | E. not ported | 25 | port, or turn into a compile error with a code |
 | F. `<Show>` | 9 | port, or stop lowering those `<Show>`s (keep the component) |
 | G. invariants | 4 | stay as panics or internal errors in debug builds |
