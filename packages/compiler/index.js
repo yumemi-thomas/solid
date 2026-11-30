@@ -386,6 +386,10 @@ function validateOptions(code, options) {
       nativeOptions.root = value;
       continue;
     }
+    if (key === "passes") {
+      nativeOptions.passes = validatePasses(value);
+      continue;
+    }
     if (nativeOptionKeys.has(key)) {
       if (key === "renderers") validateRenderers(value);
       nativeOptions[key] = value;
@@ -394,6 +398,41 @@ function validateOptions(code, options) {
     throw new Error(`@solidjs/compiler received unknown option \`${key}\``);
   }
   return nativeOptions;
+}
+
+// `transform`'s `passes`: `transformRefresh`'s options, less the ones `transform` gives.
+const passRefreshOptionKeys = new Set(["bundler", "fixRender", "granular", "importSource"]);
+
+function validatePasses(value) {
+  if (typeof value !== "object" || value == null || Array.isArray(value)) {
+    throw new TypeError("@solidjs/compiler `passes` option must be an object");
+  }
+  const passes = {};
+  for (const [pass, enabled] of Object.entries(value)) {
+    if (pass === "lazy") {
+      if (typeof enabled !== "boolean") {
+        throw new TypeError("@solidjs/compiler `passes.lazy` must be boolean");
+      }
+      passes.lazy = enabled;
+    } else if (pass === "refresh") {
+      if (enabled === false) continue;
+      const options = enabled === true ? {} : enabled;
+      if (typeof options !== "object" || options == null || Array.isArray(options)) {
+        throw new TypeError("@solidjs/compiler `passes.refresh` must be boolean or an object");
+      }
+      for (const key of Object.keys(options)) {
+        if (!passRefreshOptionKeys.has(key)) {
+          throw new Error(
+            `@solidjs/compiler received unknown \`passes.refresh\` option \`${key}\``
+          );
+        }
+      }
+      passes.refresh = validateRefreshOptions(options);
+    } else {
+      throw new Error(`@solidjs/compiler received unknown pass \`${pass}\``);
+    }
+  }
+  return passes;
 }
 
 const sourceNameKinds = new Set(["components", "bindings", "locations"]);

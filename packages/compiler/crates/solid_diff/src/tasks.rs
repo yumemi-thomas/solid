@@ -4,8 +4,9 @@
 //! names the option that caused it.
 
 use solidjs_compiler::{
-    TransformDirectivesOptions, TransformLazyOptions, TransformOptions, TransformRefreshOptions,
-    TransformResult, TransformSourceNamesOptions, legacy,
+    RefreshPassOption, TransformDirectivesOptions, TransformLazyOptions, TransformOptions,
+    TransformPassesOption, TransformRefreshOptions, TransformResult, TransformSourceNamesOptions,
+    legacy,
 };
 
 use crate::{Input, InputKind, Outcome, dom_renderer, either_bool, either_name, source_names_all};
@@ -742,21 +743,105 @@ fn vite_passes(
     maps.push(lazy.map.unwrap_or_default());
     let mut code = lazy.code;
     if !ssr {
-        let refresh = (exports.refresh)(
-            code,
-            Some(TransformRefreshOptions {
-                filename: filename(input),
-                bundler: Some("vite".into()),
-                fix_render: Some(true),
-                jsx: Some(false),
-                import_source: Some("solid-js/refresh".into()),
-                source_map: Some(true),
-                ..Default::default()
-            }),
-        )
-        .map_err(|error| format!("refresh: {}", error.reason))?;
+        let refresh = (exports.refresh)(code, Some(vite_refresh_options(input)))
+            .map_err(|error| format!("refresh: {}", error.reason))?;
         maps.push(refresh.map.unwrap_or_default());
         code = refresh.code;
     }
     Ok((code, maps))
+}
+
+/// `transformRefresh` on the source itself, with the Vite chain's options.
+pub fn refresh_source(input: &Input) -> Outcome {
+    outcome_of((REBUILT.refresh)(
+        input.source.clone(),
+        Some(vite_refresh_options(input)),
+    ))
+}
+
+fn vite_refresh_options(input: &Input) -> TransformRefreshOptions {
+    TransformRefreshOptions {
+        filename: filename(input),
+        bundler: Some("vite".into()),
+        fix_render: Some(true),
+        jsx: Some(false),
+        import_source: Some("solid-js/refresh".into()),
+        source_map: Some(true),
+        ..Default::default()
+    }
+}
+
+/// The Vite chain in one `transform` call (`passes`), through the export as the host routes it.
+pub fn vite_one_call(input: &Input, ssr: bool) -> Outcome {
+    let mut options = vite_transform_options(input, ssr);
+    options.passes = Some(TransformPassesOption {
+        lazy: Some(true),
+        refresh: (!ssr).then(|| RefreshPassOption {
+            bundler: Some("vite".into()),
+            fix_render: Some(true),
+            import_source: Some("solid-js/refresh".into()),
+            granular: None,
+        }),
+    });
+    outcome_of(solidjs_compiler::transform(
+        input.source.clone(),
+        Some(options),
+    ))
+}
+
+/// [`vite_chain`] on the rebuild, its maps composed into one as the bundler composes them: what
+/// [`vite_one_call`] has to equal.
+pub struct Chained {
+    /// A pass's error without the pass name the chain prefixes.
+    pub outcome: Outcome,
+    /// The code the passes handed `transform`.
+    pub passed: String,
+    /// The passes' own map (`passed` to the source), when they changed the code.
+    pub passes_map: Option<String>,
+}
+
+pub fn vite_chain_composed(input: &Input, ssr: bool) -> Chained {
+    let (code, maps) = match vite_passes(&REBUILT, input, ssr) {
+        Ok(passed) => passed,
+        Err(error) => {
+            let error = error
+                .split_once(": ")
+                .map_or(error.clone(), |(_, message)| message.to_owned());
+            return Chained {
+                outcome: Outcome {
+                    error: Some(error),
+                    ..Outcome::default()
+                },
+                passed: String::new(),
+                passes_map: None,
+            };
+        }
+    };
+    // A pass that changed nothing returns its input without a map.
+    let compose = |maps: &mut dyn Iterator<Item = String>| {
+        maps.fold(None, |composed: Option<String>, map| {
+            Some(match composed {
+                None => map,
+                Some(inner) => {
+                    solid_compile::compose_maps(&map, &inner).expect("the passes print valid maps")
+                }
+            })
+        })
+    };
+    let maps: Vec<String> = maps.into_iter().filter(|map| !map.is_empty()).collect();
+    let passes_map = compose(&mut maps.iter().cloned());
+    let mut outcome = outcome_of((REBUILT.transform)(
+        code.clone(),
+        Some(vite_transform_options(input, ssr)),
+    ));
+    // An error has no map.
+    if outcome.error.is_none() {
+        let last = outcome.map.take();
+        outcome.map = compose(&mut maps.into_iter().chain(last));
+    }
+    Chained {
+        outcome,
+        passed: code,
+        passes_map,
+    }
 }

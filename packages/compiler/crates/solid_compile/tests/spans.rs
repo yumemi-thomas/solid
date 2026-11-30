@@ -37,6 +37,7 @@ fn compile(source: &str, generate: Generate<'_>, clear: bool) -> String {
         built_ins: &built_ins,
         lower_show: true,
         generate,
+        passes: Default::default(),
     };
     match transform_module(&allocator, module, &options) {
         Ok(Transformed::Output(output)) => output.code,

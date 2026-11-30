@@ -77,6 +77,24 @@ export interface TransformOptions {
   builtIns?: string[];
   requireImportSource?: false | string;
   renderers?: RendererOption[];
+  /**
+   * Passes to run before the JSX transform, on the same parse and print:
+   * what `transformLazy` and then `transformRefresh` would have done to the
+   * module, with this call's `filename` and `sourceMap`. One call instead of
+   * three; the map is against the source. Dev locations, error positions and
+   * refresh `location`s are positions in the source, refresh signatures hash
+   * the components as written.
+   */
+  passes?: TransformPasses;
+}
+
+export interface TransformPasses {
+  /** The `lazy()` module-URL pass (nothing without a `filename`). */
+  lazy?: boolean;
+  /** The solid-refresh pass, with `transformRefresh`'s options. */
+  refresh?:
+    | boolean
+    | Pick<TransformRefreshOptions, "bundler" | "fixRender" | "granular" | "importSource">;
 }
 
 export interface RendererOption {
