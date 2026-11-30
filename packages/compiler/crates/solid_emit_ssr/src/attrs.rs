@@ -143,9 +143,13 @@ pub(crate) enum ChildKey {
 pub(crate) enum ChildPropertyValue<'p> {
     Text(&'p str),
     Folded(&'p Confident),
-    /// Written at runtime: the value planned as a child, and whether it evaluates to `null` or
-    /// `undefined` at compile time.
-    Hole(&'p solid_plan::Insert, bool),
+    /// Written at runtime: the value planned as a child, whether it evaluates to `null` or
+    /// `undefined` at compile time, and the value as an object literal (folded when written).
+    Hole(
+        &'p solid_plan::Insert,
+        bool,
+        Option<&'p solid_plan::ObjectValue>,
+    ),
 }
 
 impl<'p> Content<'p> {
@@ -349,12 +353,17 @@ pub(crate) fn append<'p>(
         Value::Runtime(AttrSlot::Write {
             child: planned,
             nullish,
+            object,
             ..
         }) if child => {
             let insert = planned
                 .as_deref()
                 .expect("a child property is planned as a child");
-            content.record(tag, key, ChildPropertyValue::Hole(insert, *nullish));
+            content.record(
+                tag,
+                key,
+                ChildPropertyValue::Hole(insert, *nullish, object.as_deref()),
+            );
         }
         Value::Runtime(AttrSlot::Children(children)) => {
             if children.object {
@@ -364,7 +373,7 @@ pub(crate) fn append<'p>(
                 .child
                 .as_ref()
                 .expect("planned as a child when not folded");
-            content.record(tag, key, ChildPropertyValue::Hole(insert, false));
+            content.record(tag, key, ChildPropertyValue::Hole(insert, false, None));
         }
         Value::Runtime(AttrSlot::Write {
             value,

@@ -299,6 +299,9 @@ pub enum Init<'p> {
         /// escape, before the scope).
         select: Option<String>,
         scope: bool,
+        /// A child property's object value (`textContent={{ a }}`, a textarea's `value`): its
+        /// confident values folded to literals, as legacy writes an attribute's.
+        fold: Option<&'p ObjectValue>,
     },
     /// `_$ssrHydrationKey()`: a hydratable template's key, after its tag.
     HydrationKey,
@@ -326,6 +329,16 @@ pub enum Init<'p> {
         span: Span,
         value: &'p solid_plan::SelectionValue,
     },
+}
+
+impl<'p> Init<'p> {
+    /// A child hole whose value is written with `object`'s confident values folded.
+    fn folding(mut self, object: Option<&'p ObjectValue>) -> Self {
+        if let Init::Child { fold, .. } = &mut self {
+            *fold = object;
+        }
+        self
+    }
 }
 
 /// What a child hole holds.
