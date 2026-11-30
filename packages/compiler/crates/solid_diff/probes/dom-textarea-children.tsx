@@ -21,3 +21,19 @@ export function F() {
     </div>
   );
 }
+// solid-fuzz finding (seed 0x12): legacy decides `importNode` on a root textarea as its value
+// replaced its children, and on a nested one as written.
+export const custom = <textarea value="">{<my-element />}</textarea>;
+export const nestedCustom = (
+  <div>
+    <textarea value="n">
+      <my-element />
+    </textarea>
+    <section>
+      <textarea value={1}>
+        <img loading="lazy" />
+      </textarea>
+    </section>
+    {text}
+  </div>
+);
