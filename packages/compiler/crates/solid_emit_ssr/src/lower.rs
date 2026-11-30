@@ -558,9 +558,9 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                     return Ok(());
                 }
             },
-            attrs::Value::Bare
-            | attrs::Value::Folded(Confident::Bool(_))
-            | attrs::Value::Runtime(_) => {
+            // A boolean child renders nothing.
+            attrs::Value::Bare | attrs::Value::Folded(Confident::Bool(_)) => return Ok(()),
+            attrs::Value::Runtime(_) => {
                 return Err(Unsupported::new(value.span, "SSR textarea boolean value").into());
             }
         };

@@ -43,21 +43,21 @@ suites, and the step says so.
 | 9 | A nested SSR ref dropped | low | `SSR nested ref dropped` | done, batch 2 (87c01e66e) |
 | 10 | `hoistProps` reading the module's `Array`/`undefined` | low | 2 hoisting reasons | done, batch 2 (f6a25cc32) |
 | 11 | Built-in shadowing: type-only imports, enums, namespaces | low | `built-in the transform may see as shadowed` | open |
-| 12 | `<option>` with several values | low | `option with several values` | open |
-| 13 | Module declarations outside the module top | low | `module declaration outside the module top` | needs a public-API decision (new diagnostic code) |
-| 14 | Optional member refs | low | `optional member ref` | needs a public-API decision (new diagnostic code) |
+| 12 | `<option>` with several values | low | `option with several values` | done, batch 4 (c578ea91e): the last wins, `<select>` too |
+| 13 | Module declarations outside the module top | low | `module declaration outside the module top` | done, batch 4 (067da7467): `solid/module-declaration-position` |
+| 14 | Optional member refs | low | `optional member ref` | refusal deleted, batch 4 (a4615b403): unreachable; the approved error is not done, since Babel compiles `ident?.prop` (batch 4, Decisions) |
 | 15 | SSR one dynamic child without a memo helper | low | `SSR one child without a memo` | open |
 | 16 | SSR statement temps taken by a later function (issue 08) | medium-low | 2 SSR setup reasons | done, batch 1 (ce3b8bf44) |
 | 17 | Universal names a `_ref$` for a ref it drops | low | | open |
 | 18 | `_$name2` for the universal renderer's helpers in dynamic mode | low | | done, batch 1 (6b54c62f7): fixed name rule |
-| 19 | Dynamic mode's DOM half: no dev checks, no source names | low | `dynamic option` | open |
+| 19 | Dynamic mode's DOM half: no dev checks, no source names | low | `dynamic option` | done, batch 4 (a2911df29) |
 | 20 | Refresh: labels taken as names, a generated first statement as a render call | low | | open |
 | 21 | SSR turns every class arrow expression body into a block | medium-low | | open |
-| 22 | SSR `_ref$` temps nothing reads | medium | | needs a decision (refs stop running on the server) |
-| 23 | Static values by walk timing and mode | medium | `binding the transform may not see` | open |
+| 22 | SSR `_ref$` temps nothing reads | medium | | dropped by the user: server refs keep being evaluated |
+| 23 | Static values by walk timing and mode | medium | `binding the transform may not see` | refusal cleared, batch 4 (45b963682): scoping answers the three unmodeled shapes; the global rule stays open |
 | 24 | Refresh signatures hashed from a Babel-compatible printer | medium | | open |
 | 25 | Babel's `filterChildren` count of whitespace text | high (hydration) | | open |
-| 26 | Numbering and template order in legacy's lowering order, and `shape.rs` mirroring `build.rs` | high (volume) | class D (`cutover.md` §6.4) | open: moved to a final batch, after batches 3 and 4 (batch 3 §Not in this batch) |
+| 26 | Numbering and template order in legacy's lowering order, and `shape.rs` mirroring `build.rs` | high (volume) | class D (`cutover.md` §6.4) | open: batch 5; 4 class D reasons (6 probes) and `fragment inside a condition branch` still refused (batch 4, Not in this batch) |
 | 27 | SSR props-builder duplication | perf only | | done, batch 3 (7618e44a6): the leaf builders, in `solid_props`; the layout walks stay per emitter |
 | 28 | TSRX scanned, projected and parsed twice | low (error text) | | blocked: needs an API in the pinned `tsrx-org/oxc` engine (batch 3) |
 
@@ -65,6 +65,10 @@ suites, and the step says so.
 (`simplification-batch-2.md`) six more, batch 3 (`simplification-batch-3.md`) one, with three
 defects that are not on this list (dashed `prop:` names, member tags that are not values with
 the printer's operand parentheses, and DOM child order after a value folded through a binding).
+Batch 4 (`simplification-batch-4.md`) landed steps 12, 13 and 19, deleted step 14's
+unreachable refusal, and cleared the refusals of `cutover.md` §6 outside class D: options,
+objects, `&&` copies, JSX in refs and attribute values, textareas, the SSR `children` object
+and the `<Show>` callbacks.
 
 ## Steps
 

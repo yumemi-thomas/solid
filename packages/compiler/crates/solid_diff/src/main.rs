@@ -378,18 +378,10 @@ fn main() -> ExitCode {
                 100.0 * (templates + components + plain) as f64 / total.max(1) as f64
             );
         }
-        // Why `jsx/dom` and `jsx/ssr` fall back: the first unported construct of each module;
-        // and SSR's without `hoistProps`, which it refuses props getters under.
-        for name in [
-            "jsx/dom",
-            "jsx/ssr",
-            "jsx/ssr/hoist-props-off",
-            "jsx/universal",
-            "jsx/dynamic",
-        ] {
-            let Some(task) = tasks.iter().find(|task| task.name == name) else {
-                continue;
-            };
+        // Why each task falls back: the first unported construct of each module. Tasks
+        // without a fallback print nothing.
+        for task in &tasks {
+            let name = task.name.as_str();
             let mut reasons: BTreeMap<&str, Vec<&std::path::Path>> = BTreeMap::new();
             for input in inputs.iter().filter(|input| task.applies_to(input)) {
                 if let Some(solid_diff::Coverage::Fallback(reason)) =
@@ -397,6 +389,9 @@ fn main() -> ExitCode {
                 {
                     reasons.entry(reason).or_default().push(&input.path);
                 }
+            }
+            if reasons.is_empty() {
+                continue;
             }
             let mut reasons: Vec<_> = reasons.into_iter().collect();
             reasons.sort_by_key(|(_, paths)| std::cmp::Reverse(paths.len()));

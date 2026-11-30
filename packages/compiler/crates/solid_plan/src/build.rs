@@ -64,8 +64,6 @@ pub fn build(
         functions: 0,
         program: &module.program,
         foreign_raw_text: std::cell::OnceCell::new(),
-        module_blocks: Vec::new(),
-        module_item: false,
         error: None,
     };
     builder.visit_program(&module.program);
@@ -96,10 +94,6 @@ pub(crate) struct Builder<'f, 'm> {
     /// The `<script>`/`<style>` elements in SVG or MathML content, found when the first of
     /// those tags is planned.
     foreign_raw_text: std::cell::OnceCell<rustc_hash::FxHashSet<NodeId>>,
-    /// The statement lists of the TypeScript module blocks being walked, innermost last.
-    module_blocks: Vec<*const ()>,
-    /// The next statement walked is an item of the program's or a module block's list.
-    module_item: bool,
     error: Option<Unsupported>,
 }
 
@@ -568,16 +562,10 @@ impl Builder<'_, '_> {
                         _ => continue,
                     };
                     if folded.is_some() || child.is_some() {
-                        let object = matches!(
-                            &attribute.value,
-                            Some(JSXAttributeValue::ExpressionContainer(container))
-                                if matches!(container.expression, JSXExpression::ObjectExpression(_))
-                        );
                         attrs.push(AttrSlot::Children(Box::new(ChildrenAttribute {
                             span,
                             folded,
                             child,
-                            object,
                         })));
                         continue;
                     }
@@ -722,7 +710,11 @@ impl Builder<'_, '_> {
                     }
                 }
                 Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
-                    return Err(Unsupported::new(attribute.span, "JSX attribute value"));
+                    // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
+                    return Err(Unsupported::new(
+                        attribute.span,
+                        "JSX attribute value not normalized",
+                    ));
                 }
             };
             let text_span = match &attribute.value {
@@ -871,8 +863,9 @@ impl Builder<'_, '_> {
             });
         if matches!(&element.opening_element.name, JSXElementName::Identifier(tag) if tag.name == "select")
         {
+            // Of several, the last one wins, as it does in the markup.
             return attributes
-                .into_iter()
+                .rev()
                 .find(|(name, _)| *name == "value")
                 .map(|(_, attribute)| {
                     Ok(Selection::Select {
@@ -897,13 +890,7 @@ impl Builder<'_, '_> {
             } else {
                 &mut selected
             };
-            // Legacy reads one of several as written and another as its value.
-            if slot.is_some() {
-                return Err(Unsupported::new(
-                    attribute.span,
-                    "option with several values",
-                ));
-            }
+            // Of several, the last one wins, as it does in the markup.
             *slot = Some(written);
         }
         let value = match value {
@@ -942,7 +929,11 @@ impl Builder<'_, '_> {
                 }
             }
             Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
-                return Err(Unsupported::new(attribute.span, "JSX attribute value"));
+                // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
+                return Err(Unsupported::new(
+                    attribute.span,
+                    "JSX attribute value not normalized",
+                ));
             }
         })
     }
@@ -1125,7 +1116,8 @@ impl Builder<'_, '_> {
                 }
             }
             Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
-                return Err(Unsupported::new(span, "JSX attribute value"));
+                // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
+                return Err(Unsupported::new(span, "JSX attribute value not normalized"));
             }
         };
         spread.entries.push(if name == "$key" {
@@ -1288,14 +1280,16 @@ impl Builder<'_, '_> {
                 _ => Condition::Unchanged,
             });
         }
+        let bool_left = is_boolean_expression(&logical.left);
+        // `_c$() ? r : l` reads `l` again: JSX in it would be built twice, so the `&&` stays as
+        // written.
         if !self.branch_dynamic(&logical.right, branches)?
             || !self.test_dynamic(&logical.left, branches)?
+            || !bool_left && contains_jsx(|find| find.visit_expression(&logical.left))
         {
             return Ok(Condition::Unchanged);
         }
-        Ok(Condition::And {
-            bool_left: is_boolean_expression(&logical.left),
-        })
+        Ok(Condition::And { bool_left })
     }
 
     fn branch(
@@ -1532,7 +1526,9 @@ impl Builder<'_, '_> {
     /// a literal folds to one, an object's confident property values fold (nested objects too).
     fn in_place_fold(&self, expression: &Expression<'_>) -> Result<Option<Fold>, Unsupported> {
         if let Expression::ObjectExpression(object) = expression {
-            let object = self.object_value(object)?;
+            let Some(object) = self.object_value(object)? else {
+                return Ok(None);
+            };
             let folds: Vec<(u32, Fold)> = object
                 .properties
                 .iter()
@@ -1555,23 +1551,14 @@ impl Builder<'_, '_> {
         span: Span,
     ) -> Result<AttrSlot, Unsupported> {
         let value = PlanExpr::Source(ExprRef(expression.node_id()));
-        let object = match expression {
-            Expression::ObjectExpression(object) => Some(Box::new(self.object_value(object)?)),
-            _ => None,
-        };
-        if object.as_ref().is_some_and(|object| object.folds())
-            && (name == "ref" || is_event_name(&name))
-        {
-            return Err(Unsupported::new(span, "folded object handler"));
-        }
+        // A ref or a handler is passed as written: an object handler's values are not folded.
         if name == "ref" {
-            let kind = self.ref_kind(expression)?;
-            // An assignable target is read twice (its value, then the assignment); a ref that is
-            // JSX itself is returned from the `_$ref` thunk without its TypeScript wrappers.
-            if contains_jsx(|find| find.visit_expression(expression))
-                && (kind == RefKind::Assignable || is_jsx(expression.get_inner_expression()))
+            let mut kind = self.ref_kind(expression)?;
+            // An assignable target is read twice (its value, then the assignment): one holding
+            // JSX is read once, and applied when it is callable.
+            if kind == RefKind::Assignable && contains_jsx(|find| find.visit_expression(expression))
             {
-                return Err(Unsupported::new(span, "JSX in a ref"));
+                kind = RefKind::Other;
             }
             return Ok(AttrSlot::Ref(RefShape {
                 value,
@@ -1618,9 +1605,13 @@ impl Builder<'_, '_> {
                 dynamic: self.dynamic(expression)?.is_dynamic(false, true),
             });
         }
+        let object = match expression {
+            Expression::ObjectExpression(object) => self.object_value(object)?.map(Box::new),
+            _ => None,
+        };
         let class_array = match expression {
             Expression::ArrayExpression(array) if name == "class" => {
-                self.class_array(array, span)?.map(Box::new)
+                self.class_array(array)?.map(Box::new)
             }
             _ => None,
         };
@@ -1652,11 +1643,15 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// An object attribute value, property by property. Refused: JSX inside (its output place
-    /// depends on how the object is split), methods and accessors.
-    fn object_value(&self, object: &ObjectExpression<'_>) -> Result<ObjectValue, Unsupported> {
-        if contains_jsx(|find| find.visit_object_expression(object)) {
-            return Err(Unsupported::new(object.span, "JSX in an object attribute"));
+    /// An object attribute value, property by property; `None` for an object that is not split
+    /// (JSX inside, a method or an accessor, here or in a nested object), which is a value like
+    /// any other, written as it is.
+    fn object_value(
+        &self,
+        object: &ObjectExpression<'_>,
+    ) -> Result<Option<ObjectValue>, Unsupported> {
+        if !splittable(object) {
+            return Ok(None);
         }
         let mut properties = Vec::with_capacity(object.properties.len());
         for property in &object.properties {
@@ -1679,9 +1674,6 @@ impl Builder<'_, '_> {
                 }
                 ObjectPropertyKind::ObjectProperty(property) => property,
             };
-            if property.method || property.kind != PropertyKind::Init {
-                return Err(Unsupported::new(property.span, "object method attribute"));
-            }
             let value = &property.value;
             let key = match &property.key {
                 PropertyKey::StaticIdentifier(identifier) => ObjectKey::Static {
@@ -1726,6 +1718,7 @@ impl Builder<'_, '_> {
                 Expression::ObjectExpression(nested) => {
                     let folds: Vec<(u32, Fold)> = self
                         .object_value(nested)?
+                        .expect("a splittable object's nested objects are splittable")
                         .properties
                         .into_iter()
                         .enumerate()
@@ -1764,15 +1757,11 @@ impl Builder<'_, '_> {
                 called_function: is_called_function(value),
             });
         }
-        Ok(ObjectValue { properties })
+        Ok(Some(ObjectValue { properties }))
     }
 
     /// `class={["a", { b: c }]}`: string literals, then one object (Babel splits only that).
-    fn class_array(
-        &self,
-        array: &ArrayExpression<'_>,
-        span: Span,
-    ) -> Result<Option<ClassArray>, Unsupported> {
+    fn class_array(&self, array: &ArrayExpression<'_>) -> Result<Option<ClassArray>, Unsupported> {
         let mut strings = Vec::new();
         for element in &array.elements {
             match element {
@@ -1789,13 +1778,9 @@ impl Builder<'_, '_> {
         let Some(ArrayExpressionElement::ObjectExpression(object)) = array.elements.last() else {
             return Ok(None);
         };
-        if contains_jsx(|find| find.visit_array_expression(array)) {
-            return Err(Unsupported::new(span, "JSX in an object attribute"));
-        }
-        Ok(Some(ClassArray {
-            strings,
-            object: self.object_value(object)?,
-        }))
+        Ok(self
+            .object_value(object)?
+            .map(|object| ClassArray { strings, object }))
     }
 
     /// `evaluate_confident` with the bindings the transform sees.
@@ -1833,15 +1818,10 @@ impl Builder<'_, '_> {
                     RefKind::Assignable
                 }
             }
-            Expression::StaticMemberExpression(member)
-                if !member.optional || matches!(member.object, Expression::Identifier(_)) =>
-            {
-                RefKind::Assignable
-            }
-            Expression::ComputedMemberExpression(member) if !member.optional => RefKind::Assignable,
-            // Legacy has no assignment for these and fails.
+            // oxc keeps `a?.b` in a chain, so a member outside one is never optional. A chain
+            // falls to the last arm: it cannot be assigned, and is applied when it is callable.
             Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_) => {
-                return Err(Unsupported::new(expression.span(), "optional member ref"));
+                RefKind::Assignable
             }
             // `this` among them: it cannot be assigned, and is applied when it is callable.
             _ => RefKind::Other,
@@ -2161,13 +2141,6 @@ fn is_fresh_value(expression: &Expression<'_>) -> bool {
     }
 }
 
-fn is_jsx(expression: &Expression<'_>) -> bool {
-    matches!(
-        expression,
-        Expression::JSXElement(_) | Expression::JSXFragment(_)
-    )
-}
-
 /// `(() => ...)()` or `(function () { ... })()` with no arguments.
 fn is_called_function(expression: &Expression<'_>) -> bool {
     matches!(expression, Expression::CallExpression(call)
@@ -2334,6 +2307,25 @@ pub(crate) fn is_plain_zero_arg_call(expression: &Expression<'_>) -> bool {
         )
 }
 
+/// Whether an object attribute value is split property by property: no JSX inside, and no
+/// method or accessor, in it or in a nested object.
+fn splittable(object: &ObjectExpression<'_>) -> bool {
+    fn plain(object: &ObjectExpression<'_>) -> bool {
+        object.properties.iter().all(|property| match property {
+            ObjectPropertyKind::SpreadProperty(_) => true,
+            ObjectPropertyKind::ObjectProperty(property) => {
+                !property.method
+                    && property.kind == PropertyKind::Init
+                    && match &property.value {
+                        Expression::ObjectExpression(nested) => plain(nested),
+                        _ => true,
+                    }
+            }
+        })
+    }
+    plain(object) && !contains_jsx(|find| find.visit_object_expression(object))
+}
+
 /// Statically a boolean: comparisons, `in`, `instanceof` and `!` (Babel's
 /// `isBooleanExpression`).
 pub(crate) fn is_boolean_expression(expression: &Expression<'_>) -> bool {
@@ -2366,41 +2358,14 @@ impl<'a> Visit<'a> for FindJsx {
 }
 
 impl<'a> Visit<'a> for Builder<'_, '_> {
-    fn visit_ts_module_block(&mut self, block: &TSModuleBlock<'a>) {
-        self.module_blocks
-            .push(std::ptr::from_ref(&block.body).cast());
-        oxc_ast_visit::walk::walk_ts_module_block(self, block);
-        self.module_blocks.pop();
-    }
-
     fn visit_statements(&mut self, statements: &oxc_allocator::Vec<'a, Statement<'a>>) {
-        // The program's body and a TypeScript module block's, where imports and exports belong.
-        let top = std::ptr::eq(statements, &self.program.body)
-            || self
-                .module_blocks
-                .last()
-                .is_some_and(|&block| std::ptr::eq(block, std::ptr::from_ref(statements).cast()));
         for statement in statements {
             if self.error.is_some() {
                 return;
             }
-            self.module_item = top;
             self.note_statement_sites(statement);
             self.visit_statement(statement);
         }
-    }
-
-    fn visit_statement(&mut self, statement: &Statement<'a>) {
-        // Not JavaScript, but parsed, in another list or as a label's or a branch's body:
-        // legacy reads an import's bindings as locals, and walks an export's declaration as a
-        // statement of the list.
-        if !std::mem::take(&mut self.module_item) && statement.is_module_declaration() {
-            return self.fail(Unsupported::new(
-                statement.span(),
-                "module declaration outside the module top",
-            ));
-        }
-        oxc_ast_visit::walk::walk_statement(self, statement);
     }
 
     fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {

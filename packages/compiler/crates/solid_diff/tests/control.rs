@@ -125,6 +125,29 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             "ssr-hoist-props-shadowed-undefined.tsx",
         ]
         .contains(&input.filename.as_str());
+    // Step 13: an `import` or `export` outside the module top is a compile error (legacy read
+    // the import's bindings as locals, and walked the export's declaration as a statement).
+    let module_declaration = task.name.starts_with("jsx/") || task.name.starts_with("vite/");
+    let module_declaration = module_declaration
+        && [
+            "dom-labeled-import.tsx",
+            "ssr-export-in-function.tsx",
+            "ssr-import-in-function-hoist-props.tsx",
+        ]
+        .contains(&input.filename.as_str());
+    // Step 12: of several `value` (or `selected`) attributes on an `<option>`, or `value`s on a
+    // `<select>`, SSR selection reads the last, as its markup does (legacy read one as written
+    // and another as the value).
+    let several_values =
+        task.name.starts_with("jsx/ssr") && input.filename == "ssr-option-several-values.tsx";
+    // Objects: an object attribute with a method or an accessor is not split, and an object
+    // handler's values are not folded (legacy split the first, and folded the second in place).
+    let objects = [
+        "dom-attrs-object-method.tsx",
+        "dom-attrs-object-getter.tsx",
+        "dom-attrs-object-handler-fold.tsx",
+    ]
+    .contains(&input.filename.as_str());
     // Batch 3, step 1 (`docs/simplification-batch-3.md`): a `prop:` name that is not an
     // identifier is written as a computed member; legacy wrote `_el$.max-length`.
     let dashed_prop = input.filename == "dom-prop-dashed-names.tsx";
@@ -148,8 +171,63 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             "dom-static-child-marker-reused.tsx",
         ]
         .contains(&input.filename.as_str());
+    // Step 19: dynamic mode's DOM half compiles as `generate: "dom"` does: dev checks without
+    // hydration, and source names in dev (legacy wrote neither).
+    let dynamic_dev = task.name.starts_with("jsx/dynamic") && task.name.contains("dev");
+    // An unknown `generate` mode on a TSRX module is the mode's error (legacy parsed the TSRX
+    // as TSX and reported a parse error).
+    let unknown_generate = task.name == "jsx/unsupported-generate" && input.kind == InputKind::Tsrx;
+    // Bindings: scoping and source order answer what legacy's walk saw differently (a namespace
+    // `var` stays in the namespace, an earlier declarator is learned, and a nested root reads a
+    // later `const` folded in every mode).
+    let bindings = [
+        "dom-nested-late-binding.tsx",
+        "dom-static-fallback-namespace.tsx",
+        "dom-static-fallback-split.tsx",
+    ]
+    .contains(&input.filename.as_str());
+    // An `&&` whose left holds JSX is not memoized (legacy read the left twice, and built its
+    // JSX twice).
+    let copied = [
+        "dom-nested-copied.tsx",
+        "dom-static-mixed.tsx",
+        "universal-fuzz-findings.tsx",
+    ]
+    .contains(&input.filename.as_str());
+    // An assignable ref target holding JSX is read once and applied when callable (legacy read
+    // it twice, building its JSX twice, to assign it).
+    let ref_jsx = input.filename == "dom-nested-ref-assignable.tsx";
+    // A JSX element written as an attribute value is the container it means (legacy raised
+    // "JSX attribute values are not implemented yet").
+    let attribute_jsx = input.filename == "dom-show-jsx-fallback.tsx";
+    // A bare or boolean textarea default value is empty content, not a `{true}` hole.
+    let textarea = input.filename == "dom-textarea-boolean.tsx";
+    // An SSR `children` object is written as it is (legacy folded its values in place).
+    let children_object = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
+        && input.filename == "ssr-children-object-fold.tsx";
+    // A `<Show>` callback with a bare parameter read, a shape-deciding `u()` or a static marker
+    // keeps the component (legacy lowered it).
+    let show_kept = [
+        "dom-show-callback-bare.tsx",
+        "dom-show-callback-marked.tsx",
+        "dom-show-callback-marked-body.tsx",
+        "dom-show-callback-shape.tsx",
+    ]
+    .contains(&input.filename.as_str());
     tsrx_spans
         || tsrx_shadowing
+        || show_kept
+        || children_object
+        || textarea
+        || attribute_jsx
+        || ref_jsx
+        || copied
+        || bindings
+        || dynamic_dev
+        || unknown_generate
+        || module_declaration
+        || several_values
+        || objects
         || first_error
         || fragment_arrow
         || ssr_temps
@@ -561,9 +639,11 @@ fn rebuilt_transform_falls_back_per_module() {
     // The validate error is the rebuild's own.
     assert_eq!(coverage("dom-static-invalid.tsx"), Coverage::NoTemplates);
     assert_eq!(
-        coverage("dom-static-mixed.tsx"),
-        Coverage::Fallback("JSX in a copied expression")
+        coverage("dom-nested-ref-assignable.tsx"),
+        Coverage::Templates
     );
+    // JSX in the left of a memoized `&&` keeps the `&&` as written (read once).
+    assert_eq!(coverage("dom-static-mixed.tsx"), Coverage::Templates);
     // A reassigned name never folds: it is inserted as a hole.
     assert_eq!(coverage("dom-holes-reassigned.tsx"), Coverage::Templates);
     for probe in [
@@ -611,6 +691,23 @@ fn rebuilt_transform_falls_back_per_module() {
         coverage("dom-fragments-child-error.tsx"),
         Coverage::NoTemplates
     );
+    // An import or export outside the module top is a compile error.
+    for probe in [
+        "dom-labeled-import.tsx",
+        "ssr-export-in-function.tsx",
+        "ssr-import-in-function-hoist-props.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::NoTemplates, "{probe}");
+    }
+    // An object attribute that is not split, and an object handler, are values as written.
+    for probe in [
+        "dom-attrs-object-jsx.tsx",
+        "dom-attrs-object-handler-fold.tsx",
+        "dom-attrs-object-method.tsx",
+        "dom-attrs-object-getter.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
+    }
     // A coverage pragma leads the children getter it guards.
     assert_eq!(coverage("dom-components-pragma.tsx"), Coverage::Components);
     // A string `fallback` keeps the component.
@@ -629,33 +726,18 @@ fn rebuilt_transform_falls_back_per_module() {
     }
     // A callback whose `when` is not a plain read keeps the component (its body a template).
     assert_eq!(coverage("dom-show-callback.tsx"), Coverage::Templates);
-    for (probe, reason) in [
-        (
-            "dom-show-callback-bare.tsx",
-            "Show callback reading its parameter bare",
-        ),
-        (
-            "dom-show-callback-static.tsx",
-            "Show callback with a static when",
-        ),
-        (
-            "dom-show-callback-marked.tsx",
-            "Show callback with a marked when",
-        ),
-        (
-            "dom-show-callback-shape.tsx",
-            "Show callback reading when's shape",
-        ),
+    // A callback the lowering would read differently keeps the component; a static `when` is
+    // lowered.
+    for probe in [
+        "dom-show-callback-bare.tsx",
+        "dom-show-callback-static.tsx",
+        "dom-show-callback-marked.tsx",
+        "dom-show-callback-shape.tsx",
     ] {
-        assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
     for (probe, reason) in [
-        ("dom-nested-copied.tsx", "JSX in a copied expression"),
-        ("dom-nested-ref-assignable.tsx", "JSX in a ref"),
         ("dom-nested-class.tsx", "JSX in a class inside a root"),
-        ("dom-attrs-object-jsx.tsx", "JSX in an object attribute"),
-        ("dom-attrs-object-handler-fold.tsx", "folded object handler"),
-        ("dom-attrs-object-method.tsx", "object method attribute"),
         (
             "dom-this-computed-key.tsx",
             "function in a computed method key",
@@ -668,11 +750,7 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-static-fallback-namespace.tsx",
         "dom-nested-late-binding.tsx",
     ] {
-        assert_eq!(
-            coverage(probe),
-            Coverage::Fallback("binding the transform may not see"),
-            "{probe}"
-        );
+        assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
 }
 
@@ -692,14 +770,35 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         memo_wrapper: true,
         dom_elements: None,
     };
+    // No real input reaches a precheck refusal any more: these handwritten ones do.
+    let handwritten: Vec<(std::path::PathBuf, String)> = [
+        "class K { [(<p />).x] = 1; }",
+        "export const a = <div>{new (class { [(<i />).k] = 1; })()}</div>;",
+    ]
+    .iter()
+    .enumerate()
+    .map(|(index, source)| {
+        (
+            format!("handwritten-{index}.tsx").into(),
+            (*source).to_owned(),
+        )
+    })
+    .collect();
+    let sources = inputs
+        .iter()
+        .filter(|input| input.kind == InputKind::Jsx)
+        .map(|input| (input.path.clone(), input.source.clone()))
+        .chain(handwritten);
     let mut refused = 0;
-    for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
+    for (path, source) in sources {
+        let filename = path.file_name().unwrap().to_string_lossy().into_owned();
         let allocator = oxc_allocator::Allocator::default();
-        let document = solid_kernel::Document::new(&input.source, &input.filename);
-        let Ok(module) = solid_syntax::parse(&allocator, &document) else {
+        let document = solid_kernel::Document::new(&source, &filename);
+        let Ok(mut module) = solid_syntax::parse(&allocator, &document) else {
             continue;
         };
-        // A member tag error (`Rejected::Error`) is a compile error, not a refusal.
+        solid_syntax::normalize_jsx_attribute_values(&allocator, &mut module.program);
+        // A compile error (`Rejected::Error`) is not a refusal.
         if !matches!(
             solid_plan::precheck(&module, &options),
             Err(solid_plan::Rejected::Unsupported(_))
@@ -730,91 +829,12 @@ fn precheck_refuses_only_what_the_builder_refuses() {
             );
             assert!(
                 solid_plan::build(&module, &facts, &options).is_err(),
-                "precheck refused {:?}, the builder did not ({collect_at:?}, universal {universal})",
-                input.path
+                "precheck refused {path:?}, the builder did not ({collect_at:?}, universal {universal})",
             );
         }
     }
     eprintln!("precheck refused {refused}");
-    // The floor falls as the builder learns what the precheck used to refuse; it only keeps
-    // the check from passing on nothing.
-    assert!(refused > 2, "only {refused} refused");
-}
-
-/// The DOM precheck only refuses what the DOM emitter refuses: every module it rejects either
-/// has no plan or plans a native textarea whose default value is an attribute known at compile
-/// time (bare or a boolean as written), which the emitter refuses wherever it is laid out.
-#[test]
-fn dom_precheck_refuses_only_what_the_emitter_refuses() {
-    use solid_plan::{AttrSlot, ComponentChild, FragmentChild, PlanNode};
-    use solid_semantic::{CollectAt, Needs, Options};
-    fn textarea(node: &PlanNode) -> bool {
-        match node {
-            PlanNode::Element(element) => {
-                (element.spread.is_none()
-                    && element.tag.eq_ignore_ascii_case("textarea")
-                    && element.attrs.iter().any(|slot| {
-                        matches!(slot, AttrSlot::Inline { name, .. }
-                            if name == "value" || name == "defaultValue")
-                    }))
-                    || element.children.iter().any(textarea)
-            }
-            PlanNode::Component(component) => component
-                .children
-                .iter()
-                .any(|child| matches!(child, ComponentChild::Node(node) if textarea(node))),
-            PlanNode::Fragment(fragment) => fragment
-                .children
-                .iter()
-                .any(|child| matches!(child, FragmentChild::Node(node) if textarea(node))),
-            PlanNode::Text { .. } | PlanNode::Insert(_) | PlanNode::Foreign(_) => false,
-        }
-    }
-    let inputs = solid_diff::inputs::discover();
-    let built_ins = solid_compile::default_built_ins();
-    let options = solid_plan::PlanOptions {
-        wrap_conditionals: true,
-        built_ins: &built_ins,
-        lower_show: Some("@solidjs/web"),
-        universal: false,
-        memo_wrapper: true,
-        dom_elements: None,
-    };
-    let mut refused = 0;
-    for input in inputs.iter().filter(|input| input.kind == InputKind::Jsx) {
-        let allocator = oxc_allocator::Allocator::default();
-        let document = solid_kernel::Document::new(&input.source, &input.filename);
-        let Ok(module) = solid_syntax::parse(&allocator, &document) else {
-            continue;
-        };
-        let Ok(prechecked) = solid_plan::precheck(&module, &options) else {
-            continue;
-        };
-        if solid_emit_dom::precheck(&prechecked).is_ok() {
-            continue;
-        }
-        refused += 1;
-        let built_ins = solid_compile::DEFAULT_BUILT_INS;
-        let facts = solid_semantic::analyze(
-            &module,
-            Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
-            &Options {
-                built_ins: &built_ins,
-                lower_show: Some("@solidjs/web"),
-                collect_at: CollectAt::StatementEnd,
-                ..Options::default()
-            },
-        );
-        if let Ok(plans) = solid_plan::build(&module, &facts, &options) {
-            assert!(
-                plans.roots.values().any(|root| textarea(&root.node)),
-                "the DOM precheck refused {:?}, which plans no boolean textarea value",
-                input.path
-            );
-        }
-    }
-    // `dom-textarea-boolean.tsx`.
-    assert!(refused > 0, "only {refused} refused");
+    assert!(refused >= 2, "only {refused} refused");
 }
 
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their
@@ -852,7 +872,8 @@ fn rebuilt_transform_compiles_real_nested_roots() {
         }
         let allocator = oxc_allocator::Allocator::default();
         let document = solid_kernel::Document::new(&input.source, &input.filename);
-        let module = solid_syntax::parse(&allocator, &document).expect("it compiled");
+        let mut module = solid_syntax::parse(&allocator, &document).expect("it compiled");
+        solid_syntax::normalize_jsx_attribute_values(&allocator, &mut module.program);
         let facts = solid_semantic::analyze(
             &module,
             Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,

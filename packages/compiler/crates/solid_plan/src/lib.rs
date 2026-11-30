@@ -32,7 +32,7 @@ pub use order::{
     Body, Capture, CapturePlacement, EmitOrder, Inline, Lower, Mode, Out, Placement, Shape, Step,
     Stmt, Stop, traverse,
 };
-pub use precheck::{Prechecked, Rejected, member_tag_error, precheck};
+pub use precheck::{MODULE_DECLARATION_POSITION, Prechecked, Rejected, member_tag_error, precheck};
 
 /// Options that change what a root means (not how a mode prints it).
 #[derive(Clone, Debug, Default)]
@@ -449,9 +449,6 @@ pub struct ChildrenAttribute {
     pub folded: Option<InlineValue>,
     /// The expression planned as a child (`span` the attribute's), when it does not fold.
     pub child: Option<Insert>,
-    /// The value is an object literal as written (whose confident values Babel's server
-    /// transform folds in place).
-    pub object: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

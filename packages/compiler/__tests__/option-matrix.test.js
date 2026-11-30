@@ -43,7 +43,11 @@ describe("option-matrix parity", () => {
         const extra = typeof patch === "function" ? patch(mode) : patch;
         const options = { ...mode.options, ...extra };
 
-        test(variantName, () => {
+        // Simplification step 19: dynamic mode's DOM half compiles as `generate: "dom"` does,
+        // with source names and dev checks in dev output, which Babel's dynamic DOM half
+        // never writes (`docs/simplification-batch-4.md`).
+        const skip = modeName === "dynamic" && variantName === "dev:true";
+        (skip ? test.skip : test)(variantName, () => {
           const failures = [];
           for (const fixture of fixtureNames(modeName)) {
             const source = readFixtureSource(modeName, fixture);

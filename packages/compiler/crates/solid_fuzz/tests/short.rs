@@ -17,19 +17,16 @@ const KNOWN: &[(u64, &str)] = &[];
 /// `docs/simplification.md`. Goes with legacy.
 const KNOWN_LEGACY: &[(u64, &str)] = &[
     // Step 5: the first compile error stops the walk.
+    (1999, "5eed-1999-first-error.tsx"),
     // Step 7: a bare `this` ref is the captured value.
     // Step 8: a hole claims no node inside its run as its marker.
     (340, "5eed-340-claimed-marker.tsx"),
-    (1366, "5eed-1366-claimed-marker.tsx"),
     // Step 9: a nested one-part SSR template keeps its ref temp.
-    (700, "5eed-700-nested-ref.tsx"),
+    (840, "5eed-840-nested-ref.tsx"),
     (1152, "5eed-1152-nested-ref.tsx"),
     (1218, "5eed-1218-nested-ref.tsx"),
     (1338, "5eed-1338-nested-ref.tsx"),
     (1392, "5eed-1392-nested-ref.tsx"),
-    // Step 10: `hoistProps` never captures the `Array` and `undefined` the builder writes.
-    (43, "5eed-43-hoist-undefined.tsx"),
-    (329, "5eed-329-hoist-array.tsx"),
     // Step 16: an SSR statement root's temps are declared before its statement.
     (706, "5eed-706-ssr-temps.tsx"),
     // Batch 3, step 2: the printer keeps the parentheses of a comparison operand.
