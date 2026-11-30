@@ -49,7 +49,10 @@ impl Dynamic {
 
 #[derive(Default)]
 pub struct JsxFacts {
-    nodes: FxHashMap<NodeId, Dynamic>,
+    /// By node id (semantic analysis numbers nodes densely from 0); `None` outside JSX.
+    nodes: Vec<Option<Dynamic>>,
+    /// How many nodes have an answer.
+    answered: usize,
     extents: Extents,
 }
 
@@ -76,7 +79,17 @@ impl Extents {
 
 impl JsxFacts {
     pub fn get(&self, node: NodeId) -> Option<Dynamic> {
-        self.nodes.get(&node).copied()
+        self.nodes.get(node.index()).copied().flatten()
+    }
+
+    fn insert(&mut self, node: NodeId, dynamic: Dynamic) {
+        let index = node.index();
+        if index >= self.nodes.len() {
+            self.nodes.resize(index + 1, None);
+        }
+        if self.nodes[index].replace(dynamic).is_none() {
+            self.answered += 1;
+        }
     }
 
     pub fn extents(&self) -> &Extents {
@@ -84,11 +97,11 @@ impl JsxFacts {
     }
 
     pub fn len(&self) -> usize {
-        self.nodes.len()
+        self.answered
     }
 
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+        self.answered == 0
     }
 }
 
@@ -228,7 +241,7 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
             // A lowered `<Show>` callback's `u()` is a copy of `when`, classified (and
             // contributing) as `when` is; `when` is classified before the children.
             Some(when) => {
-                let when = self.facts.nodes.get(when).copied().unwrap_or_default();
+                let when = self.facts.get(*when).unwrap_or_default();
                 let bits = Bits {
                     with_tags: when.with_tags,
                     without_tags: when.without_tags,
@@ -265,7 +278,7 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
                 ),
                 _ => false,
             };
-            self.facts.nodes.insert(
+            self.facts.insert(
                 node,
                 Dynamic {
                     with_tags: root.with_tags,
@@ -386,7 +399,7 @@ impl Collector<'_, '_> {
                     .get(&id)
                     .copied()
                     .or_else(|| {
-                        self.facts.nodes.get(&id).map(|p| Bits {
+                        self.facts.get(id).map(|p| Bits {
                             with_tags: p.with_tags,
                             without_tags: p.without_tags,
                             ..Bits::NONE
