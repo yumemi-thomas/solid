@@ -386,9 +386,14 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         // An option asks whether it is selected, of its select's state or (outside one) of its
         // owner's.
         let option = match element.selection.as_deref() {
-            Some(solid_plan::Selection::Option { value, selected })
-                if tag == "option" && select != Select::Unbound =>
-            {
+            Some(solid_plan::Selection::Option {
+                jsx: Some(span), ..
+            }) if tag == "option" && select != Select::Unbound => {
+                return Err(Refusal::Error(option_value_jsx(*span, self.source)));
+            }
+            Some(solid_plan::Selection::Option {
+                value, selected, ..
+            }) if tag == "option" && select != Select::Unbound => {
                 attrs::option(self, element.span, value, selected.as_ref(), select.state())
             }
             _ => None,
@@ -403,7 +408,9 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 value: solid_plan::SelectionValue::Expression { value, .. },
                 ..
             }) if tag == "select" => self.keep_source(value.0),
-            Some(solid_plan::Selection::Option { value, selected }) if option.is_some() => {
+            Some(solid_plan::Selection::Option {
+                value, selected, ..
+            }) if option.is_some() => {
                 if let solid_plan::OptionValue::Attribute(
                     solid_plan::SelectionValue::Expression { value, .. },
                 )
@@ -780,6 +787,21 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
 }
 
 /// The compile error for the element's first removed 1.x attribute, at its `line:column`.
+/// The compile error for JSX in an option's value, `selected` or text that the option's hole
+/// reads again ([`solid_plan::OPTION_VALUE_JSX`]).
+fn option_value_jsx(span: Span, source: &str) -> Diagnostic {
+    let (line, column) = solid_kernel::location::line_column(source, span.start);
+    Diagnostic::error(
+        solid_plan::OPTION_VALUE_JSX,
+        span,
+        format!(
+            "An <option>'s value, selected and text cannot be JSX: the server reads them again \
+             to mark the selected option, which would render the JSX twice ({line}:{})",
+            column + 1
+        ),
+    )
+}
+
 pub(crate) fn removed_attribute(element: &Element, source: &str) -> Option<Diagnostic> {
     let removed = element.removed.as_ref()?;
     let (line, column) = solid_kernel::location::line_column(source, removed.span.start);

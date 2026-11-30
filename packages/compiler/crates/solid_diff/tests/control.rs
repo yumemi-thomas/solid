@@ -305,8 +305,18 @@ fn intended_change(task: &Task, input: &Input) -> bool {
                 "dom-class-property-key-jsx.tsx",
             ]
             .contains(&input.filename.as_str()));
+    // JSX in an `<option>`'s value, `selected` or text that SSR reads again is a compile error
+    // (`solid/option-value-jsx`; legacy rendered the JSX twice).
+    let option_value_jsx = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
+        && [
+            "ssr-error-option-value-jsx.tsx",
+            "ssr-error-option-selected-jsx.tsx",
+            "ssr-error-option-child-jsx.tsx",
+        ]
+        .contains(&input.filename.as_str());
     tsrx_spans
         || tsrx_shadowing
+        || option_value_jsx
         || class_inside_root
         || this_parameters
         || c5_positions

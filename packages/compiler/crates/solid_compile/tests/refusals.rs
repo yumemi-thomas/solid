@@ -46,6 +46,42 @@ fn ssr_one_wrapped_child_without_a_memo_is_returned_as_written() {
     assert!(code.contains("return foo(() => b);"), "{code}");
 }
 
+/// JSX in an `<option>`'s value, `selected` or text that the server reads again to mark the
+/// option is the compile error `solid/option-value-jsx`; under a `<select>` without a value
+/// (read once) it compiles.
+#[test]
+fn ssr_option_value_jsx_is_a_compile_error() {
+    for source in [
+        "export const a = <select value={v}><option value={<b />}>x</option></select>;",
+        "export const a = <option selected={<b />} />;",
+        "export const a = <option>{x ? <b /> : \"y\"}</option>;",
+    ] {
+        match solid_compile::transform(
+            source,
+            &options(ssr(Some("memo")), false, Passes::default()),
+        ) {
+            Err(error) => {
+                assert_eq!(error.code, solid_plan::OPTION_VALUE_JSX, "{source}");
+                assert_eq!(error.code, "solid/option-value-jsx");
+                assert!(
+                    error.message.starts_with("An <option>'s value"),
+                    "{}",
+                    error.message
+                );
+            }
+            Ok(_) => panic!("compiled: {source}"),
+        }
+    }
+    let unbound = "export const a = <select><option value={<b />}>x</option></select>;";
+    assert!(matches!(
+        solid_compile::transform(
+            unbound,
+            &options(ssr(Some("memo")), false, Passes::default())
+        ),
+        Ok(Transformed::Output(_))
+    ));
+}
+
 /// `passes` on a TSRX module is a configuration error (lazy and refresh do not read TSRX).
 #[test]
 fn passes_on_tsrx_are_a_configuration_error() {

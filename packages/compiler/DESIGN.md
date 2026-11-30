@@ -577,7 +577,7 @@ select gets `_$ssrOption(value[, select | undefined][, own])` after its attribut
 attribute form written in place, or a groupable thunk when it copies a source expression (its
 `value` or `selected` expression, or its one child, which its attribute or child keeps:
 `Sources::reserve` copies them before the template takes anything; a copy holding JSX is the
-traversal's "JSX in a copied expression"). Refused: a folded object as a select's value, a
+compile error `solid/option-value-jsx`, since the JSX would render twice). Refused: a folded object as a select's value, a
 function value written as it is in a bound select's hole (`_$ssrIn` would unwrap its body).
 
 A link-claim anchor (Babel's `isLinkClaimCandidate` on the planned attributes) gets one hole

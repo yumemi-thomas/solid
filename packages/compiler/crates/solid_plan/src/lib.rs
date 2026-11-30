@@ -277,8 +277,17 @@ pub enum Selection {
     Option {
         value: OptionValue,
         selected: Option<SelectionValue>,
+        /// The first `value` or `selected` attribute holding JSX, else the one child that does
+        /// (when the text is the value): where the server, which reads them again to mark the
+        /// option, reports [`OPTION_VALUE_JSX`].
+        jsx: Option<Span>,
     },
 }
+
+/// The code of the compile error for JSX in an `<option>`'s `value`, `selected` or text (its
+/// one child) where the server reads it again to mark the selected option: the copy would build
+/// the JSX a second time. Public surface.
+pub const OPTION_VALUE_JSX: &str = "solid/option-value-jsx";
 
 #[derive(Debug)]
 pub enum SelectionValue {
