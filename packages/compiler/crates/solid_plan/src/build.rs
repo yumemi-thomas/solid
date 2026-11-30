@@ -759,7 +759,7 @@ impl Builder<'_, '_> {
         let mut previous = None;
         let mut empty_value_at = None;
         for (index, child) in element.children.iter().enumerate() {
-            let before = std::mem::replace(&mut previous, Some(index));
+            let before = previous.replace(index);
             match child {
                 JSXChild::Text(text) => {
                     let span = text.span;
