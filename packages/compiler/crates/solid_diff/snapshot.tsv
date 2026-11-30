@@ -1888,7 +1888,7 @@ jsx/dom	packages/compiler/crates/solid_diff/probes/dom-nested-getters.tsx	fea557
 jsx/dom	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -3201,7 +3201,7 @@ jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-getters
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	ce689f2cd50a0a08 - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	46902c9962c2f853 - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	4686f60af9f275b3 - - - - -
-jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	e3e65b8569f46186 - - - - -
+jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	1211d29da18a1fda - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	a7bdc59a0e97569b - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	1d9de787463c1ac2 - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -4514,7 +4514,7 @@ jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-get
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	0944a6c382834753 - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	933caea7e5fab5ed - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	960dafea8e261854 - - - - -
-jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	5a17a3b11d65f0a1 - - - - -
+jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	09aef18731a8e0cd - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	1179f1bd01713e72 - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	610535bcb189def9 - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -5827,7 +5827,7 @@ jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-getters.
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -7140,7 +7140,7 @@ jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-nested-g
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -8453,7 +8453,7 @@ jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-nested-getters.tsx	b8
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	d9c4a98f35624617 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	09dbfa7c3350f769 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	b68961b195ae4ae5 - - - - -
-jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	5e3fed3c34a93d23 - - - - -
+jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	09670223d779ec63 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	cd3123838acaf882 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	4a399319220042e6 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -9766,7 +9766,7 @@ jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nest
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	b452fef80129a60a - - - - -
-jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -11079,7 +11079,7 @@ jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	847e01683f7ad677 - - - - -
-jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -12392,7 +12392,7 @@ jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-ge
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -13705,7 +13705,7 @@ jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-nes
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	31f9af380869ec42 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	7a891285d0b93586 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ce32984487ed75cd - - - - -
-jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	9c8de7f4bb1b31d6 - - - - -
+jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	fad3b04e59a98a52 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	390a985ad57e517e - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	71a8b274574cf441 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -15018,7 +15018,7 @@ jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-get
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -16331,7 +16331,7 @@ jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	1ac8f810e508dc0e - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	56d66d63a55ad09d - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c0de0af5c2a63b5c - - - - -
-jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -17644,7 +17644,7 @@ jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-g
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	755863740ab0a74b - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	2d093d553c5e17c1 - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c3f756c7f2b37810 - - - - -
-jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -18957,7 +18957,7 @@ jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-nested-getter
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	e3ade7cdffb99362 - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	f193aa0576dafbdf - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	509b3de0d0c86c28 - - - - -
-jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	21e1e07cc7b13674 - - - - -
+jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	3aad4e83ff06bc74 - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	b5a80ca07e291e7d - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	035614a2fb3cc9a4 - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -20270,7 +20270,7 @@ jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/do
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	2f11130515b6873d - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -21583,7 +21583,7 @@ jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-nested
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	70777caaff971a29 - - - - -
-jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -22896,7 +22896,7 @@ jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-nested-g
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -24209,7 +24209,7 @@ jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nest
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	46feb98759fd7910 - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	fe47324392a7bf22 - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	4c25ba699b62e029 - - - - -
-jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -25522,7 +25522,7 @@ jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/do
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -26835,7 +26835,7 @@ jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -28148,7 +28148,7 @@ jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-nested-ge
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	d359a41eea95177a - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	5669be5b75848388 - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -29461,7 +29461,7 @@ jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-nes
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	e2bc186ce4ef3ddf - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -30774,7 +30774,7 @@ jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-getters
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 a3ae9c21e9bc91c5 - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f a19acd4f13134b64 - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 99763efdb1925d90 - - - -
-jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c 6e57896739517a3a - - - -
+jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c cea0c61464202826 - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d 1d9be01979e25fa4 - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 f25c6018f7b7ad4d - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -32087,7 +32087,7 @@ jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-gette
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	d9c4a98f35624617 - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	09dbfa7c3350f769 - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	b68961b195ae4ae5 - - - - -
-jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	5e3fed3c34a93d23 - - - - -
+jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	09670223d779ec63 - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	cd3123838acaf882 - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	4a399319220042e6 - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -33400,7 +33400,7 @@ jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-gett
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -34713,7 +34713,7 @@ jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-nested-getters
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -36026,7 +36026,7 @@ jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-nested-gette
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	55d2d84a7d86d732 - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	29390328aee8a29f - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	ced2e7d6a295aa20 - - - - -
-jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90058d0fc9bebf5c - - - - -
+jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ecfcdffaa92c7e9c - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	0820b5a63caeec0d - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	abae7c442fb3a3c4 - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -37339,7 +37339,7 @@ jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-nested-getters.tsx	31
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	da7b23fda5f7c113 - - - - -
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	e2832f028f3a7a66 - - - - -
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	25241c4accafa8f1 - - - - -
-jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ebc2256ee413ba05 - - - - -
+jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	52bdedee1128931f - - - - -
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	8e780df5360f68de - - - - -
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	af64724c8602eb6e - - - - e3fb5e2ef468afa6
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -38652,7 +38652,7 @@ jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-get
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	31258f35c7c86e59 - - - - -
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	8db5c40fd3b8d504 - - - - -
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	a115745330d8b670 - - - - -
-jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	38e310ad5c312433 - - - - -
+jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	b859a073899e1871 - - - - -
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	9b6c4984cd3a5170 - - - - -
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	af64724c8602eb6e - - - - e3fb5e2ef468afa6
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -39965,7 +39965,7 @@ jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	3a6a1f23f52db1a7 - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	b1e6de2fc8a3cef6 - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	9e4d5db6c78c16d2 - - - - -
-jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	a0378a67152848b8 - - - - -
+jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	b201e531deb00552 - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	7a816389d49a416d - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	af64724c8602eb6e - - - - e3fb5e2ef468afa6
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -41278,7 +41278,7 @@ jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-getters.ts
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	470735cacc61a945 - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	eca13ad897c9b3bc - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	1896098bd35135a9 - - - - -
-jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	e8cb83db8d9d8dbe - - - - -
+jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	45b078e0aea37ffc - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	c583172f97c8c78d - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	af64724c8602eb6e - - - - e3fb5e2ef468afa6
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -42591,7 +42591,7 @@ jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-neste
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	e002bb542780540c - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	bfc0c4774c13eaf8 - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	6d91f5305d6dcc2e - - - - -
-jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	fb3d280d4aa5d713 - - - - -
+jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	9d64986a6bcb58b5 - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	356db5c464fa9837 - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	3f5af055d6110f26 - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -43904,7 +43904,7 @@ jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/d
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	a72ab728fa4c292a - - - - -
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	1abf097d34d4c4e8 - - - - -
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	7be3b5494af9f2e9 - - - - -
-jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	58ab0a9498701f0b - - - - -
+jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	896576e350badfb1 - - - - -
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	9f897d7fe9dcf8e9 - - - - -
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	af64724c8602eb6e - - - - e3fb5e2ef468afa6
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -45217,7 +45217,7 @@ jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-get
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	da7b23fda5f7c113 55213e41d7364493 - - - -
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	e2832f028f3a7a66 a19acd4f13134b64 - - - -
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	25241c4accafa8f1 6463116e66ef0102 - - - -
-jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	ebc2256ee413ba05 27d15b998ccc3f20 - - - -
+jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	52bdedee1128931f 9b7c04167cbcc31c - - - -
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	8e780df5360f68de 1d9be01979e25fa4 - - - -
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	af64724c8602eb6e - - - - e3fb5e2ef468afa6
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -46530,7 +46530,7 @@ jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-getters.tsx	a2d417
 jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	4404c24fac06f94a - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	d0ad024feeabaa9c - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	0d8ede280bee1261 - - - - -
-jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	c29929ad4919a0d2 - - - - -
+jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90f77e462be2daa2 - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	a86cceb62504c822 - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	b0ab91a027fba4fc - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -47843,7 +47843,7 @@ jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-getters
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	298ca788baa862b5 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	179f7fa8deb7dcb1 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	671679a95bdba15e - - - - -
-jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	5b4e59e5daf543f7 - - - - -
+jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	248cc44c34321feb - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	1bb07d8e83d8895c - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	b4476aa2fd03ff45 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -49156,7 +49156,7 @@ jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-nes
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	298ca788baa862b5 1a600686195e824e - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	179f7fa8deb7dcb1 dc0c4499191f8762 - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	671679a95bdba15e 7d53c89f7fb2a10a - - - -
-jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	5b4e59e5daf543f7 1510c449116ff44f - - - -
+jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	248cc44c34321feb 942be4ceee625c79 - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	1bb07d8e83d8895c 30fb037fe70a7fe3 - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	b4476aa2fd03ff45 8891feda0c4f84d6 - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -50469,7 +50469,7 @@ jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-nested-getters.tsx	a2
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	4404c24fac06f94a - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	d0ad024feeabaa9c - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	5b8198173d197fb4 - - - - -
-jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	26466cdfb7d9625f - - - - -
+jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	47d7082a9d0f3f49 - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	914f4bfd655193b2 - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	b0ab91a027fba4fc - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -51782,7 +51782,7 @@ jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-ge
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	4404c24fac06f94a - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	d0ad024feeabaa9c - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	0d8ede280bee1261 - - - - -
-jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	c29929ad4919a0d2 - - - - -
+jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90f77e462be2daa2 - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	a86cceb62504c822 - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	b0ab91a027fba4fc - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -53095,7 +53095,7 @@ jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/do
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	4404c24fac06f94a c4a8d883b8e634be - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	d0ad024feeabaa9c 5e61faf308144595 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	0d8ede280bee1261 c0cb39ada4169dd6 - - - -
-jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	c29929ad4919a0d2 adaa35d3c5097bf4 - - - -
+jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90f77e462be2daa2 33a53aa7d9e04550 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	a86cceb62504c822 b70282618bb0a09c - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	b0ab91a027fba4fc 19503cb44c2b0e16 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -54408,7 +54408,7 @@ jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	4404c24fac06f94a - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	d0ad024feeabaa9c - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	5b8198173d197fb4 - - - - -
-jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	26466cdfb7d9625f - - - - -
+jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	47d7082a9d0f3f49 - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	914f4bfd655193b2 - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	b0ab91a027fba4fc - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -55721,7 +55721,7 @@ jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nest
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	8637449affa9000e - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	c0829f550d582e10 - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	8cce43a203b6028c - - - - -
-jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	c29929ad4919a0d2 - - - - -
+jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90f77e462be2daa2 - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	a86cceb62504c822 - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	b0ab91a027fba4fc - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -57034,7 +57034,7 @@ jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-getters
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	4404c24fac06f94a c4a8d883b8e634be - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	d0ad024feeabaa9c 5e61faf308144595 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	0d8ede280bee1261 c0cb39ada4169dd6 - - - -
-jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	c29929ad4919a0d2 adaa35d3c5097bf4 - - - -
+jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	90f77e462be2daa2 33a53aa7d9e04550 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	a86cceb62504c822 b70282618bb0a09c - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	b0ab91a027fba4fc 19503cb44c2b0e16 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -58347,7 +58347,7 @@ jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-gette
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	4404c24fac06f94a - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	d0ad024feeabaa9c - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	5b8198173d197fb4 - - - - -
-jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	26466cdfb7d9625f - - - - -
+jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	47d7082a9d0f3f49 - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	914f4bfd655193b2 - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	b0ab91a027fba4fc - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -59660,7 +59660,7 @@ jsx/universal	packages/compiler/crates/solid_diff/probes/dom-nested-getters.tsx	
 jsx/universal	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	e002bb542780540c - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	bfc0c4774c13eaf8 - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	6d91f5305d6dcc2e - - - - -
-jsx/universal	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	fb3d280d4aa5d713 - - - - -
+jsx/universal	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	9d64986a6bcb58b5 - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	356db5c464fa9837 - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	3f5af055d6110f26 - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -60973,7 +60973,7 @@ jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-ge
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	e002bb542780540c - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	bfc0c4774c13eaf8 - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	6d91f5305d6dcc2e - - - - -
-jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	fb3d280d4aa5d713 - - - - -
+jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	9d64986a6bcb58b5 - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	356db5c464fa9837 - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	3f5af055d6110f26 - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -62286,7 +62286,7 @@ jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/do
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	e002bb542780540c - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	bfc0c4774c13eaf8 - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	a3c03237ec58ee78 - - - - -
-jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	fb3d280d4aa5d713 - - - - -
+jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	9d64986a6bcb58b5 - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	356db5c464fa9837 - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	3f5af055d6110f26 - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -63599,7 +63599,7 @@ jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	e002bb542780540c - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	bfc0c4774c13eaf8 - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	712280403fcd5d62 - - - - -
-jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	fb3d280d4aa5d713 - - - - -
+jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	9d64986a6bcb58b5 - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	356db5c464fa9837 - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	3f5af055d6110f26 - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -64912,7 +64912,7 @@ jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nest
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	e002bb542780540c - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	bfc0c4774c13eaf8 - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	6d91f5305d6dcc2e - - - - -
-jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	fb3d280d4aa5d713 - - - - -
+jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	9d64986a6bcb58b5 - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	356db5c464fa9837 - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	3f5af055d6110f26 - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -66225,7 +66225,7 @@ jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	818b0e5d9e9e0ac0 - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	dae4514ff97fffd2 - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c86ecc678352f3b6 - - - - -
-jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	fb3d280d4aa5d713 - - - - -
+jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	9d64986a6bcb58b5 - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	356db5c464fa9837 - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	3f5af055d6110f26 - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -67538,7 +67538,7 @@ jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-ne
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	f87b9c14d13a0436 - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	1711bc0741162185 - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	4e622281f7759059 - - - - -
-jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	fb3d280d4aa5d713 - - - - -
+jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	9d64986a6bcb58b5 - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	356db5c464fa9837 - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	3f5af055d6110f26 - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -68851,7 +68851,7 @@ jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/do
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	e656a76f90ba3012 - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	5e7319de58388818 - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	80f215812aec87de - - - - -
-jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	fb3d280d4aa5d713 - - - - -
+jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	9d64986a6bcb58b5 - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	356db5c464fa9837 - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	3f5af055d6110f26 - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -70164,7 +70164,7 @@ jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-g
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	85e2cc6cb6e60f67 4db34a714896603c - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	e0b5ed25912eee2b 253f9cfd8e6b30e4 - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	84f168858373fc48 30bd8538e0eba8e9 - - - -
-jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	8ff0ad5b86eff4cb ef6fb33aa04f25d5 - - - -
+jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	9318ec103d51bdcd 3b3ac14fdfb102f1 - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	d7577043cc91ba77 88b044cb1c62f52d - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	bcdc6653931d6306 b69faf99dcc36618 - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -71477,7 +71477,7 @@ jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-neste
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	e002bb542780540c - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	bfc0c4774c13eaf8 - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	6d91f5305d6dcc2e - - - - -
-jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	fb3d280d4aa5d713 - - - - -
+jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	9d64986a6bcb58b5 - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	356db5c464fa9837 - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	3f5af055d6110f26 - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -74156,7 +74156,7 @@ lazy	packages/compiler/crates/solid_diff/probes/dom-nested-getters.tsx	45197962f
 lazy	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	e2bc186ce4ef3ddf - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-lazy	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+lazy	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -75595,7 +75595,7 @@ lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-getters.ts
 lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	e2bc186ce4ef3ddf - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -78177,7 +78177,7 @@ refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-getter
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	c151f90260fbe451 e4ff1a6353f81c05 - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -79411,7 +79411,7 @@ refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-nested-gett
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	bc972e68a191b6ec - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -80645,7 +80645,7 @@ refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-nested-gette
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	3aae9060af0c22a4 - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -81879,7 +81879,7 @@ refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-getters
 refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	bc972e68a191b6ec fe48aa542daab412 - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -83113,7 +83113,7 @@ refresh/standard	packages/compiler/crates/solid_diff/probes/dom-nested-getters.t
 refresh/standard	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	bc972e68a191b6ec - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-refresh/standard	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+refresh/standard	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -84347,7 +84347,7 @@ refresh/vite	packages/compiler/crates/solid_diff/probes/dom-nested-getters.tsx	4
 refresh/vite	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	cbfef451ad622089 - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-refresh/vite	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+refresh/vite	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 701216f2bd1dafe8
@@ -87617,7 +87617,7 @@ source-names	packages/compiler/crates/solid_diff/probes/dom-nested-getters.tsx	4
 source-names	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	e2bc186ce4ef3ddf - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-source-names	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+source-names	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	15bf42e773f97256 - - - - -
@@ -88977,7 +88977,7 @@ source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-nested-gett
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	e2bc186ce4ef3ddf - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	15bf42e773f97256 - - - - -
@@ -90337,7 +90337,7 @@ source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-g
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	e2bc186ce4ef3ddf - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	15bf42e773f97256 - - - - -
@@ -91697,7 +91697,7 @@ source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-nested-
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	e2bc186ce4ef3ddf - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	15bf42e773f97256 - - - - -
@@ -93057,7 +93057,7 @@ source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ge
 source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	9aa12098ae4faeb2 - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	e2bc186ce4ef3ddf - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	c87ec46f1f6678d3 - - - - -
-source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	22abf19e23065ac5 - - - - -
+source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	85a6dbdddadd0328 - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	ff0b576f43d009c4 - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	d0aed5b713cebedf - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	15bf42e773f97256 - - - - -
@@ -94481,7 +94481,7 @@ vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-nested-getters.ts
 vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	0944a6c382834753 768a463a384bbe87 - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	edcc00de8a42e9f7 6a823a0b7ac73225 - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	960dafea8e261854 4a0e1e31ccf06d78 - - - -
-vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	5a17a3b11d65f0a1 524e39ccabe5d803 - - - -
+vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	09aef18731a8e0cd e26b7beabccbdf17 - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	1179f1bd01713e72 6cd1c9a2b676325a - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	610535bcb189def9 4f63862c0aada02e - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 8649b9d0dd8be270
@@ -95794,7 +95794,7 @@ vite/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-getters.tsx	808f6
 vite/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-holes.tsx	298ca788baa862b5 9729fe80266c0af6 - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-late-binding.tsx	179f7fa8deb7dcb1 bd4bc84426c60c4a - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-phases.tsx	671679a95bdba15e 14d3664872bc0102 - - - -
-vite/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	5b4e59e5daf543f7 3a2f5d42912d3a57 - - - -
+vite/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-ref-assignable.tsx	248cc44c34321feb 59847b176b12ce11 - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-ref.tsx	1bb07d8e83d8895c 6cde07c8dd93c03b - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/dom-nested-references.tsx	b4476aa2fd03ff45 332bfab92391442e - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/dom-parse-error-closing.tsx	af64724c8602eb6e - - - - 8649b9d0dd8be270
