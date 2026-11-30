@@ -8,22 +8,35 @@ use solid_fuzz::{Check, Config, Mode, gate_tasks, run, seeds};
 const SEED: u64 = 0x5eed;
 const ITERATIONS: u64 = 2_000;
 
-/// Iterations of this run that differ today, each written up in `findings/`. A new difference
-/// fails the gate; so does a listed one that no longer differs (remove it from the list).
+/// Iterations of this run that violate a property today, each written up in `findings/`. A new
+/// violation fails the gate; so does a listed one that no longer violates (remove it from the
+/// list).
 const KNOWN: &[(u64, &str)] = &[];
+
+/// The same for the comparison with legacy, which also differs on the intended output changes of
+/// `docs/simplification.md`. Goes with legacy.
+const KNOWN_LEGACY: &[(u64, &str)] = &[
+    // Step 16: an SSR statement root's temps are declared before its statement.
+    (67, "5eed-67-ssr-temps.tsx"),
+    (706, "5eed-706-ssr-temps.tsx"),
+    (907, "5eed-907-ssr-temps-capture.tsx"),
+    (995, "5eed-995-ssr-temps-hydration-key.tsx"),
+    // Step 6: a fragment class arrow's `this` capture goes in the arrow.
+    (903, "5eed-903-fragment-arrow-this.tsx"),
+];
 
 #[test]
 fn a_short_run_violates_no_property() {
-    short_run(Check::Properties);
+    short_run(Check::Properties, KNOWN);
 }
 
 /// Goes with legacy.
 #[test]
 fn a_short_run_matches_legacy() {
-    short_run(Check::Legacy);
+    short_run(Check::Legacy, KNOWN_LEGACY);
 }
 
-fn short_run(check: Check) {
+fn short_run(check: Check, known: &[(u64, &str)]) {
     let tasks = gate_tasks();
     let seeds = seeds();
     assert!(seeds.len() > 1_000, "only {} seeds", seeds.len());
@@ -41,7 +54,7 @@ fn short_run(check: Check) {
     eprintln!("{stats:?}");
     let new: Vec<String> = findings
         .iter()
-        .filter(|finding| !KNOWN.iter().any(|(index, _)| *index == finding.index))
+        .filter(|finding| !known.iter().any(|(index, _)| *index == finding.index))
         .map(|finding| match &finding.outcome {
             Err(panic) => format!("#{} panicked: {panic}", finding.index),
             Ok(differences) => format!(
@@ -51,10 +64,10 @@ fn short_run(check: Check) {
         })
         .collect();
     assert!(new.is_empty(), "{}", new.join("\n\n"));
-    for (index, file) in KNOWN {
+    for (index, file) in known {
         assert!(
             findings.iter().any(|finding| finding.index == *index),
-            "#{index} no longer differs: remove it from KNOWN, and move findings/{file} into \
+            "#{index} no longer differs: remove it from the known list, and move findings/{file} into \
              solid_diff's probes"
         );
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

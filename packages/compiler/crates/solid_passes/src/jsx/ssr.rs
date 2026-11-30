@@ -417,7 +417,7 @@ impl<'a, 'f> Splicer<'a, 'f> {
                             false,
                             ast,
                         );
-                        before.push(if exported {
+                        let mut split = if exported {
                             Statement::ExportDeclaration(ExportDeclaration::boxed(
                                 declaration.span,
                                 Declaration::VariableDeclaration(split),
@@ -425,7 +425,11 @@ impl<'a, 'f> Splicer<'a, 'f> {
                             ))
                         } else {
                             Statement::VariableDeclaration(split)
-                        });
+                        };
+                        // The statement is walked after this; the declarators split off are
+                        // not, so the roots in them (and in their roots' output) lower here.
+                        self.visit_statement(&mut split);
+                        before.push(split);
                         index = 0;
                     }
                     before.push(temps);

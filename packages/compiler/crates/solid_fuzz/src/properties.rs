@@ -123,7 +123,8 @@ fn checkable(input: &Input) -> bool {
 ///   `prop:a-b`) is written as an identifier or a property name.
 /// - `JSX operand`: JSX as an operand of a comparison (`<`, `>`, `<=`, `>=`) or of TypeScript's `!`
 ///   (`(<a />) < b`, `(<a />)!`) is printed without its parentheses, and so is a comparison
-///   operand of a comparison (`(a < b) > c`), which then reads as JSX.
+///   operand of a comparison (`(a < b) > c`), which then reads as JSX; so is a TypeScript `as`
+///   or `satisfies` before `<` (`(e as T) < b`), which then reads as type arguments.
 pub fn known_defect(program: &oxc_ast::ast::Program<'_>) -> Option<&'static str> {
     use oxc_ast::ast::{
         BinaryExpression, Expression, JSXAttributeName, JSXMemberExpression,
@@ -164,6 +165,15 @@ pub fn known_defect(program: &oxc_ast::ast::Program<'_>) -> Option<&'static str>
                 && [&binary.left, &binary.right]
                     .into_iter()
                     .any(|operand| jsx(operand) || relational(operand))
+            {
+                self.0 = Some("JSX operand");
+            }
+            // `(e as T) < b` is printed `e as T < b`, which parses as type arguments.
+            if binary.operator == oxc_syntax::operator::BinaryOperator::LessThan
+                && matches!(
+                    binary.left,
+                    Expression::TSAsExpression(_) | Expression::TSSatisfiesExpression(_)
+                )
             {
                 self.0 = Some("JSX operand");
             }

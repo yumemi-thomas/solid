@@ -62,8 +62,6 @@ pub fn build(
         stack: Vec::new(),
         stack_functions: Vec::new(),
         functions: 0,
-        class_arrow_fragments: Default::default(),
-        class_field_root: false,
         program: &module.program,
         foreign_raw_text: std::cell::OnceCell::new(),
         module_blocks: Vec::new(),
@@ -94,10 +92,6 @@ pub(crate) struct Builder<'f, 'm> {
     stack_functions: Vec<u32>,
     /// How many non-arrow functions the walk is inside.
     functions: u32,
-    /// The fragment bodies of class property arrows.
-    class_arrow_fragments: rustc_hash::FxHashSet<NodeId>,
-    /// A class property's value was a root.
-    class_field_root: bool,
     program: &'m Program<'m>,
     /// The `<script>`/`<style>` elements in SVG or MathML content, found when the first of
     /// those tags is planned.
@@ -193,48 +187,17 @@ impl Builder<'_, '_> {
                 "JSX in a declaration pattern",
             ));
         }
-        if declaration
-            .declarations
-            .iter()
-            .filter(|declarator| declarator.init.as_ref().is_some_and(bare))
-            .nth(1)
-            .is_some()
-        {
-            self.plans.lowered_after_error = true;
-        }
         for (index, declarator) in declaration.declarations.iter().enumerate() {
             let node = match &declarator.init {
                 Some(Expression::JSXElement(element)) => element.node_id(),
                 Some(Expression::JSXFragment(fragment)) => fragment.node_id(),
                 _ => continue,
             };
-            let function_follows = declaration.declarations[index + 1..]
-                .iter()
-                .any(|later| holds_function_body(|find| find.visit_variable_declarator(later)));
-            let mut jsx_beside = false;
-            let mut elements_beside = false;
-            for (other, declarator) in declaration.declarations.iter().enumerate() {
-                if other == index {
-                    continue;
-                }
-                // A bare native element is a statement root of its own (the roots nested in it
-                // are its own); a component's output is the statement's.
-                if let Some(Expression::JSXElement(element)) = &declarator.init
-                    && !crate::component::is_component_tag(&element.opening_element.name)
-                {
-                    elements_beside = true;
-                } else {
-                    jsx_beside |= contains_jsx(|find| find.visit_variable_declarator(declarator));
-                }
-            }
             self.sites.insert(
                 node,
                 RootSite::VarInit {
                     statement: declaration.node_id(),
                     declarator: index,
-                    function_follows,
-                    jsx_beside,
-                    elements_beside,
                 },
             );
         }
@@ -350,14 +313,6 @@ impl Builder<'_, '_> {
         };
         visit(&mut sites);
         if sites.found {
-            // Legacy replaces this body's `this` while the class field is read, with no function
-            // around, and never declares the capture.
-            if let RootKey::Jsx(node) = key
-                && self.class_arrow_fragments.contains(&node)
-            {
-                let span = self.plans.roots[&key].span;
-                return self.fail(Unsupported::new(span, "this in a fragment class arrow"));
-            }
             self.plans.this_capturers.insert(key);
         }
     }
@@ -1704,10 +1659,6 @@ impl Builder<'_, '_> {
             template: matches!(expression, Expression::TemplateLiteral(template)
                 if template.quasis.iter().all(|quasi| quasi.value.cooked
                     .is_none_or(|cooked| cooked.as_str().is_some()))),
-            // A statement body needs a brace.
-            function_body: may_contain(self.source, span, "{")
-                && holds_function_body(|find| find.visit_expression(expression)),
-            jsx: dynamic.has_jsx,
             called_function: is_called_function(expression),
             object,
             class_array,
@@ -2039,28 +1990,6 @@ fn string_value(value: Option<&JSXAttributeValue<'_>>) -> Option<String> {
         },
         JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_) => None,
     }
-}
-
-/// Whether a subtree holds a function whose body has statements (outside nested JSX, a root
-/// of its own).
-fn holds_function_body(visit: impl FnOnce(&mut FindFunctionBody)) -> bool {
-    let mut find = FindFunctionBody(false);
-    visit(&mut find);
-    find.0
-}
-
-struct FindFunctionBody(bool);
-
-impl<'a> Visit<'a> for FindFunctionBody {
-    fn visit_function_body(&mut self, body: &FunctionBody<'a>) {
-        if body.statements.is_empty() {
-            oxc_ast_visit::walk::walk_function_body(self, body);
-        } else {
-            self.0 = true;
-        }
-    }
-    fn visit_jsx_element(&mut self, _: &JSXElement<'a>) {}
-    fn visit_jsx_fragment(&mut self, _: &JSXFragment<'a>) {}
 }
 
 /// Whether a subtree holds JSX.
@@ -2519,9 +2448,6 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
             // The DOM leaves any other expression body (a fragment included) for the deferred
             // walk after the class statement, which lowers its roots in place.
             Expression::ArrowFunctionExpression(arrow) => {
-                if let Some(Expression::JSXFragment(fragment)) = arrow.get_expression() {
-                    self.class_arrow_fragments.insert(fragment.node_id());
-                }
                 if !matches!(arrow.get_expression(), Some(Expression::JSXElement(_)))
                     && contains_jsx(|find| find.visit_arrow_function_expression(arrow))
                 {
@@ -2543,9 +2469,6 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
             _ => None,
         };
         if let Some((node, arrow)) = site {
-            if std::mem::replace(&mut self.class_field_root, true) {
-                self.plans.lowered_after_error = true;
-            }
             let property = property.node_id();
             self.sites.insert(
                 node,

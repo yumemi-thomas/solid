@@ -1,5 +1,5 @@
-// Legacy's DOM transform lowers every class property's root after an error, in enclosing
-// classes too; a method's statements and other statements stop.
+// Several compile errors in class properties: the first is reported (legacy's DOM transform
+// went on lowering every class property's root after an error and reported the last one).
 export class A {
   a = <div classList={{ a: 1 }} />;
   m() {

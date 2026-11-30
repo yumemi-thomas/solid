@@ -343,12 +343,9 @@ pub fn traverse<L: Lower>(
         Mode::Ssr => plans.block_class_arrows,
         Mode::Universal => plans.wrapped_beside_bare.is_some(),
     };
-    // Legacy's SSR transform stops at the first error.
-    let after_error = mode != Mode::Ssr && plans.lowered_after_error;
     if plans.roots.len() == plans.top_level.len()
         && plans.this_capturers.is_empty()
         && !out_of_order
-        && !after_error
     {
         for &key in &plans.top_level {
             let placement = Placement::of_site(plans.root(key).site, mode);
@@ -379,11 +376,9 @@ pub fn traverse<L: Lower>(
         pending: None,
         captures: Vec::new(),
         class_method: false,
-        wrapped_statements: FxHashSet::default(),
         inline: 0,
         captured_tags: Vec::new(),
         error: None,
-        after_error: false,
     };
     Walker {
         state: &mut state,
@@ -649,15 +644,10 @@ struct State<'p, L: Lower> {
     captures: Vec<(Pending, Option<CapturePlacement>)>,
     /// The next function is a class method's.
     class_method: bool,
-    /// SSR: the declarations a root's `this` capture arrow wraps a declarator of.
-    wrapped_statements: FxHashSet<NodeId>,
     /// How many inline walks ([`Inline`]) are under way.
     inline: u32,
     captured_tags: Vec<RootKey>,
     error: Option<L::Error>,
-    /// Lowering the roots legacy still lowers after an error: its walk has stopped, so their
-    /// inline walks do nothing.
-    after_error: bool,
 }
 
 /// One entry of a statement list as the deferred walk sees it at the list's end.
@@ -786,34 +776,6 @@ impl<'p, L: Lower> State<'p, L> {
         self.fail(Unsupported::new(span, reason).into());
     }
 
-    /// Lowers `roots` after a compile error, as legacy goes on lowering a few roots once it has
-    /// recorded one (its walk stops, so their inline walks do nothing): the last error is the
-    /// one it reports, and a refusal stays one.
-    fn lower_after_error<'r, 'a: 'r>(
-        &mut self,
-        lower: &mut L,
-        roots: impl IntoIterator<Item = (Jsx<'r, 'a>, Placement)>,
-    ) {
-        let Some(mut error) = self.error.take() else {
-            return;
-        };
-        if !error.is_refusal() {
-            self.after_error = true;
-            for (jsx, placement) in roots {
-                self.lower_root(lower, jsx, placement);
-                if let Some(next) = self.error.take() {
-                    let refusal = next.is_refusal();
-                    error = next;
-                    if refusal {
-                        break;
-                    }
-                }
-            }
-            self.after_error = false;
-        }
-        self.error = Some(error);
-    }
-
     /// Places the pending capture, if there is one.
     fn place(&mut self, placement: CapturePlacement) {
         if let Some(index) = self.pending.take() {
@@ -914,17 +876,13 @@ impl<'p, L: Lower> State<'p, L> {
             holder = self.plans.root(key).parent;
         }
         let shape = !self.plans.root(key).nested.is_empty();
-        let lowered = if self.after_error {
-            lower.lower(key, placement, shape, &mut Flat)
-        } else {
-            let mut inline = InlineWalk {
-                state: self,
-                jsx,
-                containers,
-                own: None,
-            };
-            lower.lower(key, placement, shape, &mut inline)
+        let mut inline = InlineWalk {
+            state: self,
+            jsx,
+            containers,
+            own: None,
         };
+        let lowered = lower.lower(key, placement, shape, &mut inline);
         let shape = match lowered {
             Ok(shape) => shape,
             Err(error) => {
@@ -940,32 +898,6 @@ impl<'p, L: Lower> State<'p, L> {
             && self.frames.is_empty()
             && !inline
             && matches!(placement, Placement::InPlace | Placement::Hoisted);
-        // SSR: the capture's arrow around a declarator's root at module level is a function body
-        // legacy's walk enters before the statement's setup is placed, which then takes the
-        // setup of the statement's other declarators, before or after it.
-        if self.mode == Mode::Ssr
-            && let crate::RootSite::VarInit { statement, .. } = self.plans.root(key).site
-        {
-            let stolen = if wrapped {
-                // An earlier declarator's capture arrow takes this root's setup too.
-                let after_wrapped = !self.wrapped_statements.insert(statement);
-                (after_wrapped && !shape.setup.is_empty())
-                    || self.plans.roots.iter().any(|(other, root)| {
-                        matches!(root.site, crate::RootSite::VarInit { statement: s, .. }
-                            if s == statement)
-                            && self
-                                .lowered
-                                .get(other)
-                                .is_some_and(|lowered| !lowered.setup.is_empty())
-                    })
-            } else {
-                !shape.setup.is_empty() && self.wrapped_statements.contains(&statement)
-            };
-            if stolen {
-                self.unsupported(span, "SSR setup a function body takes");
-                return None;
-            }
-        }
         match placement {
             Placement::ArrowBody => self.place(CapturePlacement::ArrowField(key)),
             Placement::InPlace | Placement::Hoisted if self.frames.is_empty() && !inline => {
@@ -1331,16 +1263,6 @@ impl<'p, L: Lower> State<'p, L> {
                     None if leave_wrapped && Jsx::of(init.get_inner_expression()).is_some() => {}
                     Some(jsx) => {
                         let Some(lowered) = self.lower_root(lower, jsx, Placement::Hoisted) else {
-                            // Legacy's DOM and universal transforms record the error and still
-                            // lower the declaration's later bare roots.
-                            if self.mode != Mode::Ssr {
-                                let rest = declaration.declarations[index + 1..]
-                                    .iter()
-                                    .filter_map(|declarator| declarator.init.as_ref())
-                                    .filter_map(Jsx::of)
-                                    .map(|jsx| (jsx, Placement::Hoisted));
-                                self.lower_after_error(lower, rest);
-                            }
                             return;
                         };
                         if !lowered.setup.is_empty() {
@@ -1356,20 +1278,15 @@ impl<'p, L: Lower> State<'p, L> {
                         self.walk_expression(lower, init, false);
                         // A root in any other initializer fails the same way.
                         if self.error.is_some() {
-                            if self.mode != Mode::Ssr {
-                                let rest = declaration.declarations[index + 1..]
-                                    .iter()
-                                    .filter_map(|declarator| declarator.init.as_ref())
-                                    .filter_map(Jsx::of)
-                                    .map(|jsx| (jsx, Placement::Hoisted));
-                                self.lower_after_error(lower, rest);
-                            }
                             return;
                         }
                     }
                 }
             }
-            self.deferred_statement(lower, statement, first);
+            // SSR's deferred walk goes over every declarator in source order, the ones split
+            // off before a setup included (the list's walk then finds them lowered).
+            let deferred = if self.mode == Mode::Ssr { 0 } else { first };
+            self.deferred_statement(lower, statement, deferred);
             self.after_statement(statement);
             list.push(Item::Statement(statement, first));
             return;
@@ -1513,20 +1430,8 @@ impl<'p, L: Lower> State<'p, L> {
     /// expression body of an arrow there, as the arrow's body, and never its parameters; a
     /// block body it leaves for the deferred walk.
     fn class_field(&mut self, lower: &mut L, value: &Expression<'_>) {
-        // Legacy's DOM transform lowers a class property's root whatever it recorded before.
+        // The first error stops the walk.
         if self.error.is_some() {
-            if self.mode == Mode::Dom {
-                let root = match value {
-                    Expression::ArrowFunctionExpression(arrow) => match arrow.get_expression() {
-                        Some(Expression::JSXElement(element)) => {
-                            Some((Jsx::Element(element), Placement::ArrowBody))
-                        }
-                        _ => None,
-                    },
-                    value => Jsx::of(value).map(|jsx| (jsx, Placement::InPlace)),
-                };
-                self.lower_after_error(lower, root);
-            }
             return;
         }
         if let Some(jsx) = Jsx::of(value) {

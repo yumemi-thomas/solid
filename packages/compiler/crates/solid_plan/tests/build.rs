@@ -200,10 +200,9 @@ fn anything_dynamic_is_unsupported() {
         reason("const a = <p>{new (class { x = <b />; })().x}</p>;"),
         "JSX in a class inside a root"
     );
-    assert_eq!(
-        reason("class K { x = () => <>{this.y}</>; }"),
-        "this in a fragment class arrow"
-    );
+    // A fragment class arrow's `this` is captured like any other root's (simplification step 6).
+    let fragment = plans("class K { x = () => <>{this.y}</>; }").expect("planned");
+    assert_eq!(fragment.this_capturers.len(), 1);
     assert_eq!(
         reason("function f() { return <p onClick={[this, 1]} />; }"),
         "this as a ref or handler"

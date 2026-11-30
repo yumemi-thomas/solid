@@ -2,8 +2,8 @@
 // A root whose attribute is an arrow returning JSX with a hole (`<slot>{props.a}</slot>`):
 // legacy declares the outer root's later setup (`_v$`, the `title={<i />}` getter of `<a>`)
 // inside the nested root's hole closure, so `_v$` is out of scope where the outer `_$ssr` reads
-// it. The rebuild declares `_v$` in the function body (correct JavaScript, different bytes); it
-// should refuse this shape as a stolen setup instead.
+// it. The rebuild declares `_v$` in the function body, where the outer root reads it
+// (simplification step 16).
 export function C(props) {
   return (
     <div title={() => <slot>{props.a}</slot>}>

@@ -1,5 +1,5 @@
-// Legacy records an error and still lowers the declaration's later bare roots: the last error
-// is the one reported (a wrapped one is not lowered, a statement after it neither).
+// Several compile errors in one declaration: the first in lowering order is reported (legacy
+// went on lowering the later bare roots and reported the last one).
 export const a = <div classList={{ a: 1 }} />,
   b = <span />,
   c = <i classList={{ c: 1 }} /> as any,

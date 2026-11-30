@@ -659,24 +659,21 @@ tag skeleton, under `<svg>`/`<math>` for a namespaced root, not for an `<html>` 
 content hole). The splicer repeats the SSR walk's own rewrites: every class property arrow's
 expression body becomes a block.
 
-Refused: a statement root's temps when a function body legacy's walk enters before they are placed
-takes them (a legacy bug: it declares them where the root cannot read them). That body is a later
-declarator's (`RootSite::VarInit::function_follows`), one this root writes in place
-(`Write::function_body`) or a root lowered in an attribute it writes in place (`Write::jsx`: a
-function in that root's output, or an arrow returning it), the `this` capture's arrow a later
-declarator's root wraps its value in at module level (checked by the traversal), or one in the
-output of another root of the statement: anything a component, a fragment or a root lowered in place
-beside it writes (`jsx_beside`), and a function a bare element beside it writes in place
-(`elements_beside`, checked by the root that writes it). Also refused: a nested template of one part
-whose temps hold a root (a select value's) where escaping may leave it, which legacy writes as its
-name without ever lowering the temps; one dynamic component child wrapped without a memo helper,
-whose getter takes the body of any call with a function first argument; under `hoistProps`, a
-component ref (whose ref method reads `Array.isArray`) in a module with a binding named `Array`; a
-`children` object literal (`ChildrenAttribute::object`, whose confident values legacy folds in
-place). A hydratable `textContent` known to be `null` or `undefined` (`Write::nullish`) is the space
-Babel evaluates `value || " "` to. A lowered `<Show>` that is a root of its own is its wrapper
-fragment to the escaper (escaped), only one that is not stands for its consequent. A group member's
-arrow is unwrapped in the shape too (`Step::Unwrapped`), so the traversal meets its root as an
+A statement root's temps are one `var` before its statement, whatever function bodies the
+statement holds. (Legacy's walk lets the first function body it enters before the statement is
+done take them, declaring them where the root cannot read them: issue 08. The rebuild refused
+those modules until `simplification.md` step 16.) A root wrapped in its own `this` capture arrow
+at module level keeps its temps inside that arrow, where the capture is declared.
+Also refused: a nested template of one part whose temps hold a root (a select value's) where
+escaping may leave it, which legacy writes as its name without ever lowering the temps; one
+dynamic component child wrapped without a memo helper, whose getter takes the body of any call
+with a function first argument; under `hoistProps`, a component ref (whose ref method reads
+`Array.isArray`) in a module with a binding named `Array`; a `children` object literal
+(`ChildrenAttribute::object`, whose confident values legacy folds in place). A hydratable
+`textContent` known to be `null` or `undefined` (`Write::nullish`) is the space Babel evaluates
+`value || " "` to. A lowered `<Show>` that is a root of its own is its wrapper fragment to the
+escaper (escaped), only one that is not stands for its consequent. A group member's arrow is
+unwrapped in the shape too (`Step::Unwrapped`), so the traversal meets its root as an
 expression, as legacy's walk does.
 
 **Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
@@ -852,21 +849,21 @@ the traversal lowers where its parent's output holds it (`Out::Root`) and the bu
 there from the parent's expressions, as a `<Show>` body is. `Lowering::universal` says which
 transform's components and fragments are being laid out (a template root starts a DOM
 context): the dropped-ref quirk and the fragment array span follow it, and so do imports
-(`DomEmitter::helper_import`: the universal renderer's own helpers first, as `_$name2`, then the
-DOM's order with the wrappers and built-ins from the top module). A native child of the other
+(`DomEmitter::helper_import`: the universal renderer's own helpers first, as `_$name2` where the
+DOM has a helper of that name (`insert`, `spread`, `ref`) and as `_$name` otherwise, then the
+DOM's order with the wrappers and built-ins from the top module; legacy suffixed all of them,
+until `simplification.md` step 18). A native child of the other
 renderer directly in an element is legacy's compile error, raised by the emitter with each
 transform's indentation. Hydratable output (dev or not) is the DOM emitter's, matched by the
 `jsx/dynamic-hydratable` tasks; dev output without hydration is refused, since legacy's dynamic DOM
 transform writes no stateful-property checks there (a compatibility flag the DOM emitter does not
 grow).
 
-Legacy reports the last error it records, and it records some and goes on: its universal
-transform after a root lowered inline failed (laying out the parent, whose own error replaces
-it, with its walk inert), its DOM and universal transforms after a root in a declaration
-failed (bare, under a TypeScript wrapper or inside an initializer; lowering the later bare
-ones), its DOM transform after a class property's root failed (lowering every later property
-root). `RootLowering::recorded` and
-`State::lower_after_error` replay those; elsewhere the first error stops the walk, as there.
+The first compile error in lowering order stops the walk, in every mode. (Legacy records some
+errors and goes on, reporting the last one: in its universal transform after a root lowered
+inline, in its DOM and universal transforms after a root in a declaration, in its DOM
+transform after a class property's root. The rebuild stopped replaying that in
+`simplification.md` step 5.)
 
 ## Passes
 
