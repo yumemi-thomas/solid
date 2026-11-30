@@ -4,8 +4,8 @@
 // const `""` under `<script>`): legacy leaves the first insert's marker undeclared
 // (`_$insert(_el$, …, _el$2)` with no `var _el$2`) and, when a later nested root walks to an
 // element, gives that element the same number (`var _el$3 = _el$6.firstChild`). The rebuild
-// claims no node inside a run of holes: each hole has its own `<!>`, every marker declared
-// (simplification step 8). The children must stay on one line.
+// writes a value that folds to text into the template, as Babel does, and the hole before it
+// takes it as its marker (batch 3, step 3). The children must stay on one line.
 const x = 1;
 // prettier-ignore
 export const v = (props) => (

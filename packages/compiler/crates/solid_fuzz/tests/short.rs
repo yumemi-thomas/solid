@@ -16,18 +16,29 @@ const KNOWN: &[(u64, &str)] = &[];
 /// The same for the comparison with legacy, which also differs on the intended output changes of
 /// `docs/simplification.md`. Goes with legacy.
 const KNOWN_LEGACY: &[(u64, &str)] = &[
+    // Step 5: the first compile error stops the walk.
+    // Step 7: a bare `this` ref is the captured value.
     // Step 8: a hole claims no node inside its run as its marker.
     (340, "5eed-340-claimed-marker.tsx"),
     (1366, "5eed-1366-claimed-marker.tsx"),
-    (1997, "5eed-1997-claimed-marker.tsx"),
     // Step 9: a nested one-part SSR template keeps its ref temp.
     (700, "5eed-700-nested-ref.tsx"),
     (1152, "5eed-1152-nested-ref.tsx"),
     (1218, "5eed-1218-nested-ref.tsx"),
     (1338, "5eed-1338-nested-ref.tsx"),
     (1392, "5eed-1392-nested-ref.tsx"),
+    // Step 10: `hoistProps` never captures the `Array` and `undefined` the builder writes.
+    (43, "5eed-43-hoist-undefined.tsx"),
+    (329, "5eed-329-hoist-array.tsx"),
     // Step 16: an SSR statement root's temps are declared before its statement.
     (706, "5eed-706-ssr-temps.tsx"),
+    // Batch 3, step 2: the printer keeps the parentheses of a comparison operand.
+    // Batch 3, step 3: a value folded through a binding is template text.
+    (1184, "5eed-1184-folded-text.tsx"),
+    (1320, "5eed-1320-folded-text.tsx"),
+    (1372, "5eed-1372-folded-text.tsx"),
+    (1626, "5eed-1626-folded-text.tsx"),
+    (1704, "5eed-1704-folded-text.tsx"),
 ];
 
 #[test]
