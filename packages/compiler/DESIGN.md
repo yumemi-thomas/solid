@@ -618,11 +618,13 @@ component's or a fragment's element), and a spread element in a template is a ho
 neither escaped nor boxed. Its source objects are props sites for `hoistProps`, like a
 component's. Escaping leaves it as it is (a native element), and it has no temps.
 
-The props object builders (`build_component.rs`) mirror `solid_emit_dom`'s rather than share a
-crate with it: a crate below both emitters would turn the DOM's small builders into cross-crate
-calls on its hot path (the workspace builds without LTO). Universal output, the third user,
-writes the DOM's text exactly, so it lives in `solid_emit_dom` and calls them there (see
-**Universal output**).
+The props object's leaf builders (keys, `name: value`, getters, the component ref method and its
+callable test) are one copy in `solid_props`, a crate below both emitters; each is `#[inline]`,
+so the DOM's hot path keeps them inlined without LTO (measured: no change, `simplification.md`
+step 27). Each emitter's `build_component.rs` keeps what differs: the walk over the layout, the
+callee (SSR keeps a tag's reference id), memo wrapping, and SSR's temps and hoisting. Universal
+output, the third user, writes the DOM's text exactly, so it lives in `solid_emit_dom` and calls
+them there (see **Universal output**).
 
 `hoistProps` (on by default; `hoist.rs`) turns each component props object with a getter, inside
 a function in the output, into a module-level constructor whose getters are shared and read what

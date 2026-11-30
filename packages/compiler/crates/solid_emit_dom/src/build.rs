@@ -2032,8 +2032,8 @@ fn spread_statement<'a>(
     spread: &crate::SpreadCall<'_>,
     sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
-    use crate::build_component::{getter, init_property};
     use solid_plan::{SpreadEntry, SpreadForm, SpreadValue};
+    use solid_props::{getter, init_property};
     let mut objects: Vec<Expression<'a>> = Vec::new();
     let mut running = ArenaVec::new_in(ast);
     let mut keys = spread.keys.iter();

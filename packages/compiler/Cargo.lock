@@ -1565,6 +1565,7 @@ dependencies = [
  "solid_html",
  "solid_kernel",
  "solid_plan",
+ "solid_props",
  "solid_semantic",
  "solid_syntax",
 ]
@@ -1584,6 +1585,7 @@ dependencies = [
  "solid_html",
  "solid_kernel",
  "solid_plan",
+ "solid_props",
  "solid_semantic",
  "solid_syntax",
 ]
@@ -1682,6 +1684,16 @@ dependencies = [
  "solid_kernel",
  "solid_semantic",
  "solid_syntax",
+]
+
+[[package]]
+name = "solid_props"
+version = "0.0.0"
+dependencies = [
+ "oxc_allocator 0.160.0",
+ "oxc_ast 0.160.0",
+ "oxc_span 0.160.0",
+ "oxc_str 0.160.0",
 ]
 
 [[package]]

@@ -37,12 +37,12 @@ use crate::attrs::numbered_id;
 use crate::build::{
     Built, Sources, call_named, identifier, named_pattern, parameter, string, var_statement,
 };
-use crate::build_component::{getter, init_property};
 use crate::lower::Lowering;
 use crate::shape;
 use crate::{
     AttrValue, DomOptions, HoleValue, InsertCall, Marker, NodeInsert, NodeLayout, RefCall, Refusal,
 };
+use solid_props::{getter, init_property};
 
 /// The options universal output reads.
 #[derive(Clone, Copy)]
