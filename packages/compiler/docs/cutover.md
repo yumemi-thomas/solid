@@ -246,7 +246,9 @@ All of these disappear when numbering follows source order (`simplification.md` 
 `binding the transform may not see`, which goes when static values follow scope (step 23).
 Batch 5 (C2, C4) removed the order.rs ones and `this as a nested root's own tag`; `JSX in a
 copied expression` is now the plan's (an `<option>`'s value, `selected` or sole text with JSX,
-which the server reads twice). The four plan guards remain (batch 5's optional C5a-d).
+which the server reads twice). `rebuild-21-zero-refusals` removed the four plan guards (C5a-d)
+and `fragment inside a condition branch`; of this table only `JSX in a copied expression` is
+left (`docs/legacy-removal.md`).
 
 | Reason | Where |
 | --- | --- |

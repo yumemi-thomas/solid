@@ -770,7 +770,8 @@ pub(crate) struct RootLowering<'e, 'o, 'n, 't, 'p> {
 
 /// Registers a template, deduplicated on its markup (the first registration keeps its name and
 /// location). Two registrations of the same markup with different flags would make the flag
-/// depend on which root is laid out first: refused (batch 5, none known).
+/// depend on which root is laid out first: an internal error (batch 5; the flag follows from the
+/// markup, since a replaced element's markup leaves out the children that decide it).
 pub(crate) fn register(
     templates: &mut Vec<Template>,
     names: &mut Names<'_>,
@@ -780,7 +781,7 @@ pub(crate) fn register(
 ) -> Result<String, Refusal> {
     if let Some(existing) = templates.iter().find(|t| t.html == template.html) {
         if existing.flag != flag {
-            return Err(Unsupported::new(span, "template flag conflict").into());
+            return Err(Unsupported::internal(span, "template flag conflict").into());
         }
         return Ok(existing.name.clone());
     }

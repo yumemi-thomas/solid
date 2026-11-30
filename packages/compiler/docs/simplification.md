@@ -420,7 +420,7 @@ Babel drops a compile error, and kept the assignment of a ref target holding JSX
 source order (`Plans::order`), captures decided by the plan (`Plans::captures`); `traverse`,
 order.rs, both shape.rs, `universal::shape` and the walk-order flags are deleted. Class D's
 order.rs refusals went; the four plan guards (declaration pattern, class property key, class
-property arrow parameters, class inside a root) remain, for C5a-d.
+property arrow parameters, class inside a root) went on `rebuild-21-zero-refusals` (C5a-d).
 
 - **Where.** `solid_plan::traverse` and its state (`crates/solid_plan/src/order.rs`, 1,725 lines),
   with the `Lower` and `Inline` traits (`:179, 201`). Each emitter's description of its output:

@@ -694,7 +694,8 @@ writes, a bound select's and an option's value), the elements after a bound hand
 ref Babel drops on a component, the children a textarea's default value or a DOM `<noscript>`
 replaces, and a folded value's expression; the innermost decision around a node holds. The
 splicers check both directions: a root in the output with no layout, or a root laid out and never
-spliced, refuses the module, so a mistake there can never print raw JSX or an unused template.
+spliced, is the internal compile error, so a mistake there can never print raw JSX or an unused
+template.
 
 Neither the layout nor the splicers find a node by its span (as built, TSRX slice S1): a generated
 node may carry an empty one. The JSX classification pass records where each subtree that holds
@@ -781,7 +782,8 @@ helper, `PlanOptions::memo_wrapper`; a child holding JSX,
 left raw for the deferred walk, is its source with tags when static, the `memo` call when dynamic).
 A fragment deeper in a branch, under a condition, a logical expression, an array or a sequence,
 is its value read with no marker (its one child's marker included), beside the branch's tagless
-reads and any element in it; under anything else it is refused (batch 5). Without a memo helper,
+reads and any element in it; under anything else (an object, a template literal, a member) it is a
+value of its own, as reactive as an element's call, as in a test. Without a memo helper,
 a dynamic fragment child holding JSX is a thunk, and a zero-argument call's callee is read as it
 is. A `children` attribute is never a universal prop: without a spread the last one, and with
 one the last static one before the first spread, is the element's only child when it has no JSX

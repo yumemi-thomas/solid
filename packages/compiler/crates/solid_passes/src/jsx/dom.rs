@@ -66,16 +66,16 @@ pub(super) fn splice<'a>(
     };
     splicer.visit_program(&mut module.program);
     // A root the output drops is never laid out, and every root in it is: anything else is a
-    // mistake in what the layout drops, refused rather than printed.
+    // mistake in what the layout drops, an internal error rather than printed.
     if let Some(span) = splicer.unlaid {
-        cx.unsupported = Some(Unsupported::new(
+        cx.unsupported = Some(Unsupported::internal(
             span,
             "a root in the output with no layout",
         ));
         return;
     }
     if splicer.spliced != layout.roots.len() {
-        cx.unsupported = Some(Unsupported::new(
+        cx.unsupported = Some(Unsupported::internal(
             Span::default(),
             "a root laid out and not in the output",
         ));
