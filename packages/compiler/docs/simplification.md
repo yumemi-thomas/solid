@@ -67,8 +67,8 @@ suites, and the step says so.
 
 ### 1. TSRX without a source map: every span zeroed (issue 10)
 
-- **Where.** The refusal is at `crates/solid_compile/src/lib.rs:376-390`, after
-  `solid_syntax::tsrx::check` (`crates/solid_syntax/src/tsrx.rs:39-45`). Legacy's clearing is
+- **Where.** The refusal is at `crates/solid_compile/src/lib.rs:376-390`, made before the
+  frontend runs (the cutover removed the frontend check that ran first). Legacy's clearing is
   `solid_tsrx::spans::clear_generated_spans(program, false)`, which runs `AllSpanClearer`
   (`crates/solid_tsrx/src/spans.rs:15-31`; called at `solid_legacy/src/compiler.rs:363-366`).
 - **Legacy.** Without `sourceMap`, it sets every span of the lowered TSRX tree to 0.
@@ -77,7 +77,7 @@ suites, and the step says so.
   positions become `1:1`.
 - **Clean.** Clear only the empty, generated spans in both modes, which is what the source-map
   branch already does and what the rebuild's tree always has (`crates/solid_syntax/src/tsrx.rs:56`).
-  Delete the refusal, the `check` call made only for it, and `AllSpanClearer`.
+  Delete the refusal and `AllSpanClearer`.
 - **Output change.** TSRX `transform` without `sourceMap` gives the same code as with it, minus
   the map. It moves the solid-diff snapshot's TSRX inputs in the non-map JSX tasks: 77 TSRX
   inputs, minus the 19 frontend errors, which do not move. It moves no corpus ledger cell, and it
@@ -451,8 +451,7 @@ suites, and the step says so.
 - **Where.** `solid_tsrx::lower::frontend` runs the engine (`crates/solid_tsrx/src/lower.rs:46`,
   `parse_tape`: `tsrx_syntax` scan and projection, then a parse with the engine's own oxc 0.140),
   then `LeafProgram::parse` scans and projects again and parses the scaffold with oxc 0.160
-  (`crates/solid_tsrx/src/leaf.rs:30-58`). Until step 1, a TSRX module without a source map also
-  runs the engine twice: in the rebuild's `check`, then in legacy.
+  (`crates/solid_tsrx/src/leaf.rs:30-58`).
 - **Legacy.** The same lowering, which the rebuild shares with legacy (`legacy-tsrx-inventory.md`
   §2.4: one projection and one reparse "relative to the engine's internal oxc 0.140 parse").
 - **Clean.** One scan, one projection and one parse: the engine accepts the overlay and projection

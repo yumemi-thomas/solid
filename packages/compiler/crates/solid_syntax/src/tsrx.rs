@@ -36,14 +36,6 @@ fn error(error: FrontendError) -> Diagnostic {
     Diagnostic::error(code, Span::default(), error.message)
 }
 
-/// Runs the TSRX engine and lowers its tape to the semantic IR, as legacy's frontend does
-/// before anything else: the error legacy reports, if either rejects the module.
-pub fn check(source: &str, filename: Option<&str>) -> Result<(), Diagnostic> {
-    let tape = solid_tsrx::parse_tape(source, filename.unwrap_or("input.tsrx")).map_err(error)?;
-    solid_tsrx::lower_semantic(source, &tape).map_err(error)?;
-    Ok(())
-}
-
 /// Lowers a TSRX module to the tree legacy compiles with source maps on, and its scoped styles:
 /// the engine runs once, the scaffold is parsed once.
 pub fn lower<'a>(

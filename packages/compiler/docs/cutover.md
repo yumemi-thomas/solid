@@ -216,7 +216,7 @@ outside the package).
 
 | Reason | Where | Guards |
 | --- | --- | --- |
-| `TSRX without a source map` | `crates/solid_compile/src/lib.rs:385-390` | **issue 10**. Without a source map, legacy clears every span (`solid_legacy/src/compiler.rs:363-366`), which drops `/*@static*/` markers and comments and puts dev `loc` and error positions at `1:1`. The rebuild runs the frontend check first, so frontend errors are still reported (`solid_syntax/src/tsrx.rs:41-45`) |
+| `TSRX without a source map` | `crates/solid_compile/src/lib.rs:385-390` | **issue 10**. Without a source map, legacy clears every span (`solid_legacy/src/compiler.rs:363-366`), which drops `/*@static*/` markers and comments and puts dev `loc` and error positions at `1:1`. Refused before the frontend runs; legacy reports the frontend's errors (the check that ran first was removed at the cutover, see Done) |
 | `TSRX built-in shadowed at offset 0` | `crates/solid_compile/src/lib.rs:393-398`; `solid_syntax/src/tsrx.rs:69-114` | **issue 09**. Legacy keys shadowing by span start, and every generated tag sits at 0, so one shadowed tag shadows them all: a bare `For`/`Switch` that is never imported, which throws a ReferenceError |
 | `SSR hoisted props of components sharing a span start` | `crates/solid_passes/src/jsx/ssr.rs:143-150` (c54037103) | the same root cause as 09: legacy finds props sites by span start, and generated TSRX components share offset 0, so their temps and captures mix |
 
