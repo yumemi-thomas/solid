@@ -293,8 +293,34 @@ impl<'a, 'n> Sources<'a, 'n> {
         (Vec::new(), expression)
     }
 
+    /// A bound handler's handler and data, the roots in them lowered (the elements after them are
+    /// dropped, and the roots in those never laid out).
+    pub(crate) fn take_bound(
+        &mut self,
+        value: ExprRef,
+    ) -> (Expression<'a>, Option<Expression<'a>>) {
+        let (mut handler, mut data) = array_parts(self.remove(value));
+        self.splice(&mut handler);
+        if let Some(data) = &mut data {
+            self.splice(data);
+        }
+        (handler, data)
+    }
+
+    /// The span of an expression a folded value replaces, its roots never lowered.
+    pub(crate) fn span_of(&mut self, value: ExprRef) -> Span {
+        oxc_span::GetSpan::span(&self.remove_raw(value))
+    }
+
+    /// Whether `value` is a root lowered to an arrow called in place.
+    pub(crate) fn lowered_call(&self, value: ExprRef) -> bool {
+        self.roots
+            .get(&solid_plan::RootKey::Jsx(value.0))
+            .is_some_and(crate::universal::lowered_call)
+    }
+
     /// The expression a generated function returns: a root returned this way is lowered with
-    /// its setup in the function's body (`shape.rs` reports the same).
+    /// its setup in the function's body.
     pub(crate) fn take_returned(&mut self, value: ExprRef) -> (Vec<Statement<'a>>, Expression<'a>) {
         let expression = self.remove(value);
         self.returned(expression)
@@ -569,7 +595,7 @@ fn build_template<'a>(
                 );
                 Statement::new_expression_statement(span, assignment, ast)
             }
-            Operation::Insert(insert) => insert_statement(ast, insert, memo, "", sources),
+            Operation::Insert(insert) => insert_statement(ast, insert, false, memo, "", sources),
             Operation::InsertNode(insert) => node_insert_statement(ast, insert, memo, "", sources),
             Operation::Write(write) => {
                 let value = attr_value(ast, write.span, &write.value, sources);
@@ -739,16 +765,23 @@ pub(crate) fn node_insert_statement<'a>(
 }
 
 /// `_$insert(parent, value, marker)` for a hole (`suffix` as [`node_insert_statement`] takes
-/// it).
+/// it); `lowered`: a thunk hole's value is a root lowered to an arrow called in place, handed on
+/// as that arrow ([`Shape::LoweredCallee`]).
 pub(crate) fn insert_statement<'a>(
     ast: &AstBuilder<'a>,
     insert: &InsertCall,
+    lowered: bool,
     memo: Option<&str>,
     suffix: &str,
     sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
     let span = insert.span;
-    let value = match (insert.value, &insert.shape) {
+    let shape = if lowered {
+        &Shape::LoweredCallee
+    } else {
+        &insert.shape
+    };
+    let value = match (insert.value, shape) {
         (HoleValue::Source(value), Shape::Thunk) => {
             let (setup, value) = sources.take_returned(value);
             thunk_with(ast, insert.value_span, setup, value)
@@ -756,7 +789,7 @@ pub(crate) fn insert_statement<'a>(
         (
             HoleValue::Source(value),
             Shape::Raw | Shape::Callee | Shape::LoweredCallee | Shape::Condition { .. },
-        ) => hole_value(ast, insert, sources.take(value), memo),
+        ) => hole_value(ast, insert, shape, sources.take(value), memo),
         (HoleValue::Show(ternary), Shape::Thunk) => thunk(
             ast,
             insert.value_span,
@@ -767,7 +800,7 @@ pub(crate) fn insert_statement<'a>(
             Shape::Raw | Shape::Callee | Shape::LoweredCallee | Shape::Condition { .. },
         ) => {
             let value = show_ternary(ast, ternary, memo, sources);
-            hole_value(ast, insert, value, memo)
+            hole_value(ast, insert, shape, value, memo)
         }
     };
     let value = match insert.scope {
@@ -824,11 +857,12 @@ fn string_property<'a>(
 fn hole_value<'a>(
     ast: &AstBuilder<'a>,
     insert: &InsertCall,
+    shape: &Shape,
     value: Expression<'a>,
     memo: Option<&str>,
 ) -> Expression<'a> {
     let span = insert.value_span;
-    match &insert.shape {
+    match shape {
         Shape::Raw => value,
         Shape::Thunk => unreachable!("taken as returned"),
         Shape::Callee | Shape::LoweredCallee => {
@@ -1245,8 +1279,8 @@ pub(crate) fn attr_value<'a>(
         AttrValue::Text(text) => string(ast, span, text),
         AttrValue::True => Expression::new_boolean_literal(span, true, ast),
         AttrValue::Folded(value, source) => {
-            // A folded value replaces its expression, keeping its span.
-            let span = oxc_span::GetSpan::span(&take(sources, *source));
+            // A folded value replaces its expression (and the roots in it), keeping its span.
+            let span = sources.span_of(*source);
             folded(ast, span, value)
         }
         AttrValue::Object {
@@ -1592,7 +1626,16 @@ fn event_statements<'a>(
     sources: &mut Sources<'a, '_>,
 ) -> Vec<Statement<'a>> {
     let span = event.span;
-    let handler = take(sources, event.value);
+    let bound = matches!(
+        event.form,
+        EventForm::DelegatedBound { .. } | EventForm::ListenerBound { .. }
+    );
+    let (handler, data_value) = if bound {
+        let (handler, data) = sources.take_bound(event.value);
+        (handler, data)
+    } else {
+        (take(sources, event.value), None)
+    };
     let element = || identifier(ast, span, &event.element);
     let statement = |expression| Statement::new_expression_statement(span, expression, ast);
     let delegated = |property: String, value| {
@@ -1621,7 +1664,7 @@ fn event_statements<'a>(
     };
     match &event.form {
         EventForm::DelegatedBound { strict: wrap, data } => {
-            let (bound, data_value) = array_parts(handler);
+            let bound = handler;
             let mut statements = vec![delegated(
                 format!("_$${}", event.event),
                 strict(ast, span, bound, *wrap),
@@ -1639,7 +1682,7 @@ fn event_statements<'a>(
             vec![helper(strict(ast, span, handler, *wrap), true)]
         }
         EventForm::ListenerBound { data, strict: wrap } => {
-            let (bound, data_value) = array_parts(handler);
+            let bound = handler;
             let value = match (data, data_value) {
                 (true, Some(data_value)) => {
                     // `e => handler(data, e)`, the data read at dispatch.

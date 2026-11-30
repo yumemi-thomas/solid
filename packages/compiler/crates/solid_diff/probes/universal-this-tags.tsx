@@ -1,5 +1,6 @@
-// A nested root's own `this` tag: captured when the universal transform lowers the root inline
-// (a static value or a hole), kept in a deferred position; `this` in class properties.
+// A nested root's own `this` tag stays as written, as in the DOM (legacy captured it when its
+// universal transform lowered the root inline: a static value or a hole); `this` in class
+// properties.
 import { store } from "./s";
 
 export class Tags {

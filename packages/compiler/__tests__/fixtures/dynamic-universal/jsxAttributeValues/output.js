@@ -17,72 +17,72 @@ const staticValue = _el$;
 var _el$3 = _$createElement("div");
 _$insertNode(_el$3, _$createTextNode("after"));
 _$effect(() => (() => {
-	var _el$12 = _$createElement("span");
-	_$insert(_el$12, () => {
+	var _el$4 = _$createElement("span");
+	_$insert(_el$4, () => {
 		return state.value;
 	});
-	return _el$12;
+	return _el$4;
 })(), (_v$, _$p) => {
 	_$setProp(_el$3, "data", _v$, _$p);
 });
 const dynamicValue = _el$3;
-var _el$4 = _$createElement("div");
-_$effect((() => state.compute()), (_v$, _$p) => {
-	_$setProp(_el$4, "data", _v$, _$p);
-});
-const iifeValue = _el$4;
 var _el$5 = _$createElement("div");
+_$effect((() => state.compute()), (_v$, _$p) => {
+	_$setProp(_el$5, "data", _v$, _$p);
+});
+const iifeValue = _el$5;
+var _el$6 = _$createElement("div");
 _$effect(() => {
 	return {
 		e: (() => {
-			var _el$13 = _$createElement("span");
-			_$insert(_el$13, () => {
+			var _el$7 = _$createElement("span");
+			_$insert(_el$7, () => {
 				return state.first;
 			});
-			return _el$13;
+			return _el$7;
 		})(),
 		t: (() => {
-			var _el$14 = _$createElement("label");
-			_$insert(_el$14, () => {
+			var _el$8 = _$createElement("label");
+			_$insert(_el$8, () => {
 				return state.second;
 			});
-			return _el$14;
+			return _el$8;
 		})()
 	};
 }, ({ e, t }, _p$) => {
-	e !== _p$?.e && _$setProp(_el$5, "first", e, _p$?.e);
-	t !== _p$?.t && _$setProp(_el$5, "second", t, _p$?.t);
+	e !== _p$?.e && _$setProp(_el$6, "first", e, _p$?.e);
+	t !== _p$?.t && _$setProp(_el$6, "second", t, _p$?.t);
 });
-const multiValues = _el$5;
-var _el$6 = _$createElement("button", { onClick: () => mount((() => {
-	var _el$7 = _$createElement("div");
-	_$insertNode(_el$7, _$createTextNode("content"));
-	return _el$7;
+const multiValues = _el$6;
+var _el$9 = _$createElement("button", { onClick: () => mount((() => {
+	var _el$10 = _$createElement("div");
+	_$insertNode(_el$10, _$createTextNode("content"));
+	return _el$10;
 })()) });
-_$insertNode(_el$6, _$createTextNode("go"));
-const handlerValue = _el$6;
-var _el$8 = _$createElement("div");
+_$insertNode(_el$9, _$createTextNode("go"));
+const handlerValue = _el$9;
+var _el$11 = _$createElement("div");
 _$ref(() => {
 	return (el) => el.appendChild((() => {
-		var _el$9 = _$createElement("span");
-		_$insertNode(_el$9, _$createTextNode("own"));
-		return _el$9;
+		var _el$12 = _$createElement("span");
+		_$insertNode(_el$12, _$createTextNode("own"));
+		return _el$12;
 	})());
-}, _el$8);
-const refValue = _el$8;
-var _el$10 = _$createElement("div");
-_$spread(_el$10, [props, { get data() {
-	var _el$15 = _$createElement("span");
-	_$insert(_el$15, () => {
+}, _el$11);
+const refValue = _el$11;
+var _el$13 = _$createElement("div");
+_$spread(_el$13, [props, { get data() {
+	var _el$14 = _$createElement("span");
+	_$insert(_el$14, () => {
 		return state.value;
 	});
-	return _el$15;
+	return _el$14;
 } }], false);
-const spreadValue = _el$10;
-var _el$11 = _$createElement("div");
-_$insert(_el$11, _$createComponent(Comp, { get fallback() {
+const spreadValue = _el$13;
+var _el$15 = _$createElement("div");
+_$insert(_el$15, _$createComponent(Comp, { get fallback() {
 	var _el$16 = _$createElement("h1");
 	_$insertNode(_el$16, _$createTextNode("fallback"));
 	return _el$16;
 } }));
-const propValue = _el$11;
+const propValue = _el$15;

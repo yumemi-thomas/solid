@@ -16,7 +16,7 @@ use solid_emit_dom::{
     build_prelude, const_this, iife, return_body,
 };
 use solid_kernel::{Imports, Names};
-use solid_plan::{CapturePlacement, Plans, RootKey, RootSite};
+use solid_plan::{CapturePlacement, Plans, RootKey, RootSite, Unsupported};
 use solid_syntax::Module;
 
 use crate::PassCx;
@@ -39,14 +39,7 @@ pub(super) fn splice<'a>(
     let mut imports = Imports::default();
     let source = module.source();
     let extents = cx.facts.jsx().extents();
-    let layout = match emitter.layout(
-        &module.program,
-        plans,
-        extents,
-        &mut names,
-        &mut imports,
-        source,
-    ) {
+    let layout = match emitter.layout(plans, extents, &mut names, &mut imports, source) {
         Ok(layout) => layout,
         Err(Refusal::Unsupported(unsupported)) => {
             cx.unsupported = Some(unsupported);
@@ -67,16 +60,27 @@ pub(super) fn splice<'a>(
         layout: &layout,
         memo: memo.as_deref(),
         spliced: 0,
+        unlaid: None,
         captures: Captures::of(&layout),
         universal: emitter.is_universal(),
     };
     splicer.visit_program(&mut module.program);
-    // A root the output drops is never laid out.
-    debug_assert_eq!(
-        splicer.spliced,
-        layout.roots.len(),
-        "every root laid out is spliced"
-    );
+    // A root the output drops is never laid out, and every root in it is: anything else is a
+    // mistake in what the layout drops, refused rather than printed.
+    if let Some(span) = splicer.unlaid {
+        cx.unsupported = Some(Unsupported::new(
+            span,
+            "a root in the output with no layout",
+        ));
+        return;
+    }
+    if splicer.spliced != layout.roots.len() {
+        cx.unsupported = Some(Unsupported::new(
+            Span::default(),
+            "a root laid out and not in the output",
+        ));
+        return;
+    }
 
     if let Some(statement) = build_delegate_events(&cx.ast, &layout) {
         module.program.body.push(statement);
@@ -142,6 +146,8 @@ struct Splicer<'a, 'f> {
     layout: &'f Layout<'f>,
     memo: Option<&'f str>,
     spliced: usize,
+    /// A root met in the output with no layout.
+    unlaid: Option<Span>,
     captures: Captures<'f>,
     /// Universal output: a class property's value is lowered as any expression (the DOM's walk
     /// lowers a root there in place spanned like the property, and an arrow's root body into
@@ -160,7 +166,11 @@ impl<'a> Splicer<'a, '_> {
         };
         let key = RootKey::Jsx(node);
         let (ast, memo, layout) = (self.ast, self.memo, self.layout);
-        let node = layout.roots.get(&key)?;
+        let Some(node) = layout.roots.get(&key) else {
+            // Every root in the output is laid out.
+            self.unlaid.get_or_insert(expression.span());
+            return None;
+        };
         let root = self.plans.root(key);
         let site = root.site;
         let mut nested = Vec::new();

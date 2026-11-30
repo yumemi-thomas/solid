@@ -1,13 +1,13 @@
-@@ -24,7 +24,7 @@
+@@ -12,7 +12,7 @@
    href: "/"
  };
- var _g14$ = k => {
+ var _g2$ = k => {
 -  return k === "disabled" || k === "readonly" || k === "title" || k === "style";
 +  return k === "disabled" || k === "readonly" || k === "title" || k === "style" || k === "class";
  };
- var _g15$ = k => {
+ var _g3$ = k => {
    return k === "style";
-@@ -37,17 +37,15 @@
+@@ -25,17 +25,15 @@
  const template = _$ssrElement__r_server("div", [{
    id: "main"
  }, results], _$ssrElement__r_server("h1", [{
@@ -18,7 +18,7 @@
 -    }]) || ""}`;
 -  }
 +  class: "base"
- }, results], (_g1$ = link, _$ssr__r_server(_g4$, _$ssrAttribute__r_server("readonly", _$escape__r_server(value, true)), _$ssrLinkClaim__r_server(_g13$))), false, _g14$, () => {
+ }, results], (_g4$ = link, _$ssr__r_server(["<a href=\"/\"", "", ">Welcome</a>"], _$ssrAttribute__r_server("readonly", _$escape__r_server(value, true)), _$ssrLinkClaim__r_server(_g1$))), false, _g2$, () => {
    return " disabled readonly" + _$ssrElementAttribute__r_server("title", welcoming()) + _$ssrElementAttribute__r_server("style", {
      "background-color": color(),
      "margin-right": "40px"
@@ -27,6 +27,6 @@
 +    dynamic: dynamic(),
 +    selected: selected
 +  }]);
- }), false, _g15$, () => {
+ }), false, _g3$, () => {
    return _$ssrElementAttribute__r_server("style", {
      color: color

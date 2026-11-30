@@ -6,6 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// numbering). A candidate the module already spells, or one handed out before (under any
 /// base), is skipped and still consumes its number. Each base counts on its own and never
 /// resets, so names follow the order they are asked for.
+#[derive(Clone)]
 pub struct Names<'t> {
     taken: &'t dyn Fn(&str) -> bool,
     counters: FxHashMap<String, u32>,
@@ -52,7 +53,7 @@ pub struct Import {
 /// Helper imports requested while emitting, each once. They print in ascending `rank` (the
 /// order an output mode fixes for its helpers), then in the order they were requested at that
 /// rank: an import requested again at a lower rank moves there, as if requested only then.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Imports {
     entries: Vec<(u32, Import)>,
 }

@@ -8,8 +8,8 @@ import { createComponent as _$createComponent } from "r-dom";
 import { mergeProps as _$mergeProps } from "r-dom";
 import { effect as _$effect } from "r-dom";
 import { setAttribute as _$setAttribute } from "r-dom";
-var _tmpl$ = /* @__PURE__ */ _$template(`<h1>Welcome`);
-var _tmpl$2 = /* @__PURE__ */ _$template(`<label>Sign in`);
+var _tmpl$ = /* @__PURE__ */ _$template(`<label>Sign in`);
+var _tmpl$2 = /* @__PURE__ */ _$template(`<h1>Welcome`);
 var _tmpl$3 = /* @__PURE__ */ _$template(`<div><!$><!/><span>`);
 var _tmpl$4 = /* @__PURE__ */ _$template(`<span>total`);
 var _tmpl$5 = /* @__PURE__ */ _$template(`<span>`);
@@ -26,7 +26,7 @@ const [state] = createStore({ user: { profile: { name: "" } } });
 const Root = () => _$memo(() => {
 	return _$memo(() => {
 		return !!user();
-	})() ? _$getNextElement(_tmpl$) : _$getNextElement(_tmpl$2);
+	})() ? _$getNextElement(_tmpl$2) : _$getNextElement(_tmpl$);
 });
 const InElement = (props) => (() => {
 	var _el$3 = _$getNextElement(_tmpl$3);

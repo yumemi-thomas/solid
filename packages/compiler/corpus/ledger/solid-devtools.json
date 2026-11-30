@@ -39,13 +39,13 @@
   "packages/debugger/src/inspector/inspector.test.tsx": "02753a58b8 6d6d765c45 ef57b361bb b4bd7ca9eb 91fcc885c5 cdeffb6804 28c3451fb2 a29c849acb a29c849acb - - ef57b361bb/d742356dad 91fcc885c5/72c29b17cf | ~~~~~~~",
   "packages/debugger/src/locator/element-overlay.tsx": "bd0621e2a7 fb9010dc19 32f81df682 e41d9521ed 3d7dd2371b 283d4bd878 2085cd768b ea02dde2c6 ea02dde2c6 - - 32f81df682/5218998678 3d7dd2371b/344b094022 | DDDDDDD",
   "packages/debugger/src/structure/walker.test.tsx": "d8e5491483 d10261050a ef49a0c222 3c2f207af7 e8a2293a90 9f84658797 8309cea5df fbf30d76c4 fbf30d76c4 - - ef49a0c222/b3da85e8b2 e8a2293a90/2cb3802cdc | DDDDDDD",
-  "packages/frontend/src/App.tsx": "E:1968e287f8 E:1968e287f8 E:1968e287f8 E:1968e287f8 E:1968e287f8 4b3f9fda97 E:1968e287f8 a1754cbfed 5c8c040413 - - E:df3375665a E:1968e287f8 | EEEEE~E",
-  "packages/frontend/src/SidePanel.tsx": "5a6576da94 ff4efd7e7f 9c5fccd9b0 d341f37351 5bd61f82c0 abceccad84 f809ce1502 921973fdf9 1d5ce417b3 - - e3ee003df3/f147ab00d4 5bd61f82c0/2e432e9324 | ~~~~~~~",
+  "packages/frontend/src/App.tsx": "E:1968e287f8 E:1968e287f8 E:1968e287f8 E:1968e287f8 E:1968e287f8 0a5069974f E:1968e287f8 a1754cbfed 5c8c040413 - - E:df3375665a E:1968e287f8 | EEEEE~E",
+  "packages/frontend/src/SidePanel.tsx": "5a6576da94 ff4efd7e7f 9c5fccd9b0 d341f37351 5bd61f82c0 9361fbfa64 f809ce1502 921973fdf9 1d5ce417b3 - - e3ee003df3/f147ab00d4 5bd61f82c0/2e432e9324 | ~~~~~~~",
   "packages/frontend/src/controller.tsx": "e134a080f4 3d6054cb24 61c2dd8b2c 925de4a3e3 c9fb71461e c7e592ff6e e84a6a0268 d35d168d64 aaa29bdd99 - - 282b7329b8/11f1ef6554 c9fb71461e/615b8f50d2 | ~~~~~~~",
   "packages/frontend/src/dgraph.tsx": "5c886031ea d9a9c40c3a e6d9df4c7f 0157f5444d 73d5f13c6b 8ed5081d12 7a29f3c4d3 753d3ac356 52e5b1e527 - - f2197a72d9/de873e23a0 73d5f13c6b/47ef0e4a61 | ~~~~~~~",
   "packages/frontend/src/index.tsx": "20d3e7be1d 20d3e7be1d 20d3e7be1d 20d3e7be1d 20d3e7be1d 20d3e7be1d 20d3e7be1d fef3b792a3 fef3b792a3 - - 20d3e7be1d/b5fae2c161 20d3e7be1d/33693513d7 | ~~~~~~~",
-  "packages/frontend/src/inspector.tsx": "ae4e660f92 6a5d7460a7 eb6c7d7bb4 d9591b1394 69b2aefd6f 834a91577c 3c7921658a b56d8e00ce d04bfc430a - - 7594a20ab6/ed0a9582fd 69b2aefd6f/35f3ba6c96 | DDD~~DD",
-  "packages/frontend/src/structure.tsx": "41069ac72b ddfd8ed785 47ca323d1c 384212e128 bdbf824954 7628ebb11d 27b67c542b 26b94779e7 585910b277 - - e7b36a137e/e5903d0abb bdbf824954/aa676f6366 | DDDDD~D",
+  "packages/frontend/src/inspector.tsx": "ae4e660f92 6a5d7460a7 eb6c7d7bb4 d9591b1394 69b2aefd6f 094a13b116 3c7921658a b56d8e00ce d04bfc430a - - 7594a20ab6/ed0a9582fd 69b2aefd6f/35f3ba6c96 | DDD~~DD",
+  "packages/frontend/src/structure.tsx": "41069ac72b ddfd8ed785 47ca323d1c 384212e128 bdbf824954 cb128e965e 27b67c542b 26b94779e7 585910b277 - - e7b36a137e/e5903d0abb bdbf824954/aa676f6366 | DDDDD~D",
   "packages/frontend/src/ui/badge.tsx": "84926ae018 484923fe9d acf8e5f7b6 42747f7947 2d5804d0ad 9d86091d8b 84926ae018 7b51a5ce1e 2b51cefc21 - - 0b96d3d568/7e047fb1df 2d5804d0ad/271301b95e | ~~~~~~~",
   "packages/frontend/src/ui/error-overlay.tsx": "7fc2b141de be80609996 2979526c90 131dcd60f5 eed9e37403 5cb5934d26 94529bac4b 4dadd58b33 7a8b7712bb - - 9ce9212cad/65fe1962e2 eed9e37403/f19205d145 | ~~~~~~~",
   "packages/frontend/src/ui/highlight.tsx": "d0d9011400 1d4bd4b668 c346c21067 43c47484c7 aebf7007ec 29aeeea515 cd5282291b c9f3fe85eb da42bfc1bd - - dbb9aed6c6/b0b1f22e00 aebf7007ec/98b8ef7728 | ~~~~~~~",
@@ -58,6 +58,6 @@
   "packages/frontend/src/ui/styles.tsx": "10bcc57084 8044eca5ff 8044eca5ff 1d74bd32c1 ef50af7778 b432f58484 10bcc57084 b74b231fd5 718e9f0178 - - 68f229a56c/24f48e1af5 ef50af7778/7d11b25437 | ~~~~~~~",
   "packages/frontend/src/ui/toggle-button.tsx": "493dc59219 c2e4ee2e86 5c648cf9b2 21dc517863 d7e80d4ce8 b49054ef05 6995f3c3f2 994856a060 0d23177083 - - 386bc7ab9b/c9dee698d0 d7e80d4ce8/c7394f7adf | ~~~~~~~",
   "packages/frontend/src/ui/toggle-tabs.tsx": "95d9993350 1e19b13f86 dc8fe03232 f71c7bf693 2ffddac3b7 a30dd3d19e ba228451b9 303ebb4bec f4443176d6 - - 2d7e9ba13b/01bf70df29 2ffddac3b7/122e910f22 | ~~~~~~~",
-  "packages/overlay/src/index.tsx": "E:3f63367349 E:3f63367349 E:3f63367349 E:3f63367349 E:3f63367349 b0f212168a E:3f63367349 e0e71b5507 3ee57d34f4 - - E:ce9389a6ae E:3f63367349 | EEEEEDE"
+  "packages/overlay/src/index.tsx": "E:3f63367349 E:3f63367349 E:3f63367349 E:3f63367349 E:3f63367349 58046973c2 E:3f63367349 e0e71b5507 3ee57d34f4 - - E:ce9389a6ae E:3f63367349 | EEEEEDE"
  }
 }

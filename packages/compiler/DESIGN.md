@@ -349,11 +349,13 @@ shape of a split object holds no root.
 with a non-arrow function between it and its parent, replaces every `this` its function owns
 (in expressions and nested tags, its own tag aside): `Plans::this_sites` maps each such
 `this` to that root, and the roots that replace any are `Plans::this_capturers`. Where
-`_self$` is named and placed is the traversal's (`solid_plan::traverse` replays the function
-parents, class methods included, and the pending capture): the emitter allocates the name when
-a capturing root is lowered, before the root's own names, and `EmitOrder::captures` says where
-each `const _self$ = this;` goes (a function's top, before a class method's statement, around a
-root's value, or in a class field arrow). The builder writes each captured `this` as its name
+`_self$` is grouped and placed is the plan's (`Plans::captures`, `solid_plan/src/capture.rs`): in
+source order, the capturing roots met after the first join its capture until the walk leaves the
+source function or arrow it was made in (its top), the class method statement (before it), a root
+with no function around it (a wrap around the value) or a class property arrow whose expression
+body is the root (in the arrow's body in the DOM, at the arrow's top in SSR and universal output);
+a non-arrow function starts its own captures. The emitter allocates the name just before the names
+of the first root laid out that writes it (`solid_plan::lay_out`). The builder writes each captured `this` as its name
 as expressions are moved, and the `jsx` pass places the statements. Refused: a bare `this` as a
 ref or handler value (legacy reads the `_self$` it wrote there as a binding).
 
@@ -371,7 +373,7 @@ each emitter decides from the slots, after its own special case: the DOM moves a
 default into the content (a string as the JSX text Babel makes of it, escaped then trimmed; a
 folded string or number as a static expression's text), the server any default but `null`; the
 element's children (and a `children` attribute the DOM would promote) are dropped, the roots in
-them never lowered (the traversal's dropped roots). Refused in the DOM: a bare or boolean default
+them never laid out (dropped roots: **Order**). Refused in the DOM: a bare or boolean default
 (a `{true}` child is a hole), which the DOM pipeline refuses before analysis from the plan's
 syntactic precheck (`Prechecked::boolean_textarea`; `solid_emit_dom::precheck`).
 
@@ -418,25 +420,17 @@ and children thunk) come with them.
 ## Emitters
 
 ```rust
-/// `solid_plan::order`: what an emitter tells the traversal about each root it lays out.
-pub trait Lower {
-    type Error: From<Unsupported>;
-    /// Lays out `key` now (allocating its names), its setup going where `placement` says
-    /// (in place, hoisted before its statement, or a class property arrow's body), and
-    /// describes its output as a `Shape`: where the root's source expressions end up, inside
-    /// which generated functions and statements. `inline` re-enters the traversal for one of
-    /// the root's expressions while it is laid out (universal output lowers some nested roots
-    /// in the middle of their parent).
-    fn lower(&mut self, key: RootKey, placement: Placement, shape: bool,
-             inline: &mut dyn Inline<Self>) -> Result<Shape, Self::Error>;
+/// `solid_plan::layout`: what an emitter's module-wide layout state answers.
+pub trait LayOut {
+    type Error;
+    /// Whether `jsx` lies in an expression a laid-out root's output drops.
+    fn dropped(&self, jsx: NodeId) -> bool;
+    fn capture_name(&mut self) -> String;
+    /// Lays `key` out now, allocating its names.
+    fn lay_out(&mut self, key: RootKey) -> Result<(), Self::Error>;
 }
-pub trait Inline<L: Lower + ?Sized> {
-    fn walk(&mut self, lower: &mut L, expression: ExprRef, steps: &[Step]) -> Result<(), L::Error>;
-}
-pub struct Shape { pub setup: Vec<Stmt>, pub value: Out }
-pub enum Out { Source(ExprRef, Vec<Step>), Clone(ExprRef, Vec<Step>), Function(Body), Seq(Vec<Out>) }
-
-pub fn traverse<L: Lower>(program: &Program, plans: &Plans, lower: &mut L) -> Result<EmitOrder, L::Error>;
+/// Every root in `Plans::order` but the dropped ones, each capture named before its first root.
+pub fn lay_out<L: LayOut>(plans: &Plans, lower: &mut L, dom: bool) -> Result<Vec<Capture>, L::Error>;
 ```
 
 - `DomEmitter`: template HTML, walks, effects, delegated events.
@@ -474,7 +468,7 @@ body made a block, a class field arrow's body), each scope's names in lowering o
 (`RootLayout::order`).
 
 Escaping (Babel's `escapeExpression`) is a rewrite of each hole's value as it is built, not a layout
-decision: it allocates no name and creates no function or statement, so nothing the traversal or the
+decision: it allocates no name and creates no function or statement, so nothing the layout or the
 names depend on changes; it decides only whether `_$escape` is imported, which the builder requests
 as it wraps (imports print in a fixed rank order, so when a request comes does not matter). It
 leaves a native element as it is (Babel's `wontEscape`: the element is a root of its own, lowered
@@ -495,18 +489,15 @@ that span, so codegen prints the run ahead of it. The JSX pass re-attaches the c
 layout succeeds; a run no getter takes (a native element's, a lowered `<Show>`'s) prints nowhere,
 as in legacy.
 
-Nested roots (slice 4) are lowered where legacy's deferred walk meets them in the output. The
-emitter describes each root's output to the traversal (`shape.rs`, mirroring `build.rs` and
-`build_component.rs` function by function: temps as setup, thunks, getters and memo arrows as
-generated functions, escaping adding none), and the traversal tells the emitter where a root's
-setup goes (`Lower::lower(key, placement, shape)`; `Placement::of_site` for the roots no other root
-holds). The builder leaves the roots in the expressions it moves raw, and the splicer walks each
-built output as legacy's deferred walk does: a root it meets in a statement list's `return` (a
+Nested roots (slice 4) are laid out in source order after the root holding them (**Order**). The
+builder leaves the roots in the expressions it moves raw, and the splicer walks each built output
+as legacy's deferred walk does: a root it meets in a statement list's `return` (a
 source function's, or a generated getter's or thunk's) hoists its temps before that `return`, any
 other lowers in place, its temps declared bare in the innermost function the output puts around it
 (a hole's thunk, a getter, a memo's arrow, a callback made a block), which is where Babel's
 `Scope.push` puts them. A generated declaration's JSX (a static `{<b/>}` child's temp) lowers in
-place in SSR (`traverse` refuses it for the DOM). A memoized condition in a child hole hoists its
+place in SSR. A value that is itself a root as written (a fragment's or a `<Show>` body's one
+child) is lowered where the splicer puts it. A memoized condition in a child hole hoists its
 outermost test: `(() => { var _c$ = memo(() => test); return () => value; })()`, the `_c$` named
 before the hole's `_v$`.
 
@@ -518,14 +509,13 @@ fragment it stands for. A callback child's body is the consequent with each `u()
 copy of `when` (keeping the call's node), the root `ShowCallbackBody`, found by its body's node
 (`Root::jsx`).
 
-`this` captures take the DOM's placements (`EmitOrder::captures`) with SSR's two twists: a
+`this` captures take the DOM's placements (`Plans::captures`) with SSR's two twists: a
 function's bare temps go above its capture, except in a class property arrow, whose body is
 `{ const _self$ = this; var …; return value; }`; and the capture arrow around a statement root
 with no function parent, the first function body legacy's walk enters, takes the root's temps:
 `const a = (() => { var _v$ = …; const _self$ = this; return _$ssr(…); })();`. The roots left
-raw in those temps are then lowered there, in place, while the statement is walked: the traversal
-moves that root's setup into its value's function (SSR only), and the splicer declares their
-temps at the arrow's top.
+raw in those temps are then lowered there, in place, while the statement is walked, and the
+splicer declares their temps at the arrow's top.
 
 A component is `Comp(props)`, or `_$createComponent(Comp, props, "Tag"[, "loc"])` under
 `sourceNames.components`; its props object is the one the DOM writes (getters, inline
@@ -676,66 +666,49 @@ body of any call with a function first argument; a `children` object literal
 (`ChildrenAttribute::object`, whose confident values legacy folds in place). A hydratable
 `textContent` known to be `null` or `undefined` (`Write::nullish`) is the space Babel evaluates
 `value || " "` to. A lowered `<Show>` that is a root of its own is its wrapper fragment to the
-escaper (escaped), only one that is not stands for its consequent. A group member's arrow is
-unwrapped in the shape too (`Step::Unwrapped`), so the traversal meets its root as an
-expression, as legacy's walk does.
+escaper (escaped), only one that is not stands for its consequent.
 
-**Order.** Every generated name (`_el$N`, `_tmpl$N`, `_c$N`, `_ref$N`, `_o$N`), the built-in
-import order and the delegated-event order follow the order legacy lowers roots in. Legacy gets
-that order from two walks over the tree it is rewriting: the transform walk processes each
-statement list (a `var` initializer or `return` root hoists its setup before the statement;
-other roots lower in place, their replacement not walked), and after each statement, then over
-the whole list at its end, a deferred walk lowers the raw JSX it meets, walks each replacement
-at once and processes every function the transform walk has not. So a nested root lowers where
-its parent's output puts it and when: with the statement, or at the end of the list when the
-parent's setup is hoisted; a root a generated getter or thunk returns hoists its setup into that
-function. `solid_plan::traverse` replays both walks read-only on the untouched tree: at each
-root it asks the emitter to lay the root out and to describe its output (`Shape`), and walks
-that shape as legacy walks the replacement. The emitter lays out every root in that order with
-one shared `Names` and `Imports`; only then does the `jsx` pass splice, a nested root built when
-the expression holding it is moved into its parent's output. Errors are reported in that order
-too. The shape is written next to the builder that writes the code (`emit_dom/shape.rs` and
-`build.rs`), and the two must agree; `solid-diff` and its nested-root probes check that they do.
-A root the walks never reach is one legacy never lowers when its parent's shape leaves out every
-source expression holding it (SSR's handlers and `prop:` values, with the JSX in them, and an
-extra element of a `[handler, data]` array: a part of an expression the shape writes, an element
-of it, holds only what that part holds, resolved on the parent's source JSX by the end check);
-one an expression in the shape still holds (a root the walks miss) is refused as "JSX dropped from
-the output".
+**Order** (batch 5, `docs/batch-5-numbering-design.md`). Roots are laid out one after another in
+source order: `Plans::order` is the order the plan makes them, the pre-order position of the JSX
+node each root stands for (a nested root after the root holding it and before that root's later
+siblings; a lowered `<Show>`'s consequent after the roots in the `<Show>`'s attributes; a
+callback body at the body's JSX). Each root allocates its generated names while it is laid out,
+in its layout's own order (unchanged from legacy's inline order), and a `_self$` just before the
+names of the first root laid out that writes it. So every generated name (`_el$N`, `_tmpl$N`,
+`_c$N`, `_ref$N`, `_o$N`, `_self$N`) counts across roots in source order, templates are declared
+and delegated events listed in first-registration order, and the first compile error is the
+first in source order. Legacy numbered roots in the order its two walks over the rewritten tree
+lowered them; the rebuild replayed those walks (`solid_plan::traverse`, with a description of
+each root's output mirrored next to its builder) until batch 5. Placement never depended on that
+order: where a root's setup goes is the splicers' decision, from the built output.
 
-Neither walk, nor the splicers, finds a node by its span (as built, TSRX slice S1): a generated
+A root its parent's output drops is never laid out: the parent is laid out first and records the
+source subtrees it drops (`solid_plan::Dropped`), and a root inside one, or inside a root left
+out, is left out. Each emitter drops every attribute value of an element unless it writes it (the
+DOM: the attributes its planning writes at runtime; SSR: refs, written attributes, the content it
+writes, a bound select's and an option's value), the elements after a bound handler's data, a
+ref Babel drops on a component, the children a textarea's default value or a DOM `<noscript>`
+replaces, and a folded value's expression; the innermost decision around a node holds. The
+splicers check both directions: a root in the output with no layout, or a root laid out and never
+spliced, refuses the module, so a mistake there can never print raw JSX or an unused template.
+
+Neither the layout nor the splicers find a node by its span (as built, TSRX slice S1): a generated
 node may carry an empty one. The JSX classification pass records where each subtree that holds
 JSX ends (`solid_semantic::Extents`: semantic analysis numbers nodes in pre-order, so a subtree
 is the range of ids from its node to its last one; JSX's own structure is left out), and the
-plan says which roots each root holds (`Root::parent`). The traversal skips a statement or an
-expression whose range holds no root still to lower (pending roots are keyed by `Root::jsx`, the
-JSX node a root is), and a root that holds none (a count per root); the DOM splicer lowers the
-roots in an expression it moves when the expression's range holds one; SSR finds a `<Show>`
-callback's body by its node. The source-text prefilters (a root's `this`, a function body's
-brace) read an empty span as holding anything. `solid_compile::transform_module` compiles a
-module another frontend built, and a test compiles one with every span cleared to the same code.
+plan says which roots each root holds (`Root::parent`). The dropped subtrees are such ranges; the
+DOM splicer lowers the roots in an expression it moves when the expression's range holds one; SSR
+finds a `<Show>` callback's body by its node. The source-text prefilters (a root's `this`, a
+function body's brace) read an empty span as holding anything. `solid_compile::transform_module`
+compiles a module another frontend built, and a test compiles one with every span cleared to the
+same code.
 
-`traverse` takes the output mode (`solid_plan::Mode`), because the SSR transform walks
-differently in two places. A root's setup in an expression is not an arrow called in place but
-the assignments of a sequence before its value (`(_v$ = init, _$ssr(_tmpl$, _v$))`), its names
-declared bare elsewhere; and a class property arrow's expression body is lowered at the field,
-whatever it is (its parameters never), while a block body waits for the deferred walk after the
-class (`Plans::block_class_arrows`, against the DOM's `deferred_class_arrows`). A JSX root in a
-generated `var` lowers in place in SSR and is refused in the DOM (no DOM shape has one).
-
-`Mode::Universal` walks as the DOM does except at a class property: legacy's universal transform
-walks any value there as an ordinary expression (an arrow's root body lowers in place, an arrow's
-parameters and block body with it), so nothing is lowered out of order and the splicer lowers a
-class property's root as any expression. In a declaration with a bare JSX initializer, a root
-under TypeScript wrappers is left by the transform walk for the statement's deferred walk (or the
-list's, when it is split off before a bare root's setup), as legacy's universal transform leaves
-it; such a declaration (`Plans::wrapped_beside_bare`) keeps universal output off the traversal's
-fast path. Legacy's universal transform also lowers some nested roots
-in the middle of their parent (static attribute values, refs, holes, spread children): the
-traversal can be re-entered from `Lower::lower` through `Inline`, which runs the transform walk
-over one of the root's expressions with the traversal's live state. `State` does not own the
-emitter for that reason: every walk takes it as a parameter, so the emitter can hand itself back.
-The DOM and SSR ignore the hook.
+DOM, SSR, universal and dynamic output share `Plans::order`, `Plans::captures` and the loop. SSR
+differs from the DOM only in its splicer: a root's setup in an expression is the assignments of a
+sequence before its value (`(_v$ = init, _$ssr(_tmpl$, _v$))`), its names declared bare
+elsewhere. Universal output lays out no root in the middle of another: a thunk hole whose value
+is a root lowered to an arrow called in place hands that arrow on (`Shape::LoweredCallee`),
+decided when the hole is built, when every layout exists.
 
 **Found by fuzzing** (`solid_fuzz`, refused or matched): a module declaration outside the program's
 or a TypeScript module block's body (not JavaScript, parsed anyway); a root whose value is another
@@ -745,8 +718,7 @@ declare it (legacy hands the name to whatever it walks next, in another root if 
 taken by another node, left untaken, or any insert marker the finished root does not declare); an
 `<option>` with two `value` or `selected` attributes; in SSR, a module-level declaration where one
 declarator's root is wrapped in the `this` capture and another's has setup. Matched: the `this`
-capture's arrow around a root is a function legacy's deferred walk enters (the traversal walks the
-root's value inside it, a lowered `<Show>`'s body and fallback in the order that walk meets them);
+capture's arrow around a root is a function legacy's deferred walk enters;
 generated arrows (the dummy node) are never source callees in the SSR splicer; a `children`
 expression that stays an attribute (beside JSX children, or on a void element) counts for
 `detectExpressions`; the taken names leave out what lowering `<Show>` removes (a lowered callback's
@@ -811,45 +783,33 @@ one the last static one before the first spread, is the element's only child whe
 children (no `textContent` reset, no void-element rule, strings decoded), and a spread's
 `hasChildren` reads the JSX children only.
 
-A universal root's output is described to the traversal like a template's (`universal::shape`,
-next to `universal::build`): its declarations' props, then its calls (refs as the DOM's, `setProp`
-values, spread sources and running objects with their getters, holes as the DOM's, components and
-fragments in place), then its effect's getter. The roots nested in deferred positions (dynamic
-attributes, spread sources and props after the first spread, component props and children,
-fragment expressions) are then lowered by the deferred walk as in the DOM. The ones legacy lowers
-while it lowers their element (a static attribute's value, a ref, a hole, a spread child) are
-lowered through the `Inline` hook at that point of the layout: `Lowering` reaches the module's
-state through the `RootLowering` it lays out for (`Lowering::cx`), so it can hand that back to the
-traversal, which lowers the roots in the expression (and processes the functions in it) with its
-live state; the shape still lists the expression, and the deferred walk finds it done. A root
-lowered inline leaves the `this` capture to its parent (legacy's `finalize_root_capture` runs for
-the outer root only). A dynamic hole whose value is a root with setup is handed on as the arrow
-that root lowered to (`Shape::LoweredCallee`, Babel's zero-argument call unwrapping of the
-lowered value, spanned like the element). A lowered `<Show>` in a native element's hole is
-visited the same way before it is wrapped: `when`, then its consequent, a root no source node
-holds, lowered in place through `Inline::root`, then `fallback`; its condition is decided on the
-branches as lowered (the plan's `show_condition` under `Branches::Lowered`: the consequent
-fragment by its lowered value, the fallback as any lowered branch). A nested root's own `this` tag
-(`Plans::this_tags`, universal only) is captured when the traversal lowers the root during an
-inline walk, as legacy's component callee captures a tag that is not the current root's, and kept
-otherwise (`EmitOrder::captured_tags`; `Callee::This` carries its node so the builder writes the
-capture's name, spanned like the `this`). Found on the way, in the DOM too: a capture at the top
-of a function in a statement root's built value was inserted twice, since the splicer walks that
-value again; a capture is now consumed when it is placed.
+A universal root's roots are laid out in source order after it, as in the DOM (batch 5: legacy
+lowered a static attribute's value, a ref, a hole and a spread child in the middle of their
+element; the rebuild replayed that through an `Inline` hook until then). A thunk hole whose value
+is a root with setup is handed on as the arrow that root lowered to (`Shape::LoweredCallee`,
+Babel's zero-argument call unwrapping of the lowered value, spanned like the element), decided
+when the hole is built (`Sources::lowered_call`), when every layout exists. A lowered `<Show>` in
+a native element's hole has its condition decided on the branches as lowered (the plan's
+`show_condition` under `Branches::Lowered`: the consequent fragment by its lowered value, the
+fallback as any lowered branch). A nested root's own `this` tag stays as written when the root
+owns its `this`, as in the DOM (legacy captured it, with the parent's `_self$`, when it lowered the
+root inline). Found on the way, in the DOM too: a capture at the top of a function in a statement
+root's built value was inserted twice, since the splicer walks that value again; a capture is now
+consumed when it is placed.
 
 ## Dynamic mode
 
 `generate: "dynamic"` with a renderer named `"dom"` (as built; without one it is universal
 output, as in legacy) lays out each native element with the DOM renderer when its tag, as
-written, is one of the renderer's, and with the universal one otherwise, in one traversal under
-the universal transform's walk (`Mode::Universal`) and one lowering state. The plan routes: it
+written, is one of the renderer's, and with the universal one otherwise, in one source-order
+layout and one lowering state. The plan routes: it
 plans each element as its renderer reads it (`Element::universal`, from
 `PlanOptions::dom_elements`), so the per-mode attribute rules and a hole's condition follow the
 element, not the module. A universal element that a component or fragment holds under a DOM
 element is left raw by legacy's DOM transform and lowered later by its universal one: the plan
-makes it `PlanNode::Foreign`, a root of its own nested in its parent (`Plans::foreign`), which
-the traversal lowers where its parent's output holds it (`Out::Root`) and the builder builds
-there from the parent's expressions, as a `<Show>` body is. `Lowering::universal` says which
+makes it `PlanNode::Foreign`, a root of its own nested in its parent (`Plans::foreign`), laid out
+after it and built where its parent's output holds it from the parent's expressions, as a `<Show>`
+body is. `Lowering::universal` says which
 transform's components and fragments are being laid out (a template root starts a DOM
 context): the dropped-ref quirk and the fragment array span follow it, and so do imports
 (`DomEmitter::helper_import`: the universal renderer's own helpers first, as `_$name2` where the
@@ -889,7 +849,7 @@ pub struct PassCx<'a, 'f> {
 ```
 
 The order is fixed in `solid_compile`: `lazy`, `refresh`, `server_fns`, `jsx`, `dce`. Each pass is
-on or off through options. The `jsx` pass emits in `EmitOrder` and splices afterwards (see
+on or off through options. The `jsx` pass lays out in `Plans::order` and splices afterwards (see
 Emitters); every decision was made in the plan, before anything changed.
 
 `dce` starts from read counts the dead-code fact computed on the untouched tree and decrements
@@ -993,7 +953,7 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
    reproduced it. Candidates:
    - static values that depend on statement position and mode (`solid_semantic` bindings);
    - numbering in legacy's deferred-lowering order (`solid_plan::traverse`), and with it the
-     emitter's `shape.rs`, which must mirror `build.rs` function by function;
+     emitter's `shape.rs`, which must mirror `build.rs` function by function (done: batch 5);
    - the Babel-compatible printer used only for refresh signatures;
    - template order, the `xmlns` spread prop, unused SSR `var`s.
 8. **Proof.** Implement one real feature on the new architecture and record everything it had to

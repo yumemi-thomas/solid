@@ -22,6 +22,9 @@ pub(crate) struct Lowering<'e, 'o, 'n, 't, 'p> {
     /// The temps of the root's templates lowered in place, in the order legacy pushes them.
     bare: &'n mut Vec<String>,
     pub(crate) source: &'e str,
+    /// Which nodes hold which roots, and the source subtrees the outputs drop.
+    extents: &'e solid_semantic::Extents,
+    dropped: &'n mut solid_plan::Dropped,
     values: Vec<Value<'p>>,
     /// The temps in hoisting order; a group empties the slots of all but its first member.
     temps: Vec<Option<Temp<'p>>>,
@@ -52,6 +55,7 @@ impl Select {
 }
 
 impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         emitter: &'e SsrEmitter<'o>,
         names: &'n mut Names<'t>,
@@ -59,6 +63,8 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         prelude: &'n mut Prelude,
         bare: &'n mut Vec<String>,
         source: &'e str,
+        extents: &'e solid_semantic::Extents,
+        dropped: &'n mut solid_plan::Dropped,
     ) -> Self {
         Self {
             emitter,
@@ -67,6 +73,8 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             prelude,
             bare,
             source,
+            extents,
+            dropped,
             values: Vec::new(),
             temps: Vec::new(),
             post: Vec::new(),
@@ -89,7 +97,20 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             self.prelude,
             self.bare,
             self.source,
+            self.extents,
+            self.dropped,
         )
+    }
+
+    /// Leaves the source subtree of `node` out of the output: the roots in it are never laid
+    /// out.
+    pub(crate) fn drop_source(&mut self, node: oxc_syntax::node::NodeId) {
+        self.dropped.push(self.extents, node);
+    }
+
+    /// Keeps the source subtree of `node` in the output, inside a dropped one.
+    pub(crate) fn keep_source(&mut self, node: oxc_syntax::node::NodeId) {
+        self.dropped.keep(self.extents, node);
     }
 
     /// A temp declared bare in the scope around the root as it is allocated (a link
@@ -165,7 +186,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         Ok(NodeLayout::Template(layout))
     }
 
-    /// Lays out a template root. Where the traversal hoists its setup, its temps are one `var`
+    /// Lays out a template root. Where the splicer hoists its setup, its temps are one `var`
     /// before its statement (legacy let a function body its walk entered first take them).
     pub(crate) fn template(self, element: &'p Element) -> Result<TemplateLayout<'p>, Refusal> {
         self.template_with(element, true, false)
@@ -372,6 +393,30 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             }
             _ => None,
         };
+        // An attribute's value is dropped with the roots in it unless the element writes it: a
+        // ref, a written attribute, the content, a bound select's or an option's value.
+        for slot in &element.attrs {
+            attrs::slot_source(slot, &mut |node| self.drop_source(node));
+        }
+        match element.selection.as_deref() {
+            Some(solid_plan::Selection::Select {
+                value: solid_plan::SelectionValue::Expression { value, .. },
+                ..
+            }) if tag == "select" => self.keep_source(value.0),
+            Some(solid_plan::Selection::Option { value, selected }) if option.is_some() => {
+                if let solid_plan::OptionValue::Attribute(
+                    solid_plan::SelectionValue::Expression { value, .. },
+                )
+                | solid_plan::OptionValue::Child(value) = value
+                {
+                    self.keep_source(value.0);
+                }
+                if let Some(solid_plan::SelectionValue::Expression { value, .. }) = selected {
+                    self.keep_source(value.0);
+                }
+            }
+            _ => {}
+        }
         let (attributes, link_claim, textarea) = attrs::plan(element, bound_value)?;
         // A link-claim anchor's link attributes, as its link hole reads them.
         let mut links = link_claim.then(Vec::new);
@@ -401,6 +446,9 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         let markers = self.emitter.options.hydratable && element.flags.several_children;
         if let Some(value) = textarea {
             // A textarea's default value replaces its children, dropped with the roots in them.
+            for child in &element.children {
+                self.dropped.push_node(self.extents, child);
+            }
             self.textarea_value(&value, parts, raw, select.state())?;
         } else {
             if element.children_source == solid_plan::ChildrenSource::Jsx {
@@ -677,6 +725,10 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         may_scope: bool,
         select: Option<&str>,
     ) -> Result<Init<'p>, Refusal> {
+        // A child property's value written as the content.
+        if let ChildValue::Source(value) | ChildValue::TextNode(value) = &value {
+            self.keep_source(value.0);
+        }
         let dynamic = insert.kind == InsertKind::Dynamic;
         // Babel's `canChildSlotAllocateIds`: a hole that renders nodes later reserves its ids.
         let scope = may_scope

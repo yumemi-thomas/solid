@@ -16,22 +16,21 @@ use rustc_hash::FxHashMap;
 pub use solid_semantic::StaticValue;
 
 mod build;
+mod capture;
 mod component;
 pub mod confident;
 mod coverage;
 mod foreign;
-mod order;
+mod layout;
 mod precheck;
 pub mod show;
 pub mod text;
 
 pub use build::build;
+pub use capture::{CapturePlan, CaptureSite};
 pub use component::{guarded_ref_member, is_component_tag};
 pub use coverage::Coverage;
-pub use order::{
-    Body, Capture, CapturePlacement, EmitOrder, Inline, Lower, Mode, Out, Placement, Shape, Step,
-    Stmt, Stop, traverse,
-};
+pub use layout::{Capture, CapturePlacement, Dropped, LayOut, lay_out};
 pub use precheck::{
     MODULE_DECLARATION_POSITION, Prechecked, REF_OPTIONAL_TARGET, Rejected, member_tag_error,
     precheck,
@@ -89,6 +88,13 @@ impl Unsupported {
 #[derive(Debug, Default)]
 pub struct Plans {
     pub roots: FxHashMap<RootKey, Root>,
+    /// Every root, in the order the plan made it: source pre-order (a root before the roots in
+    /// its expressions, a lowered `<Show>`'s consequent after the roots in the `<Show>`'s
+    /// attributes). Roots are laid out, and their names allocated, in this order.
+    pub order: Vec<RootKey>,
+    /// Each `const _self$ = this;`: the roots that write it and where it goes, in the order the
+    /// captures are made.
+    pub captures: Vec<CapturePlan>,
     /// The coverage pragmas legacy moves onto `children` getters (`coverage`).
     pub coverage: Coverage,
     /// The roots not nested in another root's expressions, in source order.
@@ -98,23 +104,8 @@ pub struct Plans {
     /// Each `this` legacy replaces with a `_self$` capture (in an expression or a nested tag),
     /// by the root whose pre-pass replaces it (Babel's `transformThis`).
     pub this_sites: FxHashMap<NodeId, RootKey>,
-    /// The roots whose pre-pass captures `this`: where the traversal allocates and places
-    /// `_self$`.
+    /// The roots whose pre-pass captures `this` (grouped and placed in [`Plans::captures`]).
     pub this_capturers: rustc_hash::FxHashSet<RootKey>,
-    /// Universal output: the `this` of a nested root's own tag, by the root. Legacy captures it
-    /// when it lowers the root inline, in the middle of its parent (inventory §1 item 4), and
-    /// keeps it otherwise; the traversal decides.
-    pub this_tags: FxHashMap<RootKey, NodeId>,
-    /// A class property arrow's expression body (not an element) holds JSX, which the DOM
-    /// transform lowers after the class statement, out of document order.
-    pub deferred_class_arrows: bool,
-    /// A class property arrow's block body holds JSX, which the SSR transform lowers after the
-    /// class statement, out of document order.
-    pub block_class_arrows: bool,
-    /// A declaration whose initializers include a bare JSX root and JSX under TypeScript
-    /// wrappers (the latter's span): the universal transform lowers the wrapped one after the
-    /// statement's bare ones, out of document order (the traversal replays it).
-    pub wrapped_beside_bare: Option<Span>,
     /// Dynamic mode: the universal elements a component or fragment holds under a DOM element
     /// ([`PlanNode::Foreign`]). Each is a root of its own (`RootKey::Jsx`), built where its
     /// parent's output holds it, from its parent's expressions.
@@ -577,6 +568,8 @@ pub struct BoundHandler {
     pub handler_plain: bool,
     /// `None` without a data element.
     pub data_plain: Option<bool>,
+    /// The first element after the data, which the DOM drops with the rest.
+    pub extra: Option<NodeId>,
 }
 
 #[derive(Debug)]
@@ -723,9 +716,8 @@ pub enum Callee {
         property: String,
         span: Span,
     },
-    /// `this`, in the root's own tag (anywhere else it is captured), unless the traversal
-    /// captured it ([`Plans::this_tags`]).
-    This { node: NodeId, span: Span },
+    /// `this`, in the root's own tag (anywhere else it is captured).
+    This { span: Span },
     /// A captured `this` (the `ThisExpression` node, in [`Plans::this_sites`]): `_self$`.
     CapturedThis { node: NodeId, span: Span },
 }

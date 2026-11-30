@@ -347,6 +347,7 @@ pub(crate) fn append<'p>(
             let PlanExpr::Source(value) = &shape.value else {
                 unreachable!("a ref is written");
             };
+            lowering.keep_source(value.0);
             let name = lowering.names.fresh("_ref$");
             lowering.declare(name, Init::Ref(*value));
         }
@@ -386,6 +387,7 @@ pub(crate) fn append<'p>(
             let PlanExpr::Source(value) = value else {
                 unreachable!("an attribute value is written");
             };
+            lowering.keep_source(value.0);
             let dynamic = *dynamic_with_tags && !marked;
             // A link attribute's value is evaluated once into a temp the link hole reads.
             let link = match links {
@@ -606,4 +608,26 @@ fn href_scheme(href: &str) -> Option<&str> {
         .iter()
         .position(|b| !(b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-')))?;
     (bytes[end] == b':').then(|| &href[..end])
+}
+
+/// The source subtree an attribute slot's value is, if it has one.
+pub(crate) fn slot_source(slot: &AttrSlot, found: &mut impl FnMut(oxc_syntax::node::NodeId)) {
+    let value = match slot {
+        AttrSlot::Inline { expression, .. } => {
+            if let Some((value, _)) = expression {
+                found(value.0);
+            }
+            return;
+        }
+        AttrSlot::Write { value, .. } => value,
+        AttrSlot::Event { handler, .. } => &handler.value,
+        AttrSlot::Ref(reference) => &reference.value,
+        AttrSlot::Children(children) => match &children.child {
+            Some(child) => &child.value,
+            None => return,
+        },
+    };
+    if let PlanExpr::Source(value) = value {
+        found(value.0);
+    }
 }

@@ -3,8 +3,8 @@ import { escape as _$escape } from "r-server";
 import { ssr as _$ssr } from "r-server";
 import { ssrAttribute as _$ssrAttribute } from "r-server";
 import { mergeProps as _$mergeProps } from "r-server";
-var _tmpl$ = "<h1>Welcome</h1>";
-var _tmpl$2 = "<label>Sign in</label>";
+var _tmpl$ = "<label>Sign in</label>";
+var _tmpl$2 = "<h1>Welcome</h1>";
 var _tmpl$3 = ["<div>", "<span></span></div>"];
 var _tmpl$4 = "<span>total</span>";
 var _tmpl$5 = [
@@ -247,7 +247,7 @@ const [state] = createStore({ user: { profile: { name: "" } } });
 const Root = () => _$memo(() => {
 	return _$memo(() => {
 		return !!user();
-	})() ? _$ssr(_tmpl$) : _$ssr(_tmpl$2);
+	})() ? _$ssr(_tmpl$2) : _$ssr(_tmpl$);
 });
 const InElement = (props) => {
 	var _v$;

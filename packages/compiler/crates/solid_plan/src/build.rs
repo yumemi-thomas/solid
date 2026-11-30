@@ -3,7 +3,7 @@
 //! Implemented: native elements (static and runtime attributes, object values, spreads, text,
 //! holes, nested elements), components (`component.rs`), fragments and lowered `<Show>`s
 //! (`show.rs`), at every site legacy lowers a root at, and the roots nested in their
-//! expressions (planned where they are; `order.rs` decides when they are lowered). Everything
+//! expressions (planned where they are, in source order: `Plans::order`). Everything
 //! else (the root's `this`, a `<Show>` callback, coverage pragmas, JSX in refs, in object
 //! values and in classes inside a root, positions the legacy transform reaches out of source
 //! order) is [`Unsupported`].
@@ -69,7 +69,11 @@ pub fn build(
     builder.visit_program(&module.program);
     match builder.error {
         Some(error) => Err(error),
-        None => Ok(builder.plans),
+        None => {
+            let mut plans = builder.plans;
+            plans.captures = crate::capture::captures(&module.program, &plans);
+            Ok(plans)
+        }
     }
 }
 
@@ -149,26 +153,6 @@ impl Builder<'_, '_> {
         if !any_jsx {
             return;
         }
-        let bare = |init: &Expression<'_>| {
-            matches!(init, Expression::JSXElement(_) | Expression::JSXFragment(_))
-        };
-        if self.plans.wrapped_beside_bare.is_none()
-            && declaration
-                .declarations
-                .iter()
-                .any(|declarator| declarator.init.as_ref().is_some_and(bare))
-            && let Some(wrapped) = declaration.declarations.iter().find_map(|declarator| {
-                declarator.init.as_ref().filter(|init| {
-                    !bare(init)
-                        && matches!(
-                            init.get_inner_expression(),
-                            Expression::JSXElement(_) | Expression::JSXFragment(_)
-                        )
-                })
-            })
-        {
-            self.plans.wrapped_beside_bare = Some(wrapped.span());
-        }
         // The transform walks only the initializers; JSX in a pattern waits for the deferred
         // walk, out of source order.
         if declaration
@@ -230,6 +214,7 @@ impl Builder<'_, '_> {
                         .push(key),
                     None => self.plans.top_level.push(key),
                 }
+                self.plans.order.push(key);
                 self.plans.roots.insert(
                     key,
                     Root {
@@ -875,6 +860,16 @@ impl Builder<'_, '_> {
             if matches!(written, SelectionValue::Empty) {
                 continue;
             }
+            // The server reads an option's value and `selected` again in its option hole: JSX in
+            // them would be built twice.
+            if let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
+                && contains_jsx(|find| find.visit_jsx_expression_container(container))
+            {
+                return Err(Unsupported::new(
+                    attribute.span,
+                    "JSX in a copied expression",
+                ));
+            }
             let slot = if name == "value" {
                 &mut value
             } else {
@@ -945,6 +940,16 @@ impl Builder<'_, '_> {
                     lookup.check(container.span)?;
                     match folded {
                         Some(folded) => text.push_str(&folded.into_text()),
+                        // The server reads the text again in the option's hole: JSX in it would be
+                        // built twice.
+                        None if children.len() == 1
+                            && contains_jsx(|find| find.visit_expression(expression)) =>
+                        {
+                            return Err(Unsupported::new(
+                                container.span,
+                                "JSX in a copied expression",
+                            ));
+                        }
                         None if children.len() == 1 => {
                             return Ok(OptionValue::Child(ExprRef(expression.node_id())));
                         }
@@ -1567,21 +1572,30 @@ impl Builder<'_, '_> {
                     .is_some_and(|binding| binding.is_function),
                 _ => false,
             };
-            let bound = match expression {
-                Expression::ArrayExpression(array) => array
-                    .elements
-                    .first()
-                    .and_then(ArrayExpressionElement::as_expression)
-                    .map(|handler| BoundHandler {
-                        handler_plain: is_plain_handler(handler),
-                        data_plain: array
-                            .elements
-                            .get(1)
-                            .and_then(ArrayExpressionElement::as_expression)
-                            .map(is_plain_handler),
-                    }),
-                _ => None,
-            };
+            let bound =
+                match expression {
+                    Expression::ArrayExpression(array) => array
+                        .elements
+                        .first()
+                        .and_then(ArrayExpressionElement::as_expression)
+                        .map(|handler| BoundHandler {
+                            handler_plain: is_plain_handler(handler),
+                            data_plain: array
+                                .elements
+                                .get(1)
+                                .and_then(ArrayExpressionElement::as_expression)
+                                .map(is_plain_handler),
+                            extra: array.elements.iter().skip(2).find_map(
+                                |element| match element {
+                                    ArrayExpressionElement::SpreadElement(spread) => {
+                                        Some(spread.node_id())
+                                    }
+                                    element => element.as_expression().map(Expression::node_id),
+                                },
+                            ),
+                        }),
+                    _ => None,
+                };
             return Ok(AttrSlot::Event {
                 name,
                 handler: Handler {
@@ -2395,34 +2409,19 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
         let site = match value {
             Expression::JSXElement(element) => Some((element.node_id(), false)),
             Expression::JSXFragment(fragment) => Some((fragment.node_id(), false)),
-            // SSR leaves a block body for the deferred walk after the class statement.
-            Expression::ArrowFunctionExpression(arrow) if !arrow.is_expression() => {
-                if contains_jsx(|find| find.visit_arrow_function_expression(arrow)) {
-                    self.plans.block_class_arrows = true;
-                }
-                None
+            Expression::ArrowFunctionExpression(arrow) if !arrow.is_expression() => None,
+            Expression::ArrowFunctionExpression(arrow) => match arrow.get_expression() {
+                Some(Expression::JSXElement(element)) => Some((element.node_id(), true)),
+                _ => None,
             }
-            // The DOM leaves any other expression body (a fragment included) for the deferred
-            // walk after the class statement, which lowers its roots in place.
-            Expression::ArrowFunctionExpression(arrow) => {
-                if !matches!(arrow.get_expression(), Some(Expression::JSXElement(_)))
-                    && contains_jsx(|find| find.visit_arrow_function_expression(arrow))
-                {
-                    self.plans.deferred_class_arrows = true;
+            .inspect(|_| {
+                if contains_jsx(|find| find.visit_formal_parameters(&arrow.params)) {
+                    self.fail(Unsupported::new(
+                        arrow.span,
+                        "JSX in a class property arrow",
+                    ));
                 }
-                match arrow.get_expression() {
-                    Some(Expression::JSXElement(element)) => Some((element.node_id(), true)),
-                    _ => None,
-                }
-                .inspect(|_| {
-                    if contains_jsx(|find| find.visit_formal_parameters(&arrow.params)) {
-                        self.fail(Unsupported::new(
-                            arrow.span,
-                            "JSX in a class property arrow",
-                        ));
-                    }
-                })
-            }
+            }),
             _ => None,
         };
         if let Some((node, arrow)) = site {
@@ -2457,17 +2456,6 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
         if self.error.is_none() {
             let plan = self.root_plan(element);
-            // The universal transform captures a nested root's own `this` tag when it lowers the
-            // root inline, in the middle of its parent.
-            if self.options.universal
-                && !self.stack.is_empty()
-                && self.owns_this()
-                && let Some(this) = tag_this(&element.opening_element.name)
-            {
-                self.plans
-                    .this_tags
-                    .insert(RootKey::Jsx(element.node_id()), this);
-            }
             self.root(element.node_id(), element.span, plan);
             self.this_sites(RootKey::Jsx(element.node_id()), |sites| {
                 sites.visit_jsx_element(element);
@@ -2489,26 +2477,5 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
                 builder.children_expressions(&fragment.children);
             });
         }
-    }
-}
-
-/// The `this` a tag is or is a member of.
-pub(crate) fn tag_this(name: &JSXElementName<'_>) -> Option<NodeId> {
-    fn object(object: &JSXMemberExpressionObject<'_>) -> Option<NodeId> {
-        match object {
-            JSXMemberExpressionObject::ThisExpression(this) => Some(this.node_id()),
-            JSXMemberExpressionObject::MemberExpression(member) => object_of(member),
-            JSXMemberExpressionObject::IdentifierReference(_) => None,
-        }
-    }
-    fn object_of(member: &JSXMemberExpression<'_>) -> Option<NodeId> {
-        object(&member.object)
-    }
-    match name {
-        JSXElementName::ThisExpression(this) => Some(this.node_id()),
-        JSXElementName::MemberExpression(member) => object_of(member),
-        JSXElementName::Identifier(_)
-        | JSXElementName::IdentifierReference(_)
-        | JSXElementName::NamespacedName(_) => None,
     }
 }

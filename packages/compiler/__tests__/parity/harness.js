@@ -424,6 +424,18 @@ const normalizePlugin = () => ({
           .replace(/\$\{/g, "\\${");
       }
     },
+    // A bare `var` of generated names (SSR's `Scope.push` temps) only declares: its order
+    // follows the order roots are numbered in, and would decide the renaming below.
+    VariableDeclaration(p) {
+      if (
+        p.node.kind === "var" &&
+        p.node.declarations.every(
+          d => d.init == null && d.id.type === "Identifier" && /^_[A-Za-z]+\$\d*$/.test(d.id.name)
+        )
+      ) {
+        p.remove();
+      }
+    },
     // Drop raw so `.4`/`0.4` and quote styles print canonically.
     NumericLiteral(p) {
       p.node.extra = null;
@@ -480,11 +492,16 @@ const normalizePlugin = () => ({
           for (const decl of stmtPath.get("declarations")) {
             const init = decl.get("init");
             const id = decl.node.id;
-            if (!init.isStringLiteral() || id.type !== "Identifier") continue;
+            if (id.type !== "Identifier") continue;
+            // A template declaration of any kind (`_$template(...)`, an SSR array) is
+            // inlined too: the order templates are declared in follows the order roots
+            // are numbered in, which differs between the compilers.
+            const template = /^_tmpl\$\d*$/.test(id.name);
+            if (!init.isStringLiteral() && !template) continue;
             const binding = p.scope.getBinding(id.name);
             if (!binding || !binding.constant) continue;
             for (const ref of binding.referencePaths) {
-              ref.replaceWith(t.stringLiteral(init.node.value));
+              ref.replaceWith(t.cloneNode(init.node, true));
             }
             decl.remove();
           }

@@ -64,11 +64,11 @@ const Child = (props) => {
 						] })
 					});
 					_$effect(() => (() => {
-						var _el$13 = _$createElement("basicMaterial", { alpha: 0 });
+						var _el$11 = _$createElement("basicMaterial", { alpha: 0 });
 						_$effect(() => s() ? "red" : "green", (_v$, _$p) => {
-							_$setProp(_el$13, "color", _v$, _$p);
+							_$setProp(_el$11, "color", _v$, _$p);
 						});
-						return _el$13;
+						return _el$11;
 					})(), (_v$, _$p) => {
 						_$setProp(_el$9, "material", _v$, _$p);
 					});
@@ -86,11 +86,11 @@ const Child = (props) => {
 							return props.name;
 						}, null);
 						_$effect(() => (() => {
-							var _el$12 = _tmpl$4();
+							var _el$13 = _tmpl$4();
 							_$effect(() => s() ? "red" : "green", (_v$) => {
-								_$setAttribute(_el$12, "backgroundColor", _v$);
+								_$setAttribute(_el$13, "backgroundColor", _v$);
 							});
-							return _el$12;
+							return _el$13;
 						})(), (_v$) => {
 							_$setAttribute(_el$5, "element", _v$);
 						});
@@ -123,14 +123,14 @@ const Component = (props) => {
 						2
 					] })
 				});
-				var _el$17 = _$createElement("pointLight");
-				_$insertNode(_el$15, _el$17);
+				var _el$16 = _$createElement("pointLight");
+				_$insertNode(_el$15, _el$16);
 				_$effect(() => (() => {
-					var _el$19 = _$createElement("basicMaterial", { alpha: 0 });
+					var _el$18 = _$createElement("basicMaterial", { alpha: 0 });
 					_$effect(() => s() ? "red" : "green", (_v$, _$p) => {
-						_$setProp(_el$19, "color", _v$, _$p);
+						_$setProp(_el$18, "color", _v$, _$p);
 					});
-					return _el$19;
+					return _el$18;
 				})(), (_v$, _$p) => {
 					_$setProp(_el$15, "material", _v$, _$p);
 				});
@@ -148,10 +148,10 @@ const Mesh = (props) => {
 		_$insert2(_el$21, a ? _$createElement("mesh") : _$createElement("instancedMesh"));
 		return _el$21;
 	})(), _$createComponent(HTML, { get children() {
-		var _el$24 = _tmpl$4();
-		_$spread(_el$24, props, true);
-		_$insert(_el$24, b ? _tmpl$4() : _tmpl$2());
-		return _el$24;
+		var _el$22 = _tmpl$4();
+		_$spread(_el$22, props, true);
+		_$insert(_el$22, b ? _tmpl$4() : _tmpl$2());
+		return _el$22;
 	} })]);
 	return _el$20;
 };

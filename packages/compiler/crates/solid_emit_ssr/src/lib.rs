@@ -27,8 +27,8 @@ use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use solid_kernel::{Diagnostic, Imports, Names};
 use solid_plan::{
-    Component, Condition, ExprRef, Fragment, Lower, ObjectValue, PlanNode, Plans, RootKey,
-    ShowTernary, Unsupported,
+    Component, Condition, ExprRef, Fragment, ObjectValue, PlanNode, Plans, RootKey, ShowTernary,
+    Unsupported,
 };
 
 mod attrs;
@@ -40,7 +40,6 @@ mod condition;
 mod escape;
 pub mod hoist;
 mod lower;
-mod shape;
 mod spread;
 mod template;
 
@@ -70,12 +69,6 @@ pub enum Refusal {
     Unsupported(Unsupported),
     /// The compile error legacy reports.
     Error(Diagnostic),
-}
-
-impl solid_plan::Stop for Refusal {
-    fn is_refusal(&self) -> bool {
-        matches!(self, Refusal::Unsupported(_))
-    }
 }
 
 impl From<Unsupported> for Refusal {
@@ -520,6 +513,9 @@ pub struct Layout<'p> {
     pub captures: Vec<solid_plan::Capture>,
     /// The `_self$` each captured `this` is written as, by node.
     pub this_names: FxHashMap<oxc_syntax::node::NodeId, String>,
+    /// The source subtrees (first and last node) a laid-out root's output drops: the roots in
+    /// them are never laid out.
+    pub(crate) dropped: solid_plan::Dropped,
 }
 
 pub struct SsrEmitter<'o> {
@@ -531,11 +527,10 @@ impl<'o> SsrEmitter<'o> {
         Self { options }
     }
 
-    /// Lays out every root of `program` in the order legacy lowers them
-    /// ([`solid_plan::traverse`]); a root's compile error is the first in that order.
+    /// Lays out every root of `program` in source order ([`Plans::order`]), each root a
+    /// parent's output drops left out; a root's compile error is the first in that order.
     pub fn layout<'p>(
         &self,
-        program: &oxc_ast::ast::Program<'_>,
         plans: &'p Plans,
         extents: &solid_semantic::Extents,
         names: &mut Names<'_>,
@@ -548,19 +543,13 @@ impl<'o> SsrEmitter<'o> {
             names,
             imports,
             source,
+            extents,
             layout: Layout::default(),
         };
-        let order = solid_plan::traverse(
-            program,
-            plans,
-            extents,
-            &mut lowering,
-            solid_plan::Mode::Ssr,
-        )?;
+        let captures = solid_plan::lay_out(plans, &mut lowering, false)?;
         let mut layout = lowering.layout;
-        if !order.captures.is_empty() {
-            let names: FxHashMap<RootKey, &str> = order
-                .captures
+        if !captures.is_empty() {
+            let names: FxHashMap<RootKey, &str> = captures
                 .iter()
                 .flat_map(|capture| {
                     capture
@@ -574,36 +563,27 @@ impl<'o> SsrEmitter<'o> {
                 .iter()
                 .filter_map(|(&node, owner)| Some((node, (*names.get(owner)?).to_owned())))
                 .collect();
-            layout.captures = order.captures;
+            layout.captures = captures;
         }
         Ok(layout)
     }
 }
 
-/// Lays out each root when the traversal reaches it, and describes its output.
+/// Lays out each root, in source order.
 struct RootLowering<'e, 'o, 'n, 't, 'p> {
     emitter: &'e SsrEmitter<'o>,
     plans: &'p Plans,
     names: &'n mut Names<'t>,
     imports: &'n mut Imports,
     source: &'e str,
+    /// Which nodes hold which roots: the subtree an expression a root's output drops spans.
+    extents: &'e solid_semantic::Extents,
     layout: Layout<'p>,
 }
 
-impl Lower for RootLowering<'_, '_, '_, '_, '_> {
-    type Error = Refusal;
-
-    fn capture_name(&mut self) -> String {
-        self.names.fresh("_self$")
-    }
-
-    fn lower(
-        &mut self,
-        key: RootKey,
-        _placement: solid_plan::Placement,
-        shape: bool,
-        _inline: &mut dyn solid_plan::Inline<Self>,
-    ) -> Result<solid_plan::Shape, Refusal> {
+impl RootLowering<'_, '_, '_, '_, '_> {
+    /// Lays `key` out, allocating its names now.
+    fn lay_out_root(&mut self, key: RootKey) -> Result<&RootLayout<'_>, Refusal> {
         let root = self.plans.root(key);
         let order = self.layout.roots.len();
         let mut bare = Vec::new();
@@ -614,6 +594,8 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
             &mut self.layout.prelude,
             &mut bare,
             self.source,
+            self.extents,
+            &mut self.layout.dropped,
         );
         let node = match &root.node {
             PlanNode::Element(element) if element.spread.is_some() => {
@@ -626,27 +608,27 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
                 unreachable!("not a root")
             }
         };
-        let shape = if shape {
-            shape::node(&node)
-        } else {
-            // Only whether a root has setup matters to the traversal of roots that hold none.
-            let setup = match &node {
-                NodeLayout::Template(template) if !template.temps.is_empty() => {
-                    vec![solid_plan::Stmt::Var(solid_plan::Out::none())]
-                }
-                NodeLayout::Template(_)
-                | NodeLayout::Component(_)
-                | NodeLayout::Fragment(_)
-                | NodeLayout::Spread(_) => Vec::new(),
-            };
-            solid_plan::Shape {
-                setup,
-                value: solid_plan::Out::none(),
-            }
-        };
-        self.layout
+        Ok(self
+            .layout
             .roots
-            .insert(key, RootLayout { node, order, bare });
-        Ok(shape)
+            .entry(key)
+            .insert_entry(RootLayout { node, order, bare })
+            .into_mut())
+    }
+}
+
+impl solid_plan::LayOut for RootLowering<'_, '_, '_, '_, '_> {
+    type Error = Refusal;
+
+    fn dropped(&self, jsx: oxc_syntax::node::NodeId) -> bool {
+        self.layout.dropped.holds(jsx)
+    }
+
+    fn capture_name(&mut self) -> String {
+        self.names.fresh("_self$")
+    }
+
+    fn lay_out(&mut self, key: RootKey) -> Result<(), Refusal> {
+        self.lay_out_root(key).map(|_| ())
     }
 }

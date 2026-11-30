@@ -3,7 +3,7 @@
 //! that set it up (`docs/legacy-universal-inventory.md`).
 //!
 //! Universal shares everything but native elements with the DOM: components, fragments, holes
-//! and their conditions, the traversal and the splicer are the DOM emitter's, laid out by the same
+//! and their conditions, the layout order and the splicer are the DOM emitter's, laid out by the same
 //! [`Lowering`] under the options universal output shares ([`UniversalOptions::shared`]). Only
 //! the element layout is this module's. Legacy flattens a root's native subtree into three lists
 //! (Babel's `transformElement` results merged into their parent's): creations, statements and
@@ -16,8 +16,7 @@
 //! and for `prop:` attributes), text nodes (merged with folded expressions, named when the
 //! element has several children), nested elements, component and fragment children, and holes
 //! (`insert` with its anchor, conditions memoized on the lowered branches), and the roots nested
-//! in it: lowered through the traversal's `Inline` hook where legacy lowers them in the middle of
-//! their element, by the deferred walk elsewhere ([`shape`] describes where they end up).
+//! in it, laid out after it in source order.
 //! Refused: `children` attributes.
 
 use oxc_allocator::Vec as ArenaVec;
@@ -29,8 +28,8 @@ use oxc_ast::builder::AstBuilder;
 use oxc_span::Span;
 use oxc_str::Ident;
 use solid_plan::{
-    AttrSlot, Condition, Element, ExprRef, Fold, InlineValue, Insert, Out, PlanExpr, PlanNode,
-    RefKind, Shape, Spread, SpreadEntry, SpreadForm, SpreadValue, Step, Stmt, Unsupported,
+    AttrSlot, Condition, Element, ExprRef, Fold, InlineValue, Insert, PlanExpr, PlanNode, RefKind,
+    Spread, SpreadEntry, SpreadForm, SpreadValue, Unsupported,
 };
 
 use crate::attrs::numbered_id;
@@ -38,7 +37,6 @@ use crate::build::{
     Built, Sources, call_named, identifier, named_pattern, parameter, string, var_statement,
 };
 use crate::lower::Lowering;
-use crate::shape;
 use crate::{
     AttrValue, DomOptions, HoleValue, InsertCall, Marker, NodeInsert, NodeLayout, RefCall, Refusal,
 };
@@ -372,7 +370,9 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                     (InlineValue::Text(text), _) => AttrValue::Text(text.clone()),
                     // A literal as written stays as it is.
                     (InlineValue::Folded(_), Some((source, true))) => AttrValue::Source(*source),
+                    // The folded value replaces the expression, and the roots in it.
                     (InlineValue::Folded(folded), Some((source, false))) => {
+                        self.drop_source(source.0);
                         AttrValue::Folded(folded.clone(), *source)
                     }
                     (InlineValue::Folded(_), None) => unreachable!("folded from an expression"),
@@ -408,9 +408,6 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                 });
                 let value = folded_value(*source, fold.as_ref());
                 let dynamic = *dynamic && !*marked;
-                if !(effect && dynamic) {
-                    self.walk_inline(*source)?;
-                }
                 (name, *span, value, *span, dynamic, *called_function)
             }
             AttrSlot::Event {
@@ -423,9 +420,6 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                 let PlanExpr::Source(source) = handler.value else {
                     unreachable!("a handler comes from source");
                 };
-                if !(effect && *dynamic) {
-                    self.walk_inline(source)?;
-                }
                 let value = AttrValue::Source(source);
                 (name, *span, value, *span, *dynamic, handler.called_function)
             }
@@ -433,7 +427,6 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                 let PlanExpr::Source(value) = reference.value else {
                     unreachable!("a ref comes from source");
                 };
-                self.walk_inline(value)?;
                 self.request("ref");
                 let ref_id =
                     (reference.kind != RefKind::Callable).then(|| self.cx.names.fresh("_ref$"));
@@ -551,10 +544,6 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                     text_span,
                 } => ("$key", *span, value, *text_span),
             };
-            let source = match value {
-                SpreadValue::Expression { value, .. } => Some(*value),
-                SpreadValue::Bare | SpreadValue::Text(_) => None,
-            };
             let (value, dynamic) = match value {
                 SpreadValue::Bare => (AttrValue::True, None),
                 SpreadValue::Text(text) => (AttrValue::Text(text.clone()), None),
@@ -566,10 +555,21 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                     condition,
                     called_function,
                     ..
-                } => (
-                    folded_value(*value, fold.as_ref()),
-                    dynamic.then_some((*value, condition.as_ref(), *container, *called_function)),
-                ),
+                } => {
+                    // A literal folded value replaces the expression, and the roots in it.
+                    if !*dynamic && matches!(fold, Some(Fold::Literal(_))) {
+                        self.drop_source(value.0);
+                    }
+                    (
+                        folded_value(*value, fold.as_ref()),
+                        dynamic.then_some((
+                            *value,
+                            condition.as_ref(),
+                            *container,
+                            *called_function,
+                        )),
+                    )
+                }
             };
             // A `ref` (one written without an expression is a prop here) and `prop:` keep the
             // attribute path.
@@ -611,12 +611,6 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                     called_function,
                 });
             } else {
-                // Legacy walks the value as it folded it: a literal holds no root.
-                if let Some(source) = source
-                    && !matches!(value, AttrValue::Folded(..))
-                {
-                    self.walk_inline(source)?;
-                }
                 writes.push(Call::SetProp {
                     element: id.to_owned(),
                     prop: Prop {
@@ -772,32 +766,16 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
     /// A hole as `insert` receives it: as written, behind a thunk, a zero-argument call's
     /// callee, or a condition with its outermost test hoisted into a `_c$` memo (named now).
     fn hole(&mut self, insert: &'p Insert) -> Result<InsertCall<'p>, Refusal> {
-        // Legacy lowers the roots in a hole before it wraps it: a lowered `<Show>`'s ternary
-        // in order, its consequent a root of its own.
         let value = match &insert.value {
-            PlanExpr::Source(value) => {
-                self.walk_inline(*value)?;
-                HoleValue::Source(*value)
-            }
-            PlanExpr::Show(ternary) => {
-                self.walk_inline(ternary.when)?;
-                if let Some(body) = ternary.body {
-                    self.lower_inline(body)?;
-                }
-                if let Some(fallback) = ternary.fallback {
-                    self.walk_inline(fallback)?;
-                }
-                HoleValue::Show(ternary)
-            }
+            PlanExpr::Source(value) => HoleValue::Source(*value),
+            PlanExpr::Show(ternary) => HoleValue::Show(ternary),
             PlanExpr::Folded(_) | PlanExpr::Synth(_) => unreachable!("holes come from source"),
         };
         self.request("insert");
         let shape = match &insert.hole {
             solid_plan::Hole::Raw => crate::Shape::Raw,
-            // Legacy wraps the hole's value as it lowered it.
-            solid_plan::Hole::Thunk if self.lowered_callee(&insert.value) => {
-                crate::Shape::LoweredCallee
-            }
+            // A value that is a root lowered to an arrow called in place is handed on as that
+            // arrow, decided when the hole is built (`build`).
             solid_plan::Hole::Thunk => crate::Shape::Thunk,
             solid_plan::Hole::Callee => crate::Shape::Callee,
             solid_plan::Hole::Condition(condition) => {
@@ -822,42 +800,9 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
     }
 }
 
-impl Lowering<'_, '_, '_, '_, '_, '_> {
-    /// Whether a hole's value is a root lowered (inline, just now) to a zero-argument call: an
-    /// arrow called in place around its setup.
-    fn lowered_callee(&self, value: &PlanExpr) -> bool {
-        let PlanExpr::Source(value) = value else {
-            return false;
-        };
-        self.cx
-            .layout
-            .roots
-            .get(&solid_plan::RootKey::Jsx(value.0))
-            .is_some_and(lowered_call)
-    }
-
-    /// The transform walk over `value` (one of the root's expressions) now: legacy lowers the
-    /// roots in a static attribute's value, a ref, a hole and a spread child while it lowers
-    /// their element.
-    fn walk_inline(&mut self, value: ExprRef) -> Result<(), Refusal> {
-        match self.inline.as_deref_mut() {
-            Some(inline) => inline.walk(self.cx, value, &[]),
-            None => Ok(()),
-        }
-    }
-
-    /// Lowers `key`, a root no source node holds (a `<Show>`'s consequent), now.
-    fn lower_inline(&mut self, key: solid_plan::RootKey) -> Result<(), Refusal> {
-        match self.inline.as_deref_mut() {
-            Some(inline) => inline.root(self.cx, key),
-            None => Ok(()),
-        }
-    }
-}
-
 /// Whether a root lowered in place is a zero-argument call: an arrow called at once around its
 /// setup (a fragment is its one child's value).
-fn lowered_call(layout: &NodeLayout<'_>) -> bool {
+pub(crate) fn lowered_call(layout: &NodeLayout<'_>) -> bool {
     match layout {
         NodeLayout::Fragment(fragment) => match (
             fragment.plan.children.as_slice(),
@@ -869,7 +814,26 @@ fn lowered_call(layout: &NodeLayout<'_>) -> bool {
         NodeLayout::Template(_)
         | NodeLayout::Native(_)
         | NodeLayout::Component(_)
-        | NodeLayout::Root(_) => shape::has_setup(layout),
+        | NodeLayout::Root(_) => has_setup(layout),
+    }
+}
+
+/// Whether a root's output has setup: statements before its value.
+fn has_setup(node: &NodeLayout<'_>) -> bool {
+    match node {
+        NodeLayout::Template(layout) => layout.has_setup(),
+        NodeLayout::Native(layout) => layout.has_setup(),
+        NodeLayout::Component(layout) => layout.plan.props.iter().any(|prop| {
+            matches!(
+                prop,
+                solid_plan::PropEntry::Ref {
+                    kind: solid_plan::ComponentRef::Call,
+                    ..
+                }
+            )
+        }),
+        NodeLayout::Fragment(_) => false,
+        NodeLayout::Root(_) => unreachable!("only asked of a root's own layout"),
     }
 }
 
@@ -893,103 +857,6 @@ fn push_text(planned: &mut Vec<Planned<'_>>, value: String) {
         last.push_str(&value);
     } else {
         planned.push(Planned::Text { value, id: None });
-    }
-}
-
-/// What a universal root's output looks like to legacy's walks ([`crate::shape`]): where
-/// [`build`] puts each source expression.
-pub(crate) fn shape(layout: &NativeLayout<'_>) -> Shape {
-    if !layout.has_setup() {
-        return shape::value(created_out(&layout.creations[0]));
-    }
-    let mut setup = Vec::with_capacity(layout.creations.len() + layout.calls.len() + 1);
-    setup.extend(
-        layout
-            .creations
-            .iter()
-            .map(|creation| Stmt::Var(created_out(creation))),
-    );
-    for call in &layout.calls {
-        setup.push(match call {
-            Call::InsertNode { .. } => Stmt::Expression(Out::none()),
-            Call::Ref(reference) => shape::ref_statement(reference),
-            Call::SetProp { prop, .. } => Stmt::Expression(shape::attr_out(&prop.value)),
-            Call::Spread(spread) => Stmt::Expression(spread_out(spread)),
-            Call::Insert(insert) => Stmt::Expression(shape::scoped(insert)),
-            Call::InsertValue(insert) => {
-                Stmt::Expression(shape::in_place(shape::node(&insert.node)))
-            }
-        });
-    }
-    if let Some(effect) = &layout.effect {
-        setup.push(Stmt::Expression(effect_out(effect)));
-    }
-    Shape {
-        setup,
-        value: Out::none(),
-    }
-}
-
-/// `created`: an element's props in order.
-fn created_out(creation: &Creation) -> Out {
-    match &creation.init {
-        Created::Text(_) => Out::none(),
-        Created::Element { props, .. } => Out::Seq(
-            props
-                .iter()
-                .map(|prop| shape::attr_out(&prop.value))
-                .collect(),
-        ),
-    }
-}
-
-/// `spread_statement`: the sources in order, the running objects' getters functions.
-fn spread_out(spread: &SpreadCall) -> Out {
-    let source = |source: &SpreadSource| match source {
-        SpreadSource::Value { value, form, .. } => match form {
-            SpreadForm::Raw | SpreadForm::Marked => Out::source(*value),
-            SpreadForm::Thunk => Out::returning(Out::source(*value)),
-            SpreadForm::Callee => Out::part(*value, vec![Step::Callee]),
-        },
-        SpreadSource::Object { props, .. } => Out::Seq(
-            props
-                .iter()
-                .map(|prop| match prop {
-                    SpreadProp::Init(prop) => shape::attr_out(&prop.value),
-                    SpreadProp::Getter {
-                        value, condition, ..
-                    } => Out::returning(match condition {
-                        Some((condition, _)) => shape::inline_condition(*value, &[], condition),
-                        None => Out::source(*value),
-                    }),
-                })
-                .collect(),
-        ),
-    };
-    Out::Seq(spread.sources.iter().map(source).collect())
-}
-
-/// `effect_statement`: the getter (the setter holds no source).
-fn effect_out(effect: &Effect) -> Out {
-    match effect.slots.as_slice() {
-        [slot] => match &slot.value {
-            AttrValue::Source(value) if slot.called_function => {
-                Out::part(*value, vec![Step::Callee])
-            }
-            value @ (AttrValue::Source(_)
-            | AttrValue::Text(_)
-            | AttrValue::True
-            | AttrValue::Folded(..)
-            | AttrValue::Object { .. }
-            | AttrValue::Part { .. }
-            | AttrValue::NoInline(..)) => Out::concise(shape::attr_out(value)),
-        },
-        slots => Out::returning(Out::Seq(
-            slots
-                .iter()
-                .map(|slot| shape::attr_out(&slot.value))
-                .collect(),
-        )),
     }
 }
 
@@ -1043,9 +910,15 @@ pub(crate) fn build<'a>(
             Call::Spread(spread) => {
                 setup.push(spread_statement(ast, spread, memo, suffix, sources));
             }
-            Call::Insert(insert) => setup.push(crate::build::insert_statement(
-                ast, insert, memo, suffix, sources,
-            )),
+            // Legacy hands on a hole's value that is a root lowered to an arrow called in place
+            // as that arrow (Babel's zero-argument call unwrapping), instead of wrapping it.
+            Call::Insert(insert) => {
+                let lowered = matches!(insert.shape, crate::Shape::Thunk)
+                    && matches!(insert.value, HoleValue::Source(value) if sources.lowered_call(value));
+                setup.push(crate::build::insert_statement(
+                    ast, insert, lowered, memo, suffix, sources,
+                ));
+            }
             Call::InsertValue(insert) => setup.push(crate::build::node_insert_statement(
                 ast, insert, memo, suffix, sources,
             )),

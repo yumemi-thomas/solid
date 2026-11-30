@@ -3,7 +3,7 @@
 
 use oxc_span::{SPAN, Span};
 use solid_kernel::Diagnostic;
-use solid_plan::{Element, Hole, Inline, Insert, InsertKind, PlanNode, Unsupported};
+use solid_plan::{Element, Hole, Insert, InsertKind, PlanNode, Unsupported};
 use solid_semantic::static_value::StaticValue;
 
 use crate::html::*;
@@ -11,13 +11,6 @@ use crate::{
     Declaration, DeclarationInit, DomEmitter, EffectSlot, InsertCall, Label, Marker, NodeInsert,
     NodeLayout, Operation, Refusal, RootLayout, RootLowering, Shape, Walk, register,
 };
-
-/// The traversal's re-entry hook, for as long as `inline` is borrowed.
-pub(crate) fn reborrow<'s, L: solid_plan::Lower>(
-    inline: &'s mut (dyn Inline<L> + '_),
-) -> &'s mut (dyn Inline<L> + 's) {
-    inline
-}
 
 /// Where an element sits, for closing-tag omission.
 #[derive(Clone, Default)]
@@ -69,9 +62,6 @@ pub(crate) struct Lowering<'r, 'e, 'o, 'n, 't, 'p> {
     /// The module's names, imports, templates and delegated events, and the roots laid out so
     /// far.
     pub(crate) cx: &'r mut RootLowering<'e, 'o, 'n, 't, 'p>,
-    /// Universal output, for a root that holds other roots: the traversal, re-entered for one of
-    /// the root's expressions while the root is laid out (legacy lowers the roots in it first).
-    pub(crate) inline: Option<&'r mut dyn Inline<RootLowering<'e, 'o, 'n, 't, 'p>>>,
     pub(crate) declarations: Vec<Declaration>,
     pub(crate) operations: Vec<Operation<'p>>,
     /// The root's dynamic attribute bindings, for its one effect.
@@ -105,16 +95,12 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         format!("{base}:{line}:{}", column + 1)
     }
 
-    pub(crate) fn new(
-        cx: &'r mut RootLowering<'e, 'o, 'n, 't, 'p>,
-        inline: Option<&'r mut dyn Inline<RootLowering<'e, 'o, 'n, 't, 'p>>>,
-    ) -> Self {
+    pub(crate) fn new(cx: &'r mut RootLowering<'e, 'o, 'n, 't, 'p>) -> Self {
         Self {
             universal: cx.emitter.is_universal(),
             emitter: cx.emitter,
             source: cx.source,
             cx,
-            inline,
             declarations: Vec::new(),
             operations: Vec::new(),
             effect_slots: Vec::new(),
@@ -129,6 +115,25 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
 
     pub(crate) fn request(&mut self, helper: &str) {
         self.request_as(helper, helper);
+    }
+
+    /// Leaves the source subtree of `node` out of the output: the roots in it are never laid
+    /// out.
+    pub(crate) fn drop_source(&mut self, node: oxc_syntax::node::NodeId) {
+        self.cx.layout.dropped.push(self.cx.extents, node);
+    }
+
+    /// Keeps the source subtree of `node` in the output, inside a dropped one.
+    pub(crate) fn keep_source(&mut self, node: oxc_syntax::node::NodeId) {
+        self.cx.layout.dropped.keep(self.cx.extents, node);
+    }
+
+    /// A textarea's default value replaces its children: they are dropped, with the roots in
+    /// them.
+    pub(crate) fn drop_children(&mut self, children: &[PlanNode]) {
+        for child in children {
+            self.cx.layout.dropped.push_node(self.cx.extents, child);
+        }
     }
 
     /// `helper`'s import under the name it is `imported` as (a configured wrapper's).
@@ -152,8 +157,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
 
     /// A lowering for another template root, sharing this one's module state.
     pub(crate) fn fresh(&mut self) -> Lowering<'_, 'e, 'o, 'n, 't, 'p> {
-        let inline = self.inline.as_mut().map(|inline| reborrow(&mut **inline));
-        Lowering::new(self.cx, inline)
+        Lowering::new(self.cx)
     }
 
     /// Lays out a node lowered in place: a template root, a universal root, a component call
@@ -198,12 +202,16 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         if !is_void_element(tag) {
             if let Some(content) = content {
                 // A textarea's default value replaces its children.
+                self.drop_children(&element.children);
                 template.push_both(&content);
             } else if placeholder && !element.flags.has_jsx_children {
                 // A dynamic `textContent` writes into a single-space text node.
                 template.html.push(' ');
             } else if tag != "noscript" {
                 self.children(element, &element_id, &CloseContext::root(), &mut template)?;
+            } else {
+                // The DOM never renders a `<noscript>`'s children.
+                self.drop_children(&element.children);
             }
         }
         // Every claimed marker is declared by the node it was claimed for (legacy left one
@@ -269,16 +277,18 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         // rendered it: it never builds its markup.
         let adopted =
             hydrate && (element.flags.server_only || matches!(tag, "html" | "head" | "body"));
-        let template = (!adopted).then(|| {
-            self.request("template");
-            register(
-                &mut self.cx.layout.templates,
-                self.cx.names,
-                template,
-                flag,
-                element.span,
-            )
-        });
+        let template = (!adopted)
+            .then(|| {
+                self.request("template");
+                register(
+                    &mut self.cx.layout.templates,
+                    self.cx.names,
+                    template,
+                    flag,
+                    element.span,
+                )
+            })
+            .transpose()?;
         if hydrate {
             self.request("getNextElement");
         }
@@ -361,6 +371,8 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
                     }
                 }
                 PlanNode::Insert(insert) if !insert.spread && insert.folded.is_some() => {
+                    // The folded text replaces the expression, and the roots in it.
+                    self.drop_children(std::slice::from_ref(&children[index]));
                     let text = insert
                         .folded
                         .clone()
@@ -429,7 +441,13 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
                         last_element: Some(index) == last,
                         to_be_closed: child_context.clone(),
                     };
-                    if let Some(nested) = emitter.static_template(child, &child_context)? {
+                    let mut dropped = Vec::new();
+                    if let Some(nested) =
+                        emitter.static_template(child, &child_context, &mut dropped)?
+                    {
+                        for node in dropped {
+                            self.drop_source(node);
+                        }
                         template.append(nested);
                         let claimed = self.take_claim(&children[index])?;
                         if claimed.is_some() || detect_expressions(emitter, children, index) {
@@ -792,11 +810,15 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         template.push_both(">");
         if let Some(content) = content {
             // A textarea's default value replaces its children.
+            self.drop_children(&element.children);
             template.push_both(&content);
         } else if placeholder && !element.flags.has_jsx_children {
             template.html.push(' ');
         } else if tag != "noscript" {
             self.children(element, &element_id, context, &mut template)?;
+        } else {
+            // The DOM never renders a `<noscript>`'s children.
+            self.drop_children(&element.children);
         }
         if self.emitter.should_close(tag, context) {
             push_close(&mut template.html, tag);
@@ -1064,11 +1086,13 @@ impl DomEmitter<'_> {
     }
 
     /// A nested element inlined into its parent's template, or `None` when it needs its own
-    /// reference.
+    /// reference; `replaced` gets the source nodes of the children a textarea's default value
+    /// replaces.
     fn static_template(
         &self,
         element: &Element,
         context: &CloseContext,
+        replaced: &mut Vec<oxc_syntax::node::NodeId>,
     ) -> Result<Option<TemplateHtml>, Refusal> {
         let tag = element.tag.as_str();
         if element.flags.claim_target || self.captures_owner(element) || element.spread.is_some() {
@@ -1078,9 +1102,16 @@ impl DomEmitter<'_> {
         let Some(content) = self.static_attributes(element, &mut template.html)? else {
             return Ok(None);
         };
+        // A template attribute is a literal: the expressions it folds are dropped.
+        for slot in &element.attrs {
+            crate::attrs::slot_source(slot, &mut |node| replaced.push(node));
+        }
         template.push_both(">");
         if let Some(content) = content {
             // A textarea's default value replaces its children.
+            for child in &element.children {
+                child.source_nodes(&mut |node| replaced.push(node));
+            }
             template.push_both(&content);
         } else if tag != "noscript" {
             let child_context = self.child_close_context(tag, context);
@@ -1097,6 +1128,8 @@ impl DomEmitter<'_> {
                         let Some(value) = &insert.folded else {
                             return Ok(None);
                         };
+                        // The folded text replaces the expression.
+                        child.source_nodes(&mut |node| replaced.push(node));
                         template.push_both(&escape_text_value(&value.clone().into_text()));
                     }
                     PlanNode::Element(child) if child.universal => {
@@ -1109,6 +1142,7 @@ impl DomEmitter<'_> {
                                 last_element: Some(index) == last,
                                 to_be_closed: child_context.clone(),
                             },
+                            replaced,
                         )?
                         else {
                             return Ok(None);
@@ -1120,6 +1154,11 @@ impl DomEmitter<'_> {
                     | PlanNode::Fragment(_)
                     | PlanNode::Foreign(_) => return Ok(None),
                 }
+            }
+        } else {
+            // The DOM never renders a `<noscript>`'s children.
+            for child in &element.children {
+                child.source_nodes(&mut |node| replaced.push(node));
             }
         }
         if self.should_close(tag, context) {

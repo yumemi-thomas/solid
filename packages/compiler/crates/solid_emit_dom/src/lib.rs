@@ -31,7 +31,7 @@
 use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use solid_kernel::{Diagnostic, Imports, Names};
-use solid_plan::{Component, Condition, ExprRef, Fragment, Lower, Plans, RootKey, Unsupported};
+use solid_plan::{Component, Condition, ExprRef, Fragment, Plans, RootKey, Unsupported};
 
 mod attrs;
 pub mod build;
@@ -39,7 +39,6 @@ mod build_component;
 mod component;
 mod html;
 mod lower;
-mod shape;
 pub mod universal;
 
 pub use build::{
@@ -99,12 +98,6 @@ pub enum Refusal {
     Unsupported(Unsupported),
     /// The compile error legacy reports.
     Error(Diagnostic),
-}
-
-impl solid_plan::Stop for Refusal {
-    fn is_refusal(&self) -> bool {
-        matches!(self, Refusal::Unsupported(_))
-    }
 }
 
 impl From<Unsupported> for Refusal {
@@ -499,8 +492,8 @@ pub enum NodeLayout<'p> {
     Fragment(FragmentLayout<'p>),
     /// A universal root: renderer calls instead of a template.
     Native(Box<NativeLayout<'p>>),
-    /// Dynamic mode: another renderer's element, a root of its own the traversal lays out
-    /// later (legacy's DOM transform leaves it raw), built here from this root's expressions.
+    /// Dynamic mode: another renderer's element, a root of its own laid out after this one
+    /// (legacy's DOM transform leaves it raw), built here from this root's expressions.
     Root(RootKey),
 }
 
@@ -542,6 +535,9 @@ pub struct Layout<'p> {
     pub captures: Vec<solid_plan::Capture>,
     /// The name each captured `this` is written as, by its `ThisExpression` node.
     pub this_names: FxHashMap<oxc_syntax::node::NodeId, String>,
+    /// The source subtrees (first and last node) a laid-out root's output drops: the roots in
+    /// them are never laid out.
+    pub(crate) dropped: solid_plan::Dropped,
 }
 
 pub struct DomEmitter<'o> {
@@ -687,11 +683,10 @@ impl<'o> DomEmitter<'o> {
         }
     }
 
-    /// Lays out every root of `program` in the order legacy lowers them
-    /// ([`solid_plan::traverse`]), then validates the templates in registration order.
+    /// Lays out every root of `program` in source order ([`Plans::order`]), each root a parent's
+    /// output drops left out, then validates the templates in registration order.
     pub fn layout<'p>(
         &self,
-        program: &oxc_ast::ast::Program<'_>,
         plans: &'p Plans,
         extents: &solid_semantic::Extents,
         names: &mut Names<'_>,
@@ -704,19 +699,14 @@ impl<'o> DomEmitter<'o> {
             names,
             imports,
             source,
+            extents,
             layout: Layout::default(),
             lines: std::cell::OnceCell::new(),
         };
-        let mode = if self.is_universal() {
-            solid_plan::Mode::Universal
-        } else {
-            solid_plan::Mode::Dom
-        };
-        let order = solid_plan::traverse(program, plans, extents, &mut lowering, mode)?;
+        let captures = solid_plan::lay_out(plans, &mut lowering, !self.is_universal())?;
         let mut layout = lowering.layout;
-        if !order.captures.is_empty() {
-            let names: FxHashMap<RootKey, &str> = order
-                .captures
+        if !captures.is_empty() {
+            let names: FxHashMap<RootKey, &str> = captures
                 .iter()
                 .flat_map(|capture| {
                     capture
@@ -729,14 +719,8 @@ impl<'o> DomEmitter<'o> {
                 .this_sites
                 .iter()
                 .filter_map(|(&node, owner)| Some((node, (*names.get(owner)?).to_owned())))
-                .chain(
-                    order
-                        .captured_tags
-                        .iter()
-                        .map(|key| (plans.this_tags[key], names[key].to_owned())),
-                )
                 .collect();
-            layout.captures = order.captures;
+            layout.captures = captures;
         }
         if self.options.validate {
             for template in &layout.templates {
@@ -751,59 +735,54 @@ impl<'o> DomEmitter<'o> {
     }
 }
 
-/// Lays out each root when the traversal reaches it, and describes its output.
+impl solid_plan::LayOut for RootLowering<'_, '_, '_, '_, '_> {
+    type Error = Refusal;
+
+    fn dropped(&self, jsx: oxc_syntax::node::NodeId) -> bool {
+        self.layout.dropped.holds(jsx)
+    }
+
+    fn capture_name(&mut self) -> String {
+        self.names.fresh("_self$")
+    }
+
+    fn lay_out(&mut self, key: RootKey) -> Result<(), Refusal> {
+        let plans = self.plans;
+        let laid_out = Lowering::new(self).node(&plans.root(key).node)?;
+        self.layout.roots.insert(key, laid_out);
+        Ok(())
+    }
+}
+
+/// Lays out each root, in source order.
 pub(crate) struct RootLowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) emitter: &'e DomEmitter<'o>,
     pub(crate) plans: &'p Plans,
     pub(crate) names: &'n mut Names<'t>,
     pub(crate) imports: &'n mut Imports,
     pub(crate) source: &'e str,
+    /// Which nodes hold which roots: the subtree an expression a root's output drops spans.
+    pub(crate) extents: &'e solid_semantic::Extents,
     pub(crate) layout: Layout<'p>,
     /// The source's line starts, read when the first dev `loc` is written.
     pub(crate) lines: std::cell::OnceCell<solid_kernel::location::Lines>,
 }
 
-impl Lower for RootLowering<'_, '_, '_, '_, '_> {
-    type Error = Refusal;
-
-    fn capture_name(&mut self) -> String {
-        self.names.fresh("_self$")
-    }
-
-    fn lower(
-        &mut self,
-        key: RootKey,
-        _placement: solid_plan::Placement,
-        shape: bool,
-        inline: &mut dyn solid_plan::Inline<Self>,
-    ) -> Result<solid_plan::Shape, Refusal> {
-        let plans = self.plans;
-        let root = plans.root(key);
-        // Universal output lowers some of a root's nested roots while it lays the root out.
-        let inline = (self.emitter.is_universal() && !root.nested.is_empty())
-            .then(|| lower::reborrow(inline));
-        let laid_out = Lowering::new(self, inline).node(&root.node)?;
-        let shape = if shape {
-            shape::node(&laid_out)
-        } else {
-            shape::setup_only(&laid_out)
-        };
-        self.layout.roots.insert(key, laid_out);
-        Ok(shape)
-    }
-}
-
-/// Registers a template, deduplicated on its markup (the first registration keeps its name,
-/// flag and location).
+/// Registers a template, deduplicated on its markup (the first registration keeps its name and
+/// location). Two registrations of the same markup with different flags would make the flag
+/// depend on which root is laid out first: refused (batch 5, none known).
 pub(crate) fn register(
     templates: &mut Vec<Template>,
     names: &mut Names<'_>,
     template: lower::TemplateHtml,
     flag: Option<u8>,
     span: Span,
-) -> String {
+) -> Result<String, Refusal> {
     if let Some(existing) = templates.iter().find(|t| t.html == template.html) {
-        return existing.name.clone();
+        if existing.flag != flag {
+            return Err(Unsupported::new(span, "template flag conflict").into());
+        }
+        return Ok(existing.name.clone());
     }
     let name = names.fresh("_tmpl$");
     templates.push(Template {
@@ -813,5 +792,5 @@ pub(crate) fn register(
         flag,
         span,
     });
-    name
+    Ok(name)
 }

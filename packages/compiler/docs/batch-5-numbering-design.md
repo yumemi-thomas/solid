@@ -1,6 +1,7 @@
 # Batch 5 design: source-order numbering (simplification step 26)
 
-Status: design only. Base `origin/rebuild-18-simplify3-landed` (e9939c399). It assumes batch 4
+Status: implemented on `rebuild-20-batch5` (C1-C4, C6; C5a-d not done), see **Implementation**
+at the end. Base `origin/rebuild-18-simplify3-landed` (e9939c399). It assumes batch 4
 (`rebuild-simplify-4`) lands first (§8). Line numbers are at e9939c399, under
 `packages/compiler/`.
 
@@ -429,3 +430,68 @@ simplification step 19), and host-owned errors (`aeaf5b123`, `solid_compile`). E
 - Ask batch 4 **not** to clear any class-D refusal (`cutover.md` §6.4) by teaching `traverse`.
   Those go for free in C4/C5. Any refusal batch 4 clears in emitters must not add `Out` variants.
   If it does, C4 deletes them, and the cost is a rebase.
+
+## Implementation
+
+On `rebuild-20-batch5`, from `rebuild-19-simplify4-landed` (S4.3, 9a63ce783). "Raw" is `solid-diff
+--against` the previous step's snapshot, "canonical" the same with `--canonical`, over the
+in-repo inputs and the corpus (360,582 outcomes).
+
+| Step | Commit | Raw | Canonical | What moved |
+| --- | --- | --- | --- | --- |
+| C1 | 9de1e3bce | 0 | 0 | — |
+| C2 | 29961c820 | 2,319 | 40 | universal and dynamic renumbering; canonically universal-this-tags.tsx and universal-this.tsx (17 tasks each) and dynamic-error-inline-then-own.tsx (6, the error: the element's own, as legacy) |
+| harness | 6240faa62 | 0 | 0 | the canonical form of a Vite chain's maps (below) |
+| C3 | 5d1d94fc0 | 5,492 | 50 | renumbering; canonically the error of dom-removed-nested.tsx (44 tasks) and dom-error-wrapped-declarator.tsx (6 dynamic tasks): the first in source order (§5.2(c)) |
+| C4 | 0b6131799 | 35 | 13 | four probes refused until then (each fell back to legacy) now compile; canonically universal-this-tags.tsx in SSR (11) and dom-this-computed-key.tsx's dynamic dev label (2) |
+| C6 | S5 | 326 | 326 | probe comments only: every outcome of the six probes whose text changed |
+
+At C4's head, against S4.3: 7,138 raw, 103 canonical, on six probes only (C2's 40, C3's 50,
+C4's 13). No corpus outcome moves canonically.
+
+**How it differs from the design.**
+
+- *Captures* (C1). Grouping by the innermost function alone did not match the traversal: an arrow's
+  roots join a capture made around it (they read the same `this`); a non-arrow function starts its
+  own. With that rule the plan's captures equal the traversal's on every input in DOM and SSR. In
+  universal output they differed exactly where C2 changes behaviour.
+- *Dropped roots* (C3). The design expected a few marks (SSR handlers and `prop:` values, bound
+  handler extras, SSR refs). The validator (and 80,000 fuzz iterations on every task) showed the
+  attribute planning drops values in many places (dedupe, special-case properties, class and style
+  merging, child properties beside JSX children, folded values, a `<noscript>`'s children in the
+  DOM). So each emitter drops every attribute value of an element unless it writes it, and keeps
+  what it writes; the innermost decision around a node holds (`Dropped::holds`), and the roots in a
+  root left out are left out. Explicit marks remain for a bound handler's extra elements, a
+  dropped component ref, a textarea's replaced children, a DOM `<noscript>`'s children and folded
+  values.
+- *Canonical form.* A Vite chain's map is the passes' maps joined by line breaks; the canonical
+  form now canonicalizes the last (the transform's) and keeps the others. The S4.3 canonical
+  snapshot was re-recorded with that canonicalizer from S4.3's code.
+- *Parity harness.* Its normalization now inlines template declarations of every kind and drops a
+  bare `var` of generated names (SSR's `Scope.push` temps): their order followed the numbering, and
+  decided the renaming by first appearance. 49 corpus files' Babel verdicts go from `D` to `~`;
+  none the other way.
+- *`JSX in a copied expression`* (C4) is the plan's for an `<option>`'s value, `selected` or sole
+  text; the `&&` left was already kept as written by the plan.
+- *Still refused*: `JSX in a class inside a root` (C5d, not done) and `fragment inside a condition
+  branch` (a plan decision about the branch's dynamic value, not a shape; universal and dynamic).
+
+**Go / no-go** (before C4): 1. C3 against C2: 0 canonical moves outside the 50 first-error fields
+(§5.2(c), each read: the first in source order). 2. `control.rs` compares canonically with legacy
+and passes. 3. The validator never fired: in-repo and corpus, the fuzz gate (0x5eed, 2,000), and
+seeds 0x1, 0x7, 0xbeef, 0x5eed at 20,000 iterations each on every task. 4. C2's canonical moves
+are the two `this`-tag probes plus that first-error field; runtime proof (a) green. 5. C4 is faster
+than rebuild-19 (`solid-diff --bench`, best of 5: jsx/dom 239.27 → 230.31 ms, jsx/ssr 261.33 →
+251.87 ms, jsx/universal 213.85 → 206.27 ms).
+
+**Runtime proofs** (native addon, Node 26.13, jsdom 25.0.1, workspace `solid-js` and
+`@solidjs/web`): (a) universal: `<view make={function () { return <this.Row a={this.a} />; }}>`
+in a class method; calling `make` on another receiver, legacy throws "Comp is not a function", the
+rebuild renders that receiver's `Row`. C4: universal-this-tags.tsx renders under SSR and hydrates
+(nodes adopted, no warning) where legacy's SSR output threw "_v$ is not defined";
+dom-nested-class-fields.tsx SSR→hydrate matches legacy's, nodes adopted, no warning;
+ssr-root-value-root.tsx and dom-show-body-root.tsx render the SSR values legacy does;
+dom-this-computed-key.tsx renders the same DOM.
+
+**Size.** C4 deletes 3,580 lines and adds 220 (order.rs, both shape.rs, `universal::shape`, the
+`Lower` plumbing); C1-C3 added `Plans::order`, `capture.rs` and `layout.rs`.

@@ -18,10 +18,11 @@
 //! 3. The helper imports and constant declarations are sorted (by text, by canonical name) into
 //!    one block at the first one's place; each bare `var` list and the delegated events are
 //!    sorted in place.
-//! 4. The source map becomes the sorted multiset of its mappings, each as (source, original
-//!    line, original column, name, the canonical token at its generated position), after the
-//!    sources and their contents. Column shifts from `_el$9` → `_el$10` and moved template lines
-//!    do not show; a mapping to another source position does.
+//! 4. The source map (a Vite chain's last map, the transform's) becomes the sorted multiset of
+//!    its mappings, each as (source, original line, original column, name, the canonical token
+//!    at its generated position), after the sources and their contents. Column shifts from
+//!    `_el$9` → `_el$10` and moved template lines do not show; a mapping to another source
+//!    position does.
 //! 5. The error, CSS and metadata are kept as they are. The error names the first error only, so
 //!    a different first error (D5) shows.
 //!
@@ -46,10 +47,15 @@ pub fn canonical(outcome: &Outcome, filename: &str) -> Outcome {
         return outcome.clone();
     };
     Outcome {
-        map: outcome
-            .map
-            .as_deref()
-            .map(|map| code.map(map).unwrap_or_else(|| map.to_owned())),
+        map: outcome.map.as_deref().map(|map| match map.rsplit_once('\n') {
+            // A Vite chain's maps, one per pass, joined by line breaks: only the last, the
+            // transform's, maps into the code.
+            Some((passes, last)) => {
+                let last = code.map(last).unwrap_or_else(|| last.to_owned());
+                format!("{passes}\n{last}")
+            }
+            None => code.map(map).unwrap_or_else(|| map.to_owned()),
+        }),
         code: code.text,
         ..outcome.clone()
     }

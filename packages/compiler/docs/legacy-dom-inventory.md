@@ -1,5 +1,9 @@
 # Legacy JSX → DOM transform: inventory for the render plan
 
+> **Batch 5:** the rebuild no longer reproduces legacy's root order (the finding below). Roots are
+> laid out in source order and named in that order; outputs differ from legacy's by numbering
+> only (`solid-diff --canonical`). See `DESIGN.md` **Order**.
+
 What the legacy DOM transform decides, in what order, and what shapes its output text. The
 rebuilt plan and DOM emitter must reproduce all of it byte for byte. Every `file:line` is
 relative to `crates/solid_legacy/src/` at commit `bc9f0152f`. Read it with `DESIGN.md`.

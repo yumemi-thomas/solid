@@ -180,10 +180,7 @@ impl Builder<'_, '_> {
     /// `this` stays as written only in the root's own tag; elsewhere it is captured.
     fn this_callee(&self, this: &ThisExpression, root: bool) -> Result<Callee, Unsupported> {
         Ok(if root {
-            Callee::This {
-                node: this.node_id(),
-                span: this.span,
-            }
+            Callee::This { span: this.span }
         } else {
             Callee::CapturedThis {
                 node: this.node_id(),

@@ -623,7 +623,9 @@ fn compare_props(
         match new.peek() {
             Some((new_span, _)) if *new_span == span => {
                 let (_, new_plan) = new.next().expect("peeked");
-                if new_plan == plan {
+                // Generated names are compared without their numbers: legacy numbers roots in
+                // its walks' order, the rebuild in source order (batch 5).
+                if unnumbered(&new_plan) == unnumbered(&plan) {
                     report.props_agreed += 1;
                 } else {
                     report.props_disagreed.push(PropsMismatch {
@@ -650,6 +652,30 @@ fn compare_props(
             new: Some(describe(&plan)),
         });
     }
+}
+
+/// A hoisted-props plan with each generated name's number dropped (`_v$12` → `_v$`).
+#[allow(clippy::type_complexity)]
+fn unnumbered(
+    plan: &Option<(Vec<String>, Vec<Vec<String>>)>,
+) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+    let name = |name: &String| match name.rfind('$') {
+        Some(dollar)
+            if name.starts_with('_') && name[dollar + 1..].bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            name[..=dollar].to_owned()
+        }
+        _ => name.clone(),
+    };
+    plan.as_ref().map(|(captures, temps)| {
+        (
+            captures.iter().map(name).collect(),
+            temps
+                .iter()
+                .map(|temps| temps.iter().map(name).collect())
+                .collect(),
+        )
+    })
 }
 
 fn clone(options: &TransformOptions) -> TransformOptions {

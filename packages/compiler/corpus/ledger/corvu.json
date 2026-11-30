@@ -85,12 +85,12 @@
   "web/src/components/Background.tsx": "2f1cd524aa a2a417b224 0e3bfc78fc 15f4462fa3 b7f21324c6 b865962e05 7b9e99094b 4e652f8b4b 88d91bf5f8 - - 1b1c13246b/fbdbac88e2 b7f21324c6/67eb9323b7 | ~~~~~~~",
   "web/src/components/Drawer.tsx": "78b3d41527 94753ffe23 03af313198 ac71e0c135 5e4c846a49 d5475d68e5 5bc83006fe e3b6c5028b 0e15242c31 - - fe2791449c/0d47c3228f 5e4c846a49/525408cbda | ~~~~~~~",
   "web/src/components/ThemeSelect.tsx": "092c3ef65b 00daf56f1c 6c6c10c00d f9e8fac602 f82f085156 1a010b29dc 7c065cd8e4 ea9e591bdb 4bce4a12d9 - - 8c759fb425/ea71928d4c f82f085156/349edbefea | ~~~~~~~",
-  "web/src/components/docs/TableOfContents.tsx": "94b0db6299 9cda29e540 fd7c6df1cd 3f98eae0de 641df5a074 b7a7524d6a 11e88479a5 7f5967dd65 566e068a42 - - 56a39e05ec/cc59830656 641df5a074/5d4dfb91df | ~~~~~~~",
-  "web/src/components/docs/code/CopyToClipboard.tsx": "677ff60068 8d38b43ca7 6bbd30d3db 4feb8d6894 d7ea0d270e 5bb571a218 efb6b85637 205979c0ff e82ae688ac - - fea25c7ec5/a02286e9db d7ea0d270e/98f39d3740 | ~~~~~~~",
-  "web/src/components/docs/search/Search.tsx": "2e8c6160b8 cbc5c6d052 0e78b1e9e5 69d4fcd421 6c81037b61 a66f06fd36 74c3ad961f 2eb80b4654 c567f836cc - - cca9a68339/78e97f76d2 6c81037b61/060ff8f805 | ~~~~~~~",
+  "web/src/components/docs/TableOfContents.tsx": "94b0db6299 9cda29e540 fd7c6df1cd 3f98eae0de 641df5a074 cbcef08722 11e88479a5 7f5967dd65 566e068a42 - - 56a39e05ec/cc59830656 641df5a074/5d4dfb91df | ~~~~~~~",
+  "web/src/components/docs/code/CopyToClipboard.tsx": "677ff60068 8d38b43ca7 6bbd30d3db 4feb8d6894 d7ea0d270e 683e1bd856 efb6b85637 205979c0ff e82ae688ac - - fea25c7ec5/a02286e9db d7ea0d270e/98f39d3740 | ~~~~~~~",
+  "web/src/components/docs/search/Search.tsx": "2e8c6160b8 cbc5c6d052 0e78b1e9e5 69d4fcd421 6c81037b61 7705044324 74c3ad961f 2eb80b4654 c567f836cc - - cca9a68339/78e97f76d2 6c81037b61/060ff8f805 | ~~~~~~~",
   "web/src/components/docs/search/SearchDialog.tsx": "96a296d224 96a296d224 96a296d224 96a296d224 96a296d224 96a296d224 96a296d224 96a296d224 96a296d224 - - 96a296d224/d32b883f1e 96a296d224/35feae06b3 | =======",
   "web/src/components/docs/search/SearchItem.tsx": "47e944faea 4c4744a14a 4243f846e1 0baae51c93 f3fd7f1265 60ebb23b08 462b48eaf7 4fad22c6b3 3a85ae1c78 - - e60b809983/d73809afb5 f3fd7f1265/6065cc1baa | ~~~~~~~",
-  "web/src/examples/ExampleWrapper.tsx": "736ed978b1 0814781eb5 6d1542f3d8 4046b47e0a 5ec3bfe7a9 f98927c1ad 84ccd9efae a7cc4fa370 3b04f69cbf - - 4397287c67/547ad9b701 5ec3bfe7a9/b19955542a | DD~~D~D",
+  "web/src/examples/ExampleWrapper.tsx": "9a9d22840c bc1c048cb5 6d1542f3d8 c5d0263692 0ea43aee5f 8107985058 252cc26310 a7cc4fa370 3b04f69cbf - - 4397287c67/547ad9b701 0ea43aee5f/22c6667a5d | ~~~~~~~",
   "web/src/examples/primitives/accordion/basic/css/index.tsx": "eb834aaf9e b17baabcf0 2459496aff ea9614186d 96d89f811a 77363d67ef 1d2e641a70 48547bbef5 fbf6c481f4 - - d8034eeaa2/addbf108aa 96d89f811a/e576800a96 | ~~~~~~~",
   "web/src/examples/primitives/accordion/basic/tailwind/index.tsx": "f40940e5db 24bfc858a2 4711984a5e 048d26c78b 2810a16488 f429c88f6e 27d8128ce7 4529ced686 c2ae7983e9 - - 062e7e626f/ccaedd5291 2810a16488/53932587c9 | ~~~~~~~",
   "web/src/examples/primitives/calendar/basic/css/index.tsx": "6a3756b998 ee7cfc7093 c5e53c6a8f ae02e84485 e78a01ae40 0477a7be1d 3c57e42079 506033d712 a6a787e190 - - f1c1230f24/900621c8a0 e78a01ae40/8263ebb527 | ~~~~~~~",
@@ -125,7 +125,7 @@
   "web/src/examples/primitives/resizable/basic/css/index.tsx": "c205974d1f 705b0f1dc3 0b1ed62748 7ece1a3444 c2e77d45ad 06724876a6 49abdfedad 12236284df d6857314bb - - 6b61b09e39/00ddedda24 c2e77d45ad/af1f03a0d9 | ~~~~~~~",
   "web/src/examples/primitives/resizable/basic/tailwind/index.tsx": "85e799a475 e9f318f255 e5ec3da33b 6d340145c8 670aa76c55 beb62249d8 d6e4707bef af4ba2a9c3 ff4e12a4e4 - - 16359f745e/0f5e215776 670aa76c55/bb6a414d2e | ~~~~~~~",
   "web/src/examples/primitives/resizable/collapsible/tailwind/index.tsx": "c02536fdb0 8189f37d4a 6e79e06dbb 63cfbf0e1e b0a168ed88 0e5f672903 97f7e2ad93 96d49bf4b4 e5c8f318c2 - - 233a6c5c1a/e45cd4b370 b0a168ed88/3ead95ba50 | ~~~~~~~",
-  "web/src/examples/primitives/resizable/hoisting/tailwind/index.tsx": "018a192e43 547f6f017c 5c7d05ddd0 ae86d865b0 9c8eb2996b e87cd2fb4d 2983c70c84 48a2d95a8c ae3675d8e0 - - bae4248c50/dd3c375ecb 9c8eb2996b/72e3533250 | ~~~~~~~",
+  "web/src/examples/primitives/resizable/hoisting/tailwind/index.tsx": "51d47184d9 be159b1d40 5c7d05ddd0 24872b1f1a 569b98697f a9a853f335 1a5fc5342b 48a2d95a8c ae3675d8e0 - - bae4248c50/dd3c375ecb 569b98697f/72e3533250 | ~~~~~~~",
   "web/src/examples/primitives/resizable/icons.tsx": "1c2edec1ec 907984be91 67819b7fb8 7a66b51817 510a3a6685 52a0a983fc 1c2edec1ec d58aeb6678 459b1e9509 - - 97e4227e28/b725903e5b 510a3a6685/d51143733e | DDD~~~D",
   "web/src/examples/primitives/resizable/nested/tailwind/index.tsx": "1e000c7d7b 53ff7ad720 fc1d56e824 4e8418b10d 9e0ff08342 727d981ebb 65bb193e55 0db5e9fd3f 50f1a7966b - - 18ddd91e7b/0cca485c72 9e0ff08342/ba6e47b95b | ~~~~~~~",
   "web/src/examples/primitives/resizable/persistent/tailwind/index.tsx": "8e5f6cbc76 0580128b2a 274c3e26ce 3a54e68c45 2b46462252 70641ae8db 7b7aed895f 2190721523 d07ecaa073 - - ccbdbe7f84/6cd6b162ea 2b46462252/017df6380c | ~~~~~~~",
@@ -133,6 +133,6 @@
   "web/src/examples/primitives/tooltip/basic/tailwind/index.tsx": "3b4a35370f 4d35ead8d7 20d3740444 e65bb90283 a6afc2fc1f 8bfe934c37 2f6f2a8d29 d778a10d1b 6dc7567632 - - 6955e8b761/0cb897a195 a6afc2fc1f/31d965b585 | ~~~~~~~",
   "web/src/examples/primitives/tooltip/icons.tsx": "35ac231f7a f22c2520a5 2e04a44099 86b69ace08 037098ec85 368e34f048 35ac231f7a 1320117e7f ebf2611b51 - - b5b78e2bd3/e77e9eb1c4 037098ec85/fac9badf3a | DDD~~~D",
   "web/src/examples/utilities/list/multi.tsx": "16fb64f19e d458380caf 5e6898c8f7 4a1772753f 4887034bfd 3bca428802 842a3c2435 74bde7c79f 10cc554c4f - - f661a5d711/e4261911c2 4887034bfd/0eb0711751 | ~~~~~~~",
-  "web/src/examples/utilities/list/search.tsx": "0974b2f598 2ab2bcf33c b827c2f693 e358233f39 9b86fac027 a672afac03 921de44598 163ab571ac f502e971bb - - 2b4d06279d/09ccddcaeb 9b86fac027/fbf62636c2 | DD~DD~D"
+  "web/src/examples/utilities/list/search.tsx": "2d2f162994 4406b3b6f8 b827c2f693 4a3fa8944b 8572f00f48 6af5dbe7e6 c3ae0d818c 163ab571ac f502e971bb - - 2b4d06279d/09ccddcaeb 8572f00f48/612e4353d2 | ~~~~~~~"
  }
 }
