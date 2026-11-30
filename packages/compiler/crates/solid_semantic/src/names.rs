@@ -10,12 +10,15 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
 use rustc_hash::FxHashSet;
 
-/// Every name a binding or reference in the module spells.
+/// Every name a binding or reference in the module spells that starts with `_`, as every name
+/// the JSX transform generates does (`_el$`, `_tmpl$2`, …): the others can never collide.
 #[derive(Debug, Default)]
 pub struct TakenNames(FxHashSet<String>);
 
 impl TakenNames {
+    /// Whether the module spells `name`, a generated name (it starts with `_`).
     pub fn contains(&self, name: &str) -> bool {
+        debug_assert!(name.starts_with('_'), "not a generated name: {name}");
         self.0.contains(name)
     }
 }
@@ -52,7 +55,7 @@ struct Scan {
 
 impl Scan {
     fn take(&mut self, name: &str) {
-        if !self.taken.contains(name) {
+        if name.starts_with('_') && !self.taken.contains(name) {
             self.taken.insert(name.to_owned());
         }
     }

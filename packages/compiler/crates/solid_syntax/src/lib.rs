@@ -37,6 +37,14 @@ impl<'a> Module<'a> {
         &self.program.comments
     }
 
+    /// Whether any comment's text (delimiters and surrounding whitespace removed) is `marker`:
+    /// when none is, nothing is marked.
+    pub fn has_marker(&self, marker: &str) -> bool {
+        self.comments()
+            .iter()
+            .any(|comment| comment_text(self.source, comment.span) == marker)
+    }
+
     /// Whether the comments right before `position` start with `marker`: the run of comments
     /// separated only by whitespace and `(`, ending at `position`, whose first comment's text
     /// (delimiters and surrounding whitespace removed) equals `marker`.

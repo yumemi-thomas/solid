@@ -7,14 +7,15 @@ use solid_semantic::{Needs, Options, Shadowing, analyze};
 #[test]
 fn taken_names_are_bindings_and_references_only() {
     let allocator = Allocator::default();
-    let source = "import { a } from 'm'; const b = c.d; label: for (;;) break label; <div e={f} />; type T = U;";
+    // Generated names start with `_`, so only those are recorded.
+    let source = "import { _a } from 'm'; const _b = _c._d; _label: for (;;) break _label; <div _e={_f} />; type _T = _U; const g = h;";
     let module = solid_syntax::parse(&allocator, &Document::new(source, "t.tsx")).unwrap();
     let facts = analyze(&module, Needs::TAKEN_NAMES, &Options::default());
     let taken = facts.taken_names();
-    for name in ["a", "b", "c", "f", "T", "U"] {
+    for name in ["_a", "_b", "_c", "_f", "_T", "_U"] {
         assert!(taken.contains(name), "{name}");
     }
-    for name in ["d", "label", "div", "e", "m"] {
+    for name in ["_d", "_label", "_e", "_m"] {
         assert!(!taken.contains(name), "{name}");
     }
 }

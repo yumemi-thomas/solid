@@ -118,7 +118,8 @@ pub(crate) fn analyze(
         shows: shows.filter(|shows| !shows.is_empty()),
         module,
         scoping,
-        marker: options.static_marker,
+        // Most modules spell no marker: the per-node comment search is skipped then.
+        marker: Some(options.static_marker).filter(|&marker| module.has_marker(marker)),
         namespaces: namespace_imports(&module.program),
         stack: Vec::new(),
         jsx_depth: 0,
@@ -211,7 +212,8 @@ struct Collector<'m, 'a> {
     shows: Option<&'m crate::ShowFacts>,
     module: &'m Module<'a>,
     scoping: &'m Scoping,
-    marker: &'m str,
+    /// The static marker, when a comment of the module reads it.
+    marker: Option<&'m str>,
     namespaces: FxHashSet<SymbolId>,
     /// One entry per open node: the OR of what its finished children contribute.
     stack: Vec<Bits>,
@@ -268,14 +270,14 @@ impl<'a> Visit<'a> for Collector<'_, 'a> {
             }
             let root = adjusted;
             // A copy of `when` lies where no comment precedes it.
-            let marked =
-                substituted.is_none() && self.module.is_marked(kind.span().start, self.marker);
-            let opens_marked = match kind {
-                AstKind::JSXSpreadAttribute(spread) => self.module.opens_with_marker(
-                    spread.span.start + 1,
-                    spread.argument.span().start,
-                    self.marker,
-                ),
+            let marked = substituted.is_none()
+                && self
+                    .marker
+                    .is_some_and(|marker| self.module.is_marked(kind.span().start, marker));
+            let opens_marked = match (kind, self.marker) {
+                (AstKind::JSXSpreadAttribute(spread), Some(marker)) => self
+                    .module
+                    .opens_with_marker(spread.span.start + 1, spread.argument.span().start, marker),
                 _ => false,
             };
             self.facts.insert(
