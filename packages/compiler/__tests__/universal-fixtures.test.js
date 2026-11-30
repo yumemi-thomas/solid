@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { transform } = require("../index");
+const { withoutRejectedRefs } = require("./parity/harness");
 
 const babelUniversalFixtures = path.resolve(
   __dirname,
@@ -82,7 +83,7 @@ function supportedSubset(fixture) {
     case "attributeExpressions":
       return source;
     case "components":
-      return source;
+      return withoutRejectedRefs(source);
     case "conditionalExpressions":
       return source;
     case "fragments":

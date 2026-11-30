@@ -26,13 +26,16 @@ pub mod show;
 pub mod text;
 
 pub use build::build;
-pub use component::is_component_tag;
+pub use component::{guarded_ref_member, is_component_tag};
 pub use coverage::Coverage;
 pub use order::{
     Body, Capture, CapturePlacement, EmitOrder, Inline, Lower, Mode, Out, Placement, Shape, Step,
     Stmt, Stop, traverse,
 };
-pub use precheck::{MODULE_DECLARATION_POSITION, Prechecked, Rejected, member_tag_error, precheck};
+pub use precheck::{
+    MODULE_DECLARATION_POSITION, Prechecked, REF_OPTIONAL_TARGET, Rejected, member_tag_error,
+    precheck,
+};
 
 /// Options that change what a root means (not how a mode prints it).
 #[derive(Clone, Debug, Default)]

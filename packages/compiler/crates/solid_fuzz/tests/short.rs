@@ -17,7 +17,7 @@ const KNOWN: &[(u64, &str)] = &[];
 /// `docs/simplification.md`. Goes with legacy.
 const KNOWN_LEGACY: &[(u64, &str)] = &[
     // Step 5: the first compile error stops the walk.
-    (1999, "5eed-1999-first-error.tsx"),
+    (923, "5eed-923-first-error.tsx"),
     // Step 7: a bare `this` ref is the captured value.
     // Step 8: a hole claims no node inside its run as its marker.
     (340, "5eed-340-claimed-marker.tsx"),
@@ -36,6 +36,8 @@ const KNOWN_LEGACY: &[(u64, &str)] = &[
     (1372, "5eed-1372-folded-text.tsx"),
     (1626, "5eed-1626-folded-text.tsx"),
     (1704, "5eed-1704-folded-text.tsx"),
+    // Batch 4: a `<Show>` callback whose lowering would read differently keeps the component.
+    (637, "5eed-637-show-callback.tsx"),
 ];
 
 #[test]

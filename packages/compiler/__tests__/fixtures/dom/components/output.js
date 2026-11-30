@@ -348,8 +348,6 @@ const template35 = _$createComponent(Comp, { ref(r$) {
 	var _ref$8 = binding?.prop;
 	typeof _ref$8 === "function" || Array.isArray(_ref$8) ? _$applyRef(_ref$8, r$) : !!binding && (binding.prop = r$);
 } });
-const template36 = _$createComponent(Comp, {});
-const template37 = _$createComponent(Comp, {});
 function MyComponent(props) {
 	let el;
 	const others = omit(props, "children");

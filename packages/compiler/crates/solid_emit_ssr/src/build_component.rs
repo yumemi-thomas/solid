@@ -600,7 +600,7 @@ fn assignment_fallback<'a>(
         ),
         // `ref={a?.b}`: `!!a && (a.b = r$)`.
         Expression::ChainExpression(chain) => {
-            let ChainElement::StaticMemberExpression(member) = &chain.expression else {
+            let Some(member) = solid_plan::guarded_ref_member(chain) else {
                 unreachable!("planned only for an optional member");
             };
             guarded(member, element)

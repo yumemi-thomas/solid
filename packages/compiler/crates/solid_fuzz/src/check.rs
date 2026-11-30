@@ -160,12 +160,19 @@ fn check_counted(
 ///   agrees.
 /// - Step 13: an `import` or `export` outside the module top is a compile error, so every field
 ///   of a task whose error is that one moves (mutation moves import lines into functions).
+/// - Batch 4 follow-up A: so is a component ref that is an optional chain other than `a?.b`
+///   (`solid/ref-optional-target`; mutation copies the probes' refs onto other tags).
 fn unintended(differences: Vec<Difference>) -> Vec<Difference> {
-    const MISPLACED: &str =
-        "import and export declarations are only allowed at the top level of a module";
+    const ERRORS: [&str; 2] = [
+        "import and export declarations are only allowed at the top level of a module",
+        "A component ref cannot be an optional chain other than `object?.property`",
+    ];
     let misplaced: Vec<String> = differences
         .iter()
-        .filter(|difference| difference.field == "error" && difference.actual.contains(MISPLACED))
+        .filter(|difference| {
+            difference.field == "error"
+                && ERRORS.iter().any(|error| difference.actual.contains(error))
+        })
         .map(|difference| difference.task.clone())
         .collect();
     let differences: Vec<Difference> = differences

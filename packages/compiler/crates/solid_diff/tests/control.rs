@@ -214,8 +214,28 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         "dom-show-callback-shape.tsx",
     ]
     .contains(&input.filename.as_str());
+    // Batch 4 follow-up A: a component ref that is an optional chain other than `a?.b` is a
+    // compile error (legacy dropped the prop), and `a?.b!` keeps `a?.b`'s guarded assignment
+    // (legacy dropped it: oxc keeps the `!` in the chain). The Babel `components` fixtures
+    // write two such refs.
+    let ref_optional = (task.name.starts_with("jsx/") || task.name.starts_with("vite/"))
+        && ([
+            "dom-error-ref-optional-call.tsx",
+            "dom-error-ref-optional-computed.tsx",
+            "dom-error-ref-optional-deep.tsx",
+            "dom-error-ref-optional-nested.tsx",
+            "dom-ref-optional-kept.tsx",
+        ]
+        .contains(&input.filename.as_str())
+            || input
+                .path
+                .ends_with("babel-plugin/test/__dom_fixtures__/components/code.js")
+            || input
+                .path
+                .ends_with("babel-plugin/test/__universal_fixtures__/components/code.js"));
     tsrx_spans
         || tsrx_shadowing
+        || ref_optional
         || show_kept
         || children_object
         || textarea
@@ -699,6 +719,16 @@ fn rebuilt_transform_falls_back_per_module() {
     ] {
         assert_eq!(coverage(probe), Coverage::NoTemplates, "{probe}");
     }
+    // A component ref that is an optional chain other than `a?.b` is a compile error.
+    for probe in [
+        "dom-error-ref-optional-call.tsx",
+        "dom-error-ref-optional-computed.tsx",
+        "dom-error-ref-optional-deep.tsx",
+        "dom-error-ref-optional-nested.tsx",
+    ] {
+        assert_eq!(coverage(probe), Coverage::NoTemplates, "{probe}");
+    }
+    assert_eq!(coverage("dom-ref-optional-kept.tsx"), Coverage::Templates);
     // An object attribute that is not split, and an object handler, are values as written.
     for probe in [
         "dom-attrs-object-jsx.tsx",

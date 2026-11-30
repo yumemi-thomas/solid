@@ -1810,7 +1810,7 @@ pub(crate) fn assignment_fallback<'a>(
         ),
         // `ref={a?.b}` on a component: `!!a && (a.b = r$)`.
         Expression::ChainExpression(chain) => {
-            let ChainElement::StaticMemberExpression(member) = &chain.expression else {
+            let Some(member) = solid_plan::guarded_ref_member(chain) else {
                 unreachable!("planned only for an optional member");
             };
             let Expression::Identifier(object) = &member.object else {
