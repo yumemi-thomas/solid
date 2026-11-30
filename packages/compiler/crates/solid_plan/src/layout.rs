@@ -8,8 +8,29 @@
 use oxc_syntax::node::NodeId;
 use rustc_hash::FxHashMap;
 
-use crate::order::{Capture, CapturePlacement};
 use crate::{CaptureSite, Plans, RootKey};
+
+/// One `const _self$ = this;` (Babel's `transformThis`) as an output writes it: its name, the
+/// roots that write it, and where it goes.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Capture {
+    pub name: String,
+    pub roots: Vec<RootKey>,
+    pub placement: CapturePlacement,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapturePlacement {
+    /// At the top of this source function or arrow (an expression body becomes a block),
+    /// spanned like it.
+    FunctionTop(NodeId),
+    /// Before this source statement (and the setup hoisted before it), in a class method.
+    BeforeStatement(NodeId),
+    /// Around this root's value: `(() => { const _self$ = this; return value; })()`.
+    Wrap(RootKey),
+    /// At the top of this class property arrow's body, before its root's value.
+    ArrowField(RootKey),
+}
 
 /// What lays roots out: an emitter's module-wide layout state.
 pub trait LayOut {

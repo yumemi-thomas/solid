@@ -1,11 +1,10 @@
 use oxc_allocator::Allocator;
 use solid_kernel::Document;
 use solid_plan::{
-    AttrSlot, Callee, ComponentChild, ComponentRef, Confident, EmitOrder, FragmentChild, Hole,
-    InlineValue, Lower, Mode, Out, PlanNode, PlanOptions, Plans, PropEntry, PropForm, RootKey,
-    RootSite, Shape, Stmt, Unsupported, build, traverse,
+    AttrSlot, Callee, ComponentChild, ComponentRef, Confident, FragmentChild, Hole, InlineValue,
+    PlanNode, PlanOptions, Plans, PropEntry, PropForm, RootKey, RootSite, Unsupported, build,
 };
-use solid_semantic::{Extents, Needs, Options, StaticValue, analyze};
+use solid_semantic::{Needs, Options, StaticValue, analyze};
 
 const BUILT_INS: [&str; 2] = ["For", "Show"];
 
@@ -15,14 +14,6 @@ fn plans(source: &str) -> Result<Plans, Unsupported> {
 
 /// With `For` and `Show` as built-ins, `lowerShow` on when `lower_show` names the module.
 fn plans_with(source: &str, lower_show: Option<&str>) -> Result<Plans, Unsupported> {
-    with_plans(source, lower_show, |_, _, plans| plans)
-}
-
-fn with_plans<T>(
-    source: &str,
-    lower_show: Option<&str>,
-    then: impl FnOnce(&oxc_ast::ast::Program<'_>, &Extents, Result<Plans, Unsupported>) -> T,
-) -> T {
     let allocator = Allocator::default();
     let mut module = solid_syntax::parse(&allocator, &Document::new(source, "t.tsx")).unwrap();
     solid_syntax::normalize_jsx_attribute_values(&allocator, &mut module.program);
@@ -44,69 +35,24 @@ fn with_plans<T>(
         memo_wrapper: true,
         dom_elements: None,
     };
-    then(
-        &module.program,
-        facts.jsx().extents(),
-        build(&module, &facts, &options),
-    )
+    build(&module, &facts, &options)
 }
 
 fn reason(source: &str) -> &'static str {
     plans(source).unwrap_err().reason
 }
 
-/// Lowers a native element as if each of its holes were an `insert` in its setup, anything
-/// else to a value with no source.
-struct Holes<'p>(&'p Plans);
-impl Lower for Holes<'_> {
-    type Error = Unsupported;
-    fn capture_name(&mut self) -> String {
-        "_self$".to_owned()
-    }
-    fn lower(
-        &mut self,
-        key: RootKey,
-        _placement: solid_plan::Placement,
-        _shape: bool,
-        _inline: &mut dyn solid_plan::Inline<Self>,
-    ) -> Result<Shape, Unsupported> {
-        let setup = match &self.0.root(key).node {
-            PlanNode::Element(element) => element
-                .children
-                .iter()
-                .filter_map(|child| match child {
-                    PlanNode::Insert(insert) => match &insert.value {
-                        solid_plan::PlanExpr::Source(value) => {
-                            Some(Stmt::Expression(Out::source(*value)))
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        Ok(Shape {
-            setup,
-            value: Out::none(),
+/// The tags of the roots in the order they are laid out: `Plans::order`.
+fn laid_out_tags(source: &str) -> Vec<String> {
+    let plans = plans(source).unwrap();
+    plans
+        .order
+        .iter()
+        .map(|key| match &plans.root(*key).node {
+            PlanNode::Element(element) => element.tag.clone(),
+            _ => unreachable!(),
         })
-    }
-}
-
-/// The tags of the roots in the order they are lowered.
-fn lowered_tags(source: &str) -> Vec<String> {
-    with_plans(source, None, |program, extents, plans| {
-        let plans = plans.unwrap();
-        let EmitOrder { roots: order, .. } =
-            traverse(program, &plans, extents, &mut Holes(&plans), Mode::Dom).unwrap();
-        order
-            .iter()
-            .map(|key| match &plans.root(*key).node {
-                PlanNode::Element(element) => element.tag.clone(),
-                _ => unreachable!(),
-            })
-            .collect()
-    })
+        .collect()
 }
 
 #[test]
@@ -482,36 +428,28 @@ fn nested_roots_are_planned_with_their_parent() {
 }
 
 #[test]
-fn nested_roots_lower_with_their_statement_or_at_the_end_of_the_list() {
-    // In place, the setup runs in an arrow called at once, processed with the statement.
+fn roots_are_laid_out_in_source_order() {
+    // A nested root after the root holding it, before that root's later siblings, wherever the
+    // output puts its setup.
     assert_eq!(
-        lowered_tags("use(<div>{<i />}</div>); const c = <p />;"),
+        laid_out_tags("use(<div>{<i />}</div>); const c = <p />;"),
         ["div", "i", "p"]
     );
-    // Hoisted before the statement, the setup waits for the end of the list.
     assert_eq!(
-        lowered_tags("const a = <div>{<i />}</div>; const c = <p />;"),
-        ["div", "p", "i"]
-    );
-    // Every root of a statement first, then each one's nested roots, depth first.
-    assert_eq!(
-        lowered_tags("use(<div>{<i>{<b />}</i>}</div>, <p>{<s />}</p>);"),
-        ["div", "p", "i", "b", "s"]
-    );
-    // A function's list ends before the statement holding the function goes on.
-    assert_eq!(
-        lowered_tags("function f() { const a = <div>{<i />}</div>; return a; } const c = <p />;"),
+        laid_out_tags("const a = <div>{<i />}</div>; const c = <p />;"),
         ["div", "i", "p"]
     );
-}
-
-#[test]
-fn a_root_whose_output_drops_its_source_is_never_lowered() {
-    // `Holes` places only holes: an attribute's root never reaches the output, as an SSR
-    // handler's does not, and legacy never lowers it.
     assert_eq!(
-        lowered_tags("const a = <div title={<i />}>{<b />}</div>;"),
-        ["div", "b"]
+        laid_out_tags("use(<div>{<i>{<b />}</i>}</div>, <p>{<s />}</p>);"),
+        ["div", "i", "b", "p", "s"]
+    );
+    assert_eq!(
+        laid_out_tags("function f() { const a = <div>{<i />}</div>; return a; } const c = <p />;"),
+        ["div", "i", "p"]
+    );
+    assert_eq!(
+        laid_out_tags("const a = <div title={<i />}>{<b />}</div>;"),
+        ["div", "i", "b"]
     );
 }
 

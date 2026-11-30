@@ -55,6 +55,7 @@ impl Select {
 }
 
 impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         emitter: &'e SsrEmitter<'o>,
         names: &'n mut Names<'t>,
@@ -185,7 +186,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         Ok(NodeLayout::Template(layout))
     }
 
-    /// Lays out a template root. Where the traversal hoists its setup, its temps are one `var`
+    /// Lays out a template root. Where the splicer hoists its setup, its temps are one `var`
     /// before its statement (legacy let a function body its walk entered first take them).
     pub(crate) fn template(self, element: &'p Element) -> Result<TemplateLayout<'p>, Refusal> {
         self.template_with(element, true, false)

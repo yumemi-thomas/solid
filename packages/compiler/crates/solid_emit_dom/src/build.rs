@@ -293,6 +293,20 @@ impl<'a, 'n> Sources<'a, 'n> {
         (Vec::new(), expression)
     }
 
+    /// A bound handler's handler and data, the roots in them lowered (the elements after them are
+    /// dropped, and the roots in those never laid out).
+    pub(crate) fn take_bound(
+        &mut self,
+        value: ExprRef,
+    ) -> (Expression<'a>, Option<Expression<'a>>) {
+        let (mut handler, mut data) = array_parts(self.remove(value));
+        self.splice(&mut handler);
+        if let Some(data) = &mut data {
+            self.splice(data);
+        }
+        (handler, data)
+    }
+
     /// The span of an expression a folded value replaces, its roots never lowered.
     pub(crate) fn span_of(&mut self, value: ExprRef) -> Span {
         oxc_span::GetSpan::span(&self.remove_raw(value))
@@ -306,7 +320,7 @@ impl<'a, 'n> Sources<'a, 'n> {
     }
 
     /// The expression a generated function returns: a root returned this way is lowered with
-    /// its setup in the function's body (`shape.rs` reports the same).
+    /// its setup in the function's body.
     pub(crate) fn take_returned(&mut self, value: ExprRef) -> (Vec<Statement<'a>>, Expression<'a>) {
         let expression = self.remove(value);
         self.returned(expression)
@@ -1612,7 +1626,16 @@ fn event_statements<'a>(
     sources: &mut Sources<'a, '_>,
 ) -> Vec<Statement<'a>> {
     let span = event.span;
-    let handler = take(sources, event.value);
+    let bound = matches!(
+        event.form,
+        EventForm::DelegatedBound { .. } | EventForm::ListenerBound { .. }
+    );
+    let (handler, data_value) = if bound {
+        let (handler, data) = sources.take_bound(event.value);
+        (handler, data)
+    } else {
+        (take(sources, event.value), None)
+    };
     let element = || identifier(ast, span, &event.element);
     let statement = |expression| Statement::new_expression_statement(span, expression, ast);
     let delegated = |property: String, value| {
@@ -1641,7 +1664,7 @@ fn event_statements<'a>(
     };
     match &event.form {
         EventForm::DelegatedBound { strict: wrap, data } => {
-            let (bound, data_value) = array_parts(handler);
+            let bound = handler;
             let mut statements = vec![delegated(
                 format!("_$${}", event.event),
                 strict(ast, span, bound, *wrap),
@@ -1659,7 +1682,7 @@ fn event_statements<'a>(
             vec![helper(strict(ast, span, handler, *wrap), true)]
         }
         EventForm::ListenerBound { data, strict: wrap } => {
-            let (bound, data_value) = array_parts(handler);
+            let bound = handler;
             let value = match (data, data_value) {
                 (true, Some(data_value)) => {
                     // `e => handler(data, e)`, the data read at dispatch.

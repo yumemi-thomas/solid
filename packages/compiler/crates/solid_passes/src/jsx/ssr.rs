@@ -10,7 +10,7 @@ use oxc_allocator::{TakeIn, Vec as ArenaVec};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{VisitMut, walk_mut};
-use oxc_span::GetSpan;
+use oxc_span::{GetSpan, Span};
 use oxc_syntax::node::NodeId;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashMap;
@@ -20,7 +20,7 @@ use solid_emit_ssr::{
     iife,
 };
 use solid_kernel::{Imports, Names};
-use solid_plan::{CapturePlacement, Plans, RootKey};
+use solid_plan::{CapturePlacement, Plans, RootKey, Unsupported};
 use solid_syntax::Module;
 
 use crate::PassCx;
@@ -34,14 +34,7 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
     let mut imports = Imports::default();
     let source = module.source();
     let extents = cx.facts.jsx().extents();
-    let layout = match emitter.layout(
-        &module.program,
-        plans,
-        extents,
-        &mut names,
-        &mut imports,
-        source,
-    ) {
+    let layout = match emitter.layout(plans, extents, &mut names, &mut imports, source) {
         Ok(layout) => layout,
         Err(Refusal::Unsupported(unsupported)) => {
             cx.unsupported = Some(unsupported);
@@ -114,16 +107,27 @@ pub(super) fn run<'a>(options: &SsrOptions<'_>, module: &mut Module<'a>, cx: &mu
         callback_bodies: &callback_bodies,
         captures: Captures::of(&layout),
         spliced: 0,
+        unlaid: None,
         namespaces: 0,
         in_class_field: false,
     };
     splicer.visit_program(&mut module.program);
-    // A root the output drops is never laid out.
-    debug_assert_eq!(
-        splicer.spliced,
-        layout.roots.len(),
-        "every root laid out is spliced"
-    );
+    // A root the output drops is never laid out, and every root in it is: anything else is a
+    // mistake in what the layout drops, refused rather than printed.
+    if let Some(span) = splicer.unlaid {
+        cx.unsupported = Some(Unsupported::new(
+            span,
+            "a root in the output with no layout",
+        ));
+        return;
+    }
+    if splicer.spliced != layout.roots.len() {
+        cx.unsupported = Some(Unsupported::new(
+            Span::default(),
+            "a root laid out and not in the output",
+        ));
+        return;
+    }
     let program_vars = splicer.program_vars();
     drop(splicer);
 
@@ -200,6 +204,8 @@ struct Splicer<'a, 'f> {
     callback_bodies: &'f FxHashMap<NodeId, RootKey>,
     captures: Captures<'f>,
     spliced: usize,
+    /// A root met in the output with no layout.
+    unlaid: Option<Span>,
     /// The namespaces around the walk.
     namespaces: usize,
     /// The walk is in a class property's value (not an arrow's): a capture arrow there is a
@@ -273,7 +279,11 @@ impl<'a, 'f> Splicer<'a, 'f> {
         } else {
             RootKey::Jsx(node)
         };
-        let layout = self.layout.roots.get(&key)?;
+        let Some(layout) = self.layout.roots.get(&key) else {
+            // Every root in the output is laid out.
+            self.unlaid.get_or_insert(expression.span());
+            return None;
+        };
         if show && !show_body {
             self.built_shows.insert(node);
         }
@@ -577,9 +587,17 @@ impl<'a> VisitMut<'a> for Splicer<'a, '_> {
         }
         if let Some(Taken { key, nested, built }) = self.take(expression) {
             *expression = self.in_place(key, built);
-            // The deferred walk over the output lowers the roots left raw in it.
+            // The deferred walk over the output lowers the roots left raw in it, the value itself
+            // when it is a root as written (a fragment's or a `<Show>` body's one child).
             if nested {
-                walk_mut::walk_expression(self, expression);
+                if matches!(
+                    expression,
+                    Expression::JSXElement(_) | Expression::JSXFragment(_)
+                ) {
+                    self.visit_expression(expression);
+                } else {
+                    walk_mut::walk_expression(self, expression);
+                }
             }
             return;
         }

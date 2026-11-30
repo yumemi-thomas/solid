@@ -31,7 +31,7 @@
 use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use solid_kernel::{Diagnostic, Imports, Names};
-use solid_plan::{Component, Condition, ExprRef, Fragment, Lower, Plans, RootKey, Unsupported};
+use solid_plan::{Component, Condition, ExprRef, Fragment, Plans, RootKey, Unsupported};
 
 mod attrs;
 pub mod build;
@@ -39,7 +39,6 @@ mod build_component;
 mod component;
 mod html;
 mod lower;
-mod shape;
 pub mod universal;
 
 pub use build::{
@@ -99,12 +98,6 @@ pub enum Refusal {
     Unsupported(Unsupported),
     /// The compile error legacy reports.
     Error(Diagnostic),
-}
-
-impl solid_plan::Stop for Refusal {
-    fn is_refusal(&self) -> bool {
-        matches!(self, Refusal::Unsupported(_))
-    }
 }
 
 impl From<Unsupported> for Refusal {
@@ -499,8 +492,8 @@ pub enum NodeLayout<'p> {
     Fragment(FragmentLayout<'p>),
     /// A universal root: renderer calls instead of a template.
     Native(Box<NativeLayout<'p>>),
-    /// Dynamic mode: another renderer's element, a root of its own the traversal lays out
-    /// later (legacy's DOM transform leaves it raw), built here from this root's expressions.
+    /// Dynamic mode: another renderer's element, a root of its own laid out after this one
+    /// (legacy's DOM transform leaves it raw), built here from this root's expressions.
     Root(RootKey),
 }
 
@@ -694,39 +687,12 @@ impl<'o> DomEmitter<'o> {
     /// output drops left out, then validates the templates in registration order.
     pub fn layout<'p>(
         &self,
-        program: &oxc_ast::ast::Program<'_>,
         plans: &'p Plans,
         extents: &solid_semantic::Extents,
         names: &mut Names<'_>,
         imports: &mut Imports,
         source: &str,
     ) -> Result<Layout<'p>, Refusal> {
-        let mode = if self.is_universal() {
-            solid_plan::Mode::Universal
-        } else {
-            solid_plan::Mode::Dom
-        };
-        // Batch 5 (C3): the traversal still lays every root out first, into scratch state, and
-        // checks the roots the loop below lays out and the captures it makes.
-        let traversed = {
-            let mut names = names.clone();
-            let mut imports = imports.clone();
-            let mut lowering = RootLowering {
-                emitter: self,
-                plans,
-                names: &mut names,
-                imports: &mut imports,
-                source,
-                extents,
-                layout: Layout::default(),
-                lines: std::cell::OnceCell::new(),
-            };
-            match solid_plan::traverse(program, plans, extents, &mut lowering, mode) {
-                Ok(order) => Some(order),
-                Err(Refusal::Unsupported(refusal)) => return Err(Refusal::Unsupported(refusal)),
-                Err(Refusal::Error(_)) => None,
-            }
-        };
         let mut lowering = RootLowering {
             emitter: self,
             plans,
@@ -737,36 +703,8 @@ impl<'o> DomEmitter<'o> {
             layout: Layout::default(),
             lines: std::cell::OnceCell::new(),
         };
-        let captures = match lowering.lay_out(!self.is_universal()) {
-            Ok(captures) => captures,
-            // The traversal laid out every root it reached without an error.
-            Err(Refusal::Error(error)) if traversed.is_some() => {
-                if std::env::var_os("SOLID_BATCH5_LOG").is_some() {
-                    eprintln!("BATCH5 error only in the loop: {}", error.message);
-                }
-                return Err(Refusal::Unsupported(Unsupported::new(
-                    Span::default(),
-                    "layout order differs from the traversal",
-                )));
-            }
-            Err(error) => return Err(error),
-        };
+        let captures = solid_plan::lay_out(plans, &mut lowering, !self.is_universal())?;
         let mut layout = lowering.layout;
-        if let Some(order) = traversed
-            && let Err(difference) =
-                solid_plan::check_layout(plans, &order, &layout.roots, &captures)
-        {
-            if std::env::var_os("SOLID_BATCH5_LOG").is_some() {
-                eprintln!(
-                    "BATCH5 {mode:?} {difference} @@ {}",
-                    difference_snippets(source, &difference)
-                );
-            }
-            return Err(Refusal::Unsupported(Unsupported::new(
-                Span::default(),
-                "layout order differs from the traversal",
-            )));
-        }
         if !captures.is_empty() {
             let names: FxHashMap<RootKey, &str> = captures
                 .iter()
@@ -816,14 +754,7 @@ impl solid_plan::LayOut for RootLowering<'_, '_, '_, '_, '_> {
     }
 }
 
-impl RootLowering<'_, '_, '_, '_, '_> {
-    /// Lays every root out in source order ([`solid_plan::lay_out`]).
-    fn lay_out(&mut self, dom: bool) -> Result<Vec<solid_plan::Capture>, Refusal> {
-        solid_plan::lay_out(self.plans, self, dom)
-    }
-}
-
-/// Lays out each root when the traversal reaches it, and describes its output.
+/// Lays out each root, in source order.
 pub(crate) struct RootLowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) emitter: &'e DomEmitter<'o>,
     pub(crate) plans: &'p Plans,
@@ -835,33 +766,6 @@ pub(crate) struct RootLowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) layout: Layout<'p>,
     /// The source's line starts, read when the first dev `loc` is written.
     pub(crate) lines: std::cell::OnceCell<solid_kernel::location::Lines>,
-}
-
-impl Lower for RootLowering<'_, '_, '_, '_, '_> {
-    type Error = Refusal;
-
-    fn capture_name(&mut self) -> String {
-        self.names.fresh("_self$")
-    }
-
-    fn lower(
-        &mut self,
-        key: RootKey,
-        _placement: solid_plan::Placement,
-        shape: bool,
-        _inline: &mut dyn solid_plan::Inline<Self>,
-    ) -> Result<solid_plan::Shape, Refusal> {
-        let plans = self.plans;
-        let root = plans.root(key);
-        let laid_out = Lowering::new(self).node(&root.node)?;
-        let shape = if shape {
-            shape::node(&laid_out)
-        } else {
-            shape::setup_only(&laid_out)
-        };
-        self.layout.roots.insert(key, laid_out);
-        Ok(shape)
-    }
 }
 
 /// Registers a template, deduplicated on its markup (the first registration keeps its name and
@@ -889,40 +793,4 @@ pub(crate) fn register(
         span,
     });
     Ok(name)
-}
-
-/// Batch 5 (C3, development): the source text of each span a layout difference names.
-fn difference_snippets(source: &str, difference: &str) -> String {
-    if let Some(dir) = std::env::var_os("SOLID_BATCH5_DUMP") {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        source.hash(&mut hasher);
-        let _ = std::fs::write(
-            std::path::Path::new(&dir).join(format!("{:016x}.tsx", hasher.finish())),
-            source,
-        );
-    }
-    let mut out = Vec::new();
-    for part in difference.split("Span { start: ").skip(1) {
-        let mut numbers = part
-            .split(|c: char| !c.is_ascii_digit())
-            .filter(|n| !n.is_empty());
-        if let (Some(start), Some(end)) = (numbers.next(), numbers.next())
-            && let (Ok(start), Ok(end)) = (start.parse::<usize>(), end.parse::<usize>())
-        {
-            let line = source[..start.min(source.len())].lines().count();
-            out.push(format!(
-                "{line}:{}",
-                source.get(start..end).unwrap_or("?").replace('\n', " ")
-            ));
-        }
-    }
-    let head: String = source
-        .lines()
-        .find(|l| l.starts_with("//"))
-        .unwrap_or("")
-        .chars()
-        .take(60)
-        .collect();
-    format!("{out:?} [{head}]")
 }

@@ -27,8 +27,8 @@ use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use solid_kernel::{Diagnostic, Imports, Names};
 use solid_plan::{
-    Component, Condition, ExprRef, Fragment, Lower, ObjectValue, PlanNode, Plans, RootKey,
-    ShowTernary, Unsupported,
+    Component, Condition, ExprRef, Fragment, ObjectValue, PlanNode, Plans, RootKey, ShowTernary,
+    Unsupported,
 };
 
 mod attrs;
@@ -40,7 +40,6 @@ mod condition;
 mod escape;
 pub mod hoist;
 mod lower;
-mod shape;
 mod spread;
 mod template;
 
@@ -70,12 +69,6 @@ pub enum Refusal {
     Unsupported(Unsupported),
     /// The compile error legacy reports.
     Error(Diagnostic),
-}
-
-impl solid_plan::Stop for Refusal {
-    fn is_refusal(&self) -> bool {
-        matches!(self, Refusal::Unsupported(_))
-    }
 }
 
 impl From<Unsupported> for Refusal {
@@ -538,39 +531,12 @@ impl<'o> SsrEmitter<'o> {
     /// parent's output drops left out; a root's compile error is the first in that order.
     pub fn layout<'p>(
         &self,
-        program: &oxc_ast::ast::Program<'_>,
         plans: &'p Plans,
         extents: &solid_semantic::Extents,
         names: &mut Names<'_>,
         imports: &mut Imports,
         source: &str,
     ) -> Result<Layout<'p>, Refusal> {
-        // Batch 5 (C3): the traversal still lays every root out first, into scratch state, and
-        // checks the roots the loop below lays out and the captures it makes.
-        let traversed = {
-            let mut names = names.clone();
-            let mut imports = imports.clone();
-            let mut lowering = RootLowering {
-                emitter: self,
-                plans,
-                names: &mut names,
-                imports: &mut imports,
-                source,
-                extents,
-                layout: Layout::default(),
-            };
-            match solid_plan::traverse(
-                program,
-                plans,
-                extents,
-                &mut lowering,
-                solid_plan::Mode::Ssr,
-            ) {
-                Ok(order) => Some(order),
-                Err(Refusal::Unsupported(refusal)) => return Err(Refusal::Unsupported(refusal)),
-                Err(Refusal::Error(_)) => None,
-            }
-        };
         let mut lowering = RootLowering {
             emitter: self,
             plans,
@@ -580,36 +546,8 @@ impl<'o> SsrEmitter<'o> {
             extents,
             layout: Layout::default(),
         };
-        let captures = match solid_plan::lay_out(plans, &mut lowering, false) {
-            Ok(captures) => captures,
-            // The traversal laid out every root it reached without an error.
-            Err(Refusal::Error(error)) if traversed.is_some() => {
-                if std::env::var_os("SOLID_BATCH5_LOG").is_some() {
-                    eprintln!("BATCH5 error only in the loop: {}", error.message);
-                }
-                return Err(Refusal::Unsupported(solid_plan::Unsupported::new(
-                    oxc_span::Span::default(),
-                    "layout order differs from the traversal",
-                )));
-            }
-            Err(error) => return Err(error),
-        };
+        let captures = solid_plan::lay_out(plans, &mut lowering, false)?;
         let mut layout = lowering.layout;
-        if let Some(order) = traversed
-            && let Err(difference) =
-                solid_plan::check_layout(plans, &order, &layout.roots, &captures)
-        {
-            if std::env::var_os("SOLID_BATCH5_LOG").is_some() {
-                eprintln!(
-                    "BATCH5 Ssr {difference} @@ {}",
-                    difference_snippets(source, &difference)
-                );
-            }
-            return Err(Refusal::Unsupported(solid_plan::Unsupported::new(
-                oxc_span::Span::default(),
-                "layout order differs from the traversal",
-            )));
-        }
         if !captures.is_empty() {
             let names: FxHashMap<RootKey, &str> = captures
                 .iter()
@@ -631,7 +569,7 @@ impl<'o> SsrEmitter<'o> {
     }
 }
 
-/// Lays out each root when the traversal reaches it, and describes its output.
+/// Lays out each root, in source order.
 struct RootLowering<'e, 'o, 'n, 't, 'p> {
     emitter: &'e SsrEmitter<'o>,
     plans: &'p Plans,
@@ -693,77 +631,4 @@ impl solid_plan::LayOut for RootLowering<'_, '_, '_, '_, '_> {
     fn lay_out(&mut self, key: RootKey) -> Result<(), Refusal> {
         self.lay_out_root(key).map(|_| ())
     }
-}
-
-impl Lower for RootLowering<'_, '_, '_, '_, '_> {
-    type Error = Refusal;
-
-    fn capture_name(&mut self) -> String {
-        self.names.fresh("_self$")
-    }
-
-    fn lower(
-        &mut self,
-        key: RootKey,
-        _placement: solid_plan::Placement,
-        shape: bool,
-        _inline: &mut dyn solid_plan::Inline<Self>,
-    ) -> Result<solid_plan::Shape, Refusal> {
-        let node = &self.lay_out_root(key)?.node;
-        let shape = if shape {
-            shape::node(&node)
-        } else {
-            // Only whether a root has setup matters to the traversal of roots that hold none.
-            let setup = match &node {
-                NodeLayout::Template(template) if !template.temps.is_empty() => {
-                    vec![solid_plan::Stmt::Var(solid_plan::Out::none())]
-                }
-                NodeLayout::Template(_)
-                | NodeLayout::Component(_)
-                | NodeLayout::Fragment(_)
-                | NodeLayout::Spread(_) => Vec::new(),
-            };
-            solid_plan::Shape {
-                setup,
-                value: solid_plan::Out::none(),
-            }
-        };
-        Ok(shape)
-    }
-}
-
-/// Batch 5 (C3, development): the source text of each span a layout difference names.
-fn difference_snippets(source: &str, difference: &str) -> String {
-    if let Some(dir) = std::env::var_os("SOLID_BATCH5_DUMP") {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        source.hash(&mut hasher);
-        let _ = std::fs::write(
-            std::path::Path::new(&dir).join(format!("{:016x}.tsx", hasher.finish())),
-            source,
-        );
-    }
-    let mut out = Vec::new();
-    for part in difference.split("Span { start: ").skip(1) {
-        let mut numbers = part
-            .split(|c: char| !c.is_ascii_digit())
-            .filter(|n| !n.is_empty());
-        if let (Some(start), Some(end)) = (numbers.next(), numbers.next())
-            && let (Ok(start), Ok(end)) = (start.parse::<usize>(), end.parse::<usize>())
-        {
-            let line = source[..start.min(source.len())].lines().count();
-            out.push(format!(
-                "{line}:{}",
-                source.get(start..end).unwrap_or("?").replace('\n', " ")
-            ));
-        }
-    }
-    let head: String = source
-        .lines()
-        .find(|l| l.starts_with("//"))
-        .unwrap_or("")
-        .chars()
-        .take(60)
-        .collect();
-    format!("{out:?} [{head}]")
 }

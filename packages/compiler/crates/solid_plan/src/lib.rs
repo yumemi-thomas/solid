@@ -22,7 +22,6 @@ pub mod confident;
 mod coverage;
 mod foreign;
 mod layout;
-mod order;
 mod precheck;
 pub mod show;
 pub mod text;
@@ -31,11 +30,7 @@ pub use build::build;
 pub use capture::{CapturePlan, CaptureSite};
 pub use component::{guarded_ref_member, is_component_tag};
 pub use coverage::Coverage;
-pub use layout::{Dropped, LayOut, lay_out};
-pub use order::{
-    Body, Capture, CapturePlacement, EmitOrder, Inline, Lower, Mode, Out, Placement, Shape, Step,
-    Stmt, Stop, check_layout, traverse,
-};
+pub use layout::{Capture, CapturePlacement, Dropped, LayOut, lay_out};
 pub use precheck::{
     MODULE_DECLARATION_POSITION, Prechecked, REF_OPTIONAL_TARGET, Rejected, member_tag_error,
     precheck,
@@ -109,19 +104,8 @@ pub struct Plans {
     /// Each `this` legacy replaces with a `_self$` capture (in an expression or a nested tag),
     /// by the root whose pre-pass replaces it (Babel's `transformThis`).
     pub this_sites: FxHashMap<NodeId, RootKey>,
-    /// The roots whose pre-pass captures `this`: where the traversal allocates and places
-    /// `_self$`.
+    /// The roots whose pre-pass captures `this` (grouped and placed in [`Plans::captures`]).
     pub this_capturers: rustc_hash::FxHashSet<RootKey>,
-    /// A class property arrow's expression body (not an element) holds JSX, which the DOM
-    /// transform lowers after the class statement, out of document order.
-    pub deferred_class_arrows: bool,
-    /// A class property arrow's block body holds JSX, which the SSR transform lowers after the
-    /// class statement, out of document order.
-    pub block_class_arrows: bool,
-    /// A declaration whose initializers include a bare JSX root and JSX under TypeScript
-    /// wrappers (the latter's span): the universal transform lowers the wrapped one after the
-    /// statement's bare ones, out of document order (the traversal replays it).
-    pub wrapped_beside_bare: Option<Span>,
     /// Dynamic mode: the universal elements a component or fragment holds under a DOM element
     /// ([`PlanNode::Foreign`]). Each is a root of its own (`RootKey::Jsx`), built where its
     /// parent's output holds it, from its parent's expressions.

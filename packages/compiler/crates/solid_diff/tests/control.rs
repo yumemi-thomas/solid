@@ -100,6 +100,10 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     let universal_this_tag = (task.name.starts_with("jsx/universal")
         || task.name.starts_with("jsx/dynamic"))
         && ["universal-this-tags.tsx", "universal-this.tsx"].contains(&input.filename.as_str());
+    // Batch 5, C4: universal-this-tags.tsx compiles in SSR (legacy declared a hole's temp in
+    // a hoisted props getter and read the class method's `this` in a function's nested root).
+    let ssr_this_tags = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
+        && input.filename == "universal-this-tags.tsx";
     // Step 7: a bare `this` as a ref or handler is the captured value, a callable ref (legacy
     // read its `_self$` as an assignable binding, and assigned the `const`).
     let this_ref =
@@ -264,6 +268,7 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         || ssr_temps
         || this_ref
         || universal_this_tag
+        || ssr_this_tags
         || claimed_marker
         || nested_ref
         || generated_globals
@@ -787,15 +792,13 @@ fn rebuilt_transform_falls_back_per_module() {
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
-    for (probe, reason) in [
-        ("dom-nested-class.tsx", "JSX in a class inside a root"),
-        (
-            "dom-this-computed-key.tsx",
-            "function in a computed method key",
-        ),
-    ] {
-        assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
-    }
+    assert_eq!(
+        coverage("dom-nested-class.tsx"),
+        Coverage::Fallback("JSX in a class inside a root")
+    );
+    // Batch 5: with roots laid out in source order, a function in a computed method key is a
+    // function like any other.
+    assert_eq!(coverage("dom-this-computed-key.tsx"), Coverage::Templates);
     for probe in [
         "dom-static-fallback-split.tsx",
         "dom-static-fallback-namespace.tsx",

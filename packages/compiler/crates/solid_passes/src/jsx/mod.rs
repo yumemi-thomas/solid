@@ -1,8 +1,8 @@
 //! The JSX pass: lowers every JSX root to the output mode's code.
 //!
 //! Every decision was made before this pass runs: the plans (`solid_plan::build`) on the
-//! untouched tree, and the emitter's layout, computed here in the order legacy lowers roots
-//! ([`solid_plan::traverse`]) with one shared `Names` and `Imports` before anything changes.
+//! untouched tree, and the emitter's layout, computed here in source order
+//! ([`solid_plan::lay_out`]) with one shared `Names` and `Imports` before anything changes.
 //! Only then are the roots built and spliced into the tree, each at its site (a nested root
 //! when the expression holding it is moved into its parent's output), and the helper imports
 //! and template declarations prepended.
