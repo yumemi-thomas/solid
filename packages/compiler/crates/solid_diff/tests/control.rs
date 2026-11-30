@@ -93,7 +93,10 @@ fn intended_change(task: &Task, input: &Input) -> bool {
                 "universal-this.tsx",
             ]
             .contains(&input.filename.as_str()));
-    tsrx_spans || tsrx_shadowing || first_error || fragment_arrow || ssr_temps
+    // Batch 3, step 1 (`docs/simplification-batch-3.md`): a `prop:` name that is not an
+    // identifier is written as a computed member; legacy wrote `_el$.max-length`.
+    let dashed_prop = input.filename == "dom-prop-dashed-names.tsx";
+    tsrx_spans || tsrx_shadowing || first_error || fragment_arrow || ssr_temps || dashed_prop
 }
 
 fn differences(mutant: Mutant) -> Vec<(String, &'static str)> {
