@@ -500,7 +500,9 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                     close(parts);
                 }
                 PlanNode::Foreign(_) => {
-                    return Err(Unsupported::new(element.span, "SSR foreign element").into());
+                    return Err(
+                        Unsupported::internal(element.span, "foreign child of an element").into(),
+                    );
                 }
             }
         }
@@ -561,7 +563,7 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
             // A boolean child renders nothing.
             attrs::Value::Bare | attrs::Value::Folded(Confident::Bool(_)) => return Ok(()),
             attrs::Value::Runtime(_) => {
-                return Err(Unsupported::new(value.span, "SSR textarea boolean value").into());
+                return Err(Unsupported::internal(value.span, "textarea value not folded").into());
             }
         };
         if raw {

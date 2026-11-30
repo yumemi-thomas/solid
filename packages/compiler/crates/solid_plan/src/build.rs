@@ -255,7 +255,7 @@ impl Builder<'_, '_> {
             Some(lowering) if lowering.form == solid_semantic::ShowForm::Expression => {
                 self.show_wrapper(element, lowering).map(PlanNode::Fragment)
             }
-            Some(_) => Err(Unsupported::new(
+            Some(_) => Err(Unsupported::internal(
                 element.span,
                 "Show in an unexpected position",
             )),
@@ -540,10 +540,7 @@ impl Builder<'_, '_> {
                         }
                         Some(JSXAttributeValue::StringLiteral(literal)) => {
                             children_attribute = Some(attribute);
-                            let text = literal
-                                .value
-                                .as_str()
-                                .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                            let text = crate::build::jsx_string(literal)?;
                             let text = decode_jsx_attribute_entities(text);
                             (Some(InlineValue::Text(text)), None)
                         }
@@ -651,10 +648,7 @@ impl Builder<'_, '_> {
             let (value, expression) = match &attribute.value {
                 None => (InlineValue::Bare, None),
                 Some(JSXAttributeValue::StringLiteral(literal)) => {
-                    let text = literal
-                        .value
-                        .as_str()
-                        .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                    let text = crate::build::jsx_string(literal)?;
                     (InlineValue::Text(decode_jsx_attribute_entities(text)), None)
                 }
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
@@ -701,7 +695,7 @@ impl Builder<'_, '_> {
                 }
                 Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
                     // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
-                    return Err(Unsupported::new(
+                    return Err(Unsupported::internal(
                         attribute.span,
                         "JSX attribute value not normalized",
                     ));
@@ -904,11 +898,7 @@ impl Builder<'_, '_> {
         Ok(match &attribute.value {
             None => SelectionValue::Bare,
             Some(JSXAttributeValue::StringLiteral(literal)) => SelectionValue::Text {
-                text: literal
-                    .value
-                    .as_str()
-                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?
-                    .to_owned(),
+                text: crate::build::jsx_string(literal)?.to_owned(),
                 span: literal.span,
             },
             Some(JSXAttributeValue::ExpressionContainer(container)) => {
@@ -930,7 +920,7 @@ impl Builder<'_, '_> {
             }
             Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
                 // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
-                return Err(Unsupported::new(
+                return Err(Unsupported::internal(
                     attribute.span,
                     "JSX attribute value not normalized",
                 ));
@@ -984,10 +974,7 @@ impl Builder<'_, '_> {
                 self.hole(container, expression, false, universal)
             }
             Some(JSXAttributeValue::StringLiteral(literal)) => {
-                let text = literal
-                    .value
-                    .as_str()
-                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                let text = crate::build::jsx_string(literal)?;
                 // The universal transform decodes it as any attribute string.
                 let text = if universal {
                     decode_jsx_attribute_entities(text)
@@ -1040,10 +1027,7 @@ impl Builder<'_, '_> {
                 _ => {
                     let (value, text_span) = match &attribute.value {
                         Some(JSXAttributeValue::StringLiteral(literal)) => {
-                            let text = literal
-                                .value
-                                .as_str()
-                                .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                            let text = crate::build::jsx_string(literal)?;
                             (
                                 SpreadValue::Text(decode_jsx_attribute_entities(text)),
                                 literal.span,
@@ -1068,15 +1052,15 @@ impl Builder<'_, '_> {
         let value = match &attribute.value {
             None => SpreadValue::Bare,
             Some(JSXAttributeValue::StringLiteral(literal)) => {
-                let text = literal
-                    .value
-                    .as_str()
-                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                let text = crate::build::jsx_string(literal)?;
                 SpreadValue::Text(decode_jsx_attribute_entities(text))
             }
             Some(JSXAttributeValue::ExpressionContainer(container)) => {
                 let Some(expression) = container.expression.as_expression() else {
-                    return Err(Unsupported::new(container.span, "empty spread prop"));
+                    return Err(Unsupported::internal(
+                        container.span,
+                        "empty attribute container",
+                    ));
                 };
                 let dynamic = self.dynamic(expression)?;
                 let literal = match &container.expression {
@@ -1117,7 +1101,10 @@ impl Builder<'_, '_> {
             }
             Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
                 // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
-                return Err(Unsupported::new(span, "JSX attribute value not normalized"));
+                return Err(Unsupported::internal(
+                    span,
+                    "JSX attribute value not normalized",
+                ));
             }
         };
         spread.entries.push(if name == "$key" {
@@ -1491,7 +1478,7 @@ impl Builder<'_, '_> {
     pub(crate) fn dynamic(&self, expression: &Expression<'_>) -> Result<Dynamic, Unsupported> {
         self.jsx
             .get(expression.node_id())
-            .ok_or_else(|| Unsupported::new(expression.span(), "unclassified expression"))
+            .ok_or_else(|| Unsupported::internal(expression.span(), "unclassified expression"))
     }
 
     /// An attribute expression's compile-time value (Babel's `evaluateAndInline`), and whether
@@ -1499,11 +1486,11 @@ impl Builder<'_, '_> {
     fn fold(&self, expression: &Expression<'_>) -> Result<Option<(Confident, bool)>, Unsupported> {
         let span = expression.span();
         match expression {
-            Expression::StringLiteral(literal) => literal
+            // A string with a lone surrogate has no UTF-8 text to fold: written at runtime.
+            Expression::StringLiteral(literal) => Ok(literal
                 .value
                 .as_str()
-                .map(|text| Some((Confident::Str(text.to_owned()), true)))
-                .ok_or_else(|| Unsupported::new(span, "lone surrogate")),
+                .map(|text| (Confident::Str(text.to_owned()), true))),
             Expression::NumericLiteral(literal) => Ok(Some((Confident::Num(literal.value), true))),
             Expression::BooleanLiteral(literal) => Ok(Some((Confident::Bool(literal.value), true))),
             // Babel folds the property values of an object in place (`object_value`).
@@ -1836,9 +1823,9 @@ impl Builder<'_, '_> {
         identifier: &IdentifierReference<'_>,
     ) -> Result<Option<&solid_semantic::BindingFacts>, Unsupported> {
         match self.values.get(identifier.node_id()) {
-            Some(Visible::Unknown) | None => Err(Unsupported::new(
+            Some(Visible::Unknown) | None => Err(Unsupported::internal(
                 identifier.span,
-                "binding the transform may not see",
+                "identifier without a binding answer",
             )),
             Some(visible) => Ok(visible.binding()),
         }
@@ -1872,7 +1859,10 @@ impl<'f> Lookup<'f> {
 
     fn check(&self, span: oxc_span::Span) -> Result<(), Unsupported> {
         if self.unknown.get() {
-            Err(Unsupported::new(span, "binding the transform may not see"))
+            Err(Unsupported::internal(
+                span,
+                "identifier without a binding answer",
+            ))
         } else {
             Ok(())
         }
@@ -2223,6 +2213,15 @@ impl Builder<'_, '_> {
             _ => false,
         })
     }
+}
+
+/// A JSX attribute string's text. It is source text, so it holds no lone surrogate: only an
+/// escape in a JavaScript string makes one.
+pub(crate) fn jsx_string<'a>(literal: &StringLiteral<'a>) -> Result<&'a str, Unsupported> {
+    literal
+        .value
+        .as_str()
+        .ok_or_else(|| Unsupported::internal(literal.span, "lone surrogate in a JSX string"))
 }
 
 /// Babel's `filterChildren` + `checkLength` count: children that render content.

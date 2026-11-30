@@ -58,10 +58,13 @@ impl Builder<'_, '_> {
             None => None,
             Some(Fallback::Expression(node)) => Some(ExprRef(node)),
             Some(Fallback::Jsx(_)) => {
-                return Err(Unsupported::new(span, "Show JSX fallback attribute"));
+                return Err(Unsupported::internal(
+                    span,
+                    "JSX attribute value not normalized",
+                ));
             }
         };
-        let unclassified = || Unsupported::new(span, "unclassified expression");
+        let unclassified = || Unsupported::internal(span, "unclassified expression");
         let dynamics = dynamics(self.jsx, element, lowering).ok_or_else(unclassified)?;
         // A static marker before the element would mark the ternary too.
         if self.jsx.get(element.node_id()).is_some_and(|d| d.marked) {
@@ -159,7 +162,7 @@ impl Builder<'_, '_> {
         universal: bool,
     ) -> Result<Insert, Unsupported> {
         if lowering.form != ShowForm::Container {
-            return Err(Unsupported::new(
+            return Err(Unsupported::internal(
                 element.span,
                 "Show in an unexpected position",
             ));
@@ -238,7 +241,7 @@ impl Builder<'_, '_> {
             ShowForm::Fragment => Ok(FragmentChild::Node(crate::PlanNode::Fragment(
                 self.show_wrapper(element, lowering)?,
             ))),
-            ShowForm::Expression => Err(Unsupported::new(
+            ShowForm::Expression => Err(Unsupported::internal(
                 element.span,
                 "Show in an unexpected position",
             )),
@@ -263,9 +266,9 @@ impl Builder<'_, '_> {
         &self,
         element: &JSXElement<'_>,
     ) -> Result<(crate::PlanNode, Span), Unsupported> {
-        match callback_body(element)
-            .ok_or_else(|| Unsupported::new(element.span, "Show callback"))?
-        {
+        match callback_body(element).ok_or_else(|| {
+            Unsupported::internal(element.span, "lowered Show callback without a body")
+        })? {
             // A callback body lowered inline would capture its own `this` tag.
             Jsx::Element(body)
                 if self.options.universal

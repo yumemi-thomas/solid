@@ -1,0 +1,90 @@
+//! What used to fall back to legacy and now compiles, or is a compile error: the paths no
+//! `solid-diff` task reaches (simplification batch 6).
+
+use solid_compile::{Generate, Passes, SsrOptions, TransformOptions, Unsupported};
+
+fn options<'o>(generate: Generate<'o>, tsrx: bool, passes: Passes<'o>) -> TransformOptions<'o> {
+    TransformOptions {
+        filename: Some(if tsrx { "input.tsrx" } else { "input.tsx" }),
+        require_import_source: None,
+        tsrx,
+        source_map: false,
+        static_marker: "@static",
+        built_ins: &[],
+        lower_show: false,
+        generate,
+        passes,
+    }
+}
+
+fn ssr(memo_wrapper: Option<&str>) -> Generate<'_> {
+    Generate::Ssr(SsrOptions {
+        module_name: "@solidjs/web",
+        hydratable: false,
+        validate: true,
+        wrap_conditionals: true,
+        memo_wrapper,
+        component_names: false,
+        location_base: None,
+        hoist_props: false,
+        dev: false,
+    })
+}
+
+/// `passes` on a TSRX module is a configuration error (lazy and refresh do not read TSRX).
+#[test]
+fn passes_on_tsrx_are_a_configuration_error() {
+    let passes = Passes {
+        lazy: true,
+        refresh: None,
+    };
+    match solid_compile::transform(
+        "export const a = 1;",
+        &options(ssr(Some("memo")), true, passes),
+    ) {
+        Err(error) => {
+            assert_eq!(error.code, "solid/configuration");
+            assert_eq!(error.message, "`passes` do not apply to TSRX sources");
+        }
+        Ok(_) => panic!("compiled"),
+    }
+}
+
+/// A broken invariant is the one internal compile error, never a fallback.
+#[test]
+fn a_broken_invariant_is_an_internal_error() {
+    let error = Unsupported::internal(Default::default(), "an invariant")
+        .internal_error()
+        .expect("an internal error");
+    assert_eq!(error.code, solid_plan::INTERNAL);
+    assert_eq!(error.code, "solid/internal");
+    assert!(
+        error
+            .message
+            .starts_with("Internal compiler error (an invariant).")
+    );
+    assert!(
+        Unsupported::new(Default::default(), "not ported")
+            .internal_error()
+            .is_none()
+    );
+}
+
+/// A build without the `tsrx` feature reports TSRX sources as a configuration error, in legacy's
+/// words.
+#[cfg(not(feature = "tsrx"))]
+#[test]
+fn tsrx_without_the_feature_is_a_configuration_error() {
+    let source = "export const a = 1;";
+    match solid_compile::transform(source, &options(ssr(Some("memo")), true, Passes::default())) {
+        Err(error) => {
+            assert_eq!(error.code, "solid/configuration");
+            assert!(
+                error.message.contains("the `tsrx` feature"),
+                "{}",
+                error.message
+            );
+        }
+        Ok(_) => panic!("compiled"),
+    }
+}

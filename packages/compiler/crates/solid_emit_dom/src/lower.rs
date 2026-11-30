@@ -208,7 +208,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         // Every claimed marker is declared by the node it was claimed for (legacy left one
         // undeclared and gave its name to the next element walked, in another root).
         if self.pending_walk.is_some() {
-            return Err(Unsupported::new(element.span, "DOM marker never declared").into());
+            return Err(Unsupported::internal(element.span, "DOM marker never declared").into());
         }
         self.effect();
         if self.emitter.should_close(tag, &CloseContext::root()) {
@@ -249,7 +249,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
             | Operation::Effect(_)
             | Operation::Spread(_) => false,
         }) {
-            return Err(Unsupported::new(element.span, "DOM marker never declared").into());
+            return Err(Unsupported::internal(element.span, "DOM marker never declared").into());
         }
         let import_node = if replaced {
             element.flags.custom_element || element.flags.lazy_media
@@ -491,7 +491,9 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
                     )));
                 }
                 PlanNode::Foreign(_) => {
-                    return Err(Unsupported::new(element.span, "foreign child").into());
+                    return Err(
+                        Unsupported::internal(element.span, "foreign child of an element").into(),
+                    );
                 }
             }
             index += 1;
@@ -499,7 +501,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         if let Some(target) = self.pending_for
             && children.as_ptr_range().contains(&target)
         {
-            return Err(Unsupported::new(element.span, "DOM marker never declared").into());
+            return Err(Unsupported::internal(element.span, "DOM marker never declared").into());
         }
         Ok(())
     }
@@ -694,7 +696,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
             return Ok(None);
         }
         if self.pending_for != Some(std::ptr::from_ref(node)) {
-            return Err(Unsupported::new(SPAN, "DOM marker never declared").into());
+            return Err(Unsupported::internal(SPAN, "DOM marker never declared").into());
         }
         self.pending_for = None;
         Ok(self.pending_walk.take())

@@ -207,10 +207,7 @@ impl Builder<'_, '_> {
             // protocol drops it).
             None => Some(PropEntry::Bare { name, span }),
             Some(JSXAttributeValue::StringLiteral(literal)) => {
-                let text = literal
-                    .value
-                    .as_str()
-                    .ok_or_else(|| Unsupported::new(literal.span, "lone surrogate"))?;
+                let text = crate::build::jsx_string(literal)?;
                 Some(PropEntry::Text {
                     name,
                     span,
@@ -220,7 +217,10 @@ impl Builder<'_, '_> {
             }
             Some(JSXAttributeValue::ExpressionContainer(container)) => {
                 let Some(expression) = container.expression.as_expression() else {
-                    return Err(Unsupported::new(container.span, "empty component prop"));
+                    return Err(Unsupported::internal(
+                        container.span,
+                        "empty attribute container",
+                    ));
                 };
                 if is_ref {
                     let mut entry = self.component_ref(expression, span)?;
@@ -256,7 +256,10 @@ impl Builder<'_, '_> {
             }
             Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
                 // An invariant: `solid_syntax::normalize_jsx_attribute_values` wraps them.
-                return Err(Unsupported::new(span, "JSX attribute value not normalized"));
+                return Err(Unsupported::internal(
+                    span,
+                    "JSX attribute value not normalized",
+                ));
             }
         })
     }
@@ -358,7 +361,7 @@ impl Builder<'_, '_> {
                         )));
                     }
                     Some(_) => {
-                        return Err(Unsupported::new(
+                        return Err(Unsupported::internal(
                             element.span,
                             "Show in an unexpected position",
                         ));

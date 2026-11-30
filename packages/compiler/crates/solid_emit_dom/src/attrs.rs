@@ -930,7 +930,7 @@ fn textarea_content(element: &Element, value: &PlannedAttribute<'_>) -> Result<S
         | PlanValue::Object { .. }
         | PlanValue::Part { .. }
         | PlanValue::NoInline(_) => {
-            return Err(Unsupported::new(element.span, "textarea value").into());
+            return Err(Unsupported::internal(element.span, "textarea value not folded").into());
         }
     })
 }
@@ -1220,7 +1220,7 @@ fn combine_class_attributes(
             | PlanValue::Object { .. }
             | PlanValue::Part { .. }
             | PlanValue::NoInline(_) => {
-                return Err(Unsupported::new(span, "dynamic class combination").into());
+                return Err(Unsupported::internal(span, "dynamic class combination").into());
             }
         }
         if position + 1 < classes.len() {
