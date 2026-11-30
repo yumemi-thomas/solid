@@ -323,3 +323,51 @@ All of these disappear when numbering follows source order (`simplification.md` 
 | E. not ported | 25 | port, or turn into a compile error with a code |
 | F. `<Show>` | 9 | port, or stop lowering those `<Show>`s (keep the component) |
 | G. invariants | 4 | stay as panics or internal errors in debug builds |
+
+## Done
+
+The flip is efe6aa02e on `rebuild-13-cutover` (from `rebuild-12-converge` dad04d05e with
+`rebuild-lane2-plans` merged). The gates first ran on the merged head, and the long fuzz found
+three differences there. They were fixed before the flip, along with the speed losses gate 12
+found:
+
+- 97d3d0cbd: SSR folds a child property's object value (`textContent={{ a }}`, a textarea's
+  `value`) as legacy does (seed 0x10).
+- b17e0ee71: an import or export as a label's or a branch's body is refused (`module declaration
+  outside the module top`; seed 0x7).
+- ccf7e10bf: a `<Show>` lowered in place contributes its ternary to the element or fragment
+  holding it, in the JSX facts; `dynamics` moved to `solid_semantic::show` (seed 0x3).
+- 76a014c36, e8bcf965e, 518495bb5: the semantic builder's counting walk, the JSX facts' hash map,
+  the quadratic dev `loc` lookup, the per-node marker search and the full taken-names set.
+- 5ba9e4053: TSRX without a source map is refused before the frontend runs. Legacy reports the
+  frontend's errors, so they now count as fallbacks, not rebuilt compiles.
+- 59483deed: the gate commands corrected (gates 4, 9 and 13).
+
+Gates on 518495bb5, the flip's parent:
+
+| # | Result |
+| --- | --- |
+| 1 | 5,615 inputs × 84 tasks, 358,856 comparisons, 0 differences |
+| 2 | 280,006 questions, 0 disagreed, 0 unanswered; rewritten nodes 8,049 by the plan, 0 disagreed; static values and hoisted props 0 disagreed, 0 unanswered |
+| 3 | 18,874 errors equal, 0 different |
+| 4 | 0 outcomes moved for shared inputs; the 14,706 moved are all in the three lane-3 tasks or new probes |
+| 5 | jsx/dom 4,721 / 4,832, jsx/ssr 4,705, jsx/universal 4,727, jsx/dynamic 4,722; no class G reason |
+| 6 | passes, `KNOWN` empty |
+| 7 | 11 seeds × 100,000, 0 findings |
+| 8 | `test:rust` 168 / 135 / 180, clippy clean |
+| 9 | native 7,459, native `both` 7,467; WASI 7,457 unset, `both` and `legacy` |
+| 10 | 0 moved unset, `new`, `both` (8 sources, 39,072 outputs); vitest `SOLID_CORPUS_BOTH` 16/16 |
+| 11 | dom 1/3,542, dom-hydratable 1/10,626, ssr 2/3,542, ssr-hydratable 4/7,084, universal 1/3,542, dynamic 1/3,542 (≤ 0.056 %) |
+| 12 | best of 15, rebuild vs legacy: jsx/dom 234.84 vs 238.17 ms, jsx/ssr 255.43 vs 296.66, jsx/universal 210.56 vs 205.44 (+2.5 %), jsx/dynamic 228.57 vs 281.93, jsx/dom-hydratable-dev 320.48 vs 445.36; `cargo bench`: every benchmark within 2 % or faster (fixtures/universal +1.7 %) |
+| 13 | identical under `legacy` and `both`, 0 mismatches: solid 942, element 11, web client 2,043, server 2,263, hydrate 818, `LOWER_SHOW` 1,995 |
+| 14 | 14 examples, 16 builds ok; dom-hydratable 114/0, ssr-hydratable 114/0, dom 20/0 |
+| 15 | passes with the stats assertion spawning `legacy` |
+
+After the flip, with the variable unset: solid-diff 0 differences, native vitest 7,459 (routing
+included), WASI vitest 7,457, the corpus ledger 0 moved with the stats above, the runtime suites
+with the same counts as gate 13, and the examples at 114/0, 114/0, 20/0. The long fuzz, Rust
+tests and benchmarks were not rerun after the flip, because their inputs do not change with
+the default.
+
+Open: the CI WASI toolchain pin (§1); `jsx/universal` is still 2.5 % slower than legacy; SSR dev
+labels still scan the source for each `loc` (as legacy does, and still faster than legacy).
