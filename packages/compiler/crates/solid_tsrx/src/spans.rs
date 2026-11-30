@@ -1,32 +1,16 @@
 //! Span hygiene for the directly lowered TSRX program.
 //!
 //! The lowering builds Solid JSX nodes in place of TSRX constructs. Nodes it
-//! synthesizes carry empty (`start == end`) spans so the source map only
-//! anchors authored text; without source maps every span is cleared so the
-//! codegen never mistakes a stale authored offset for a real position.
-//!
-//! Moved from legacy; the rebuild compiles TSRX only with source maps, so it clears the empty
-//! spans only.
+//! synthesizes carry empty (`start == end`) spans, cleared to `(0, 0)` so the
+//! source map only anchors authored text. Authored spans are kept with or
+//! without a source map.
 
 use oxc_ast::ast::Program;
 use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_span::Span;
 
-pub fn clear_generated_spans<'a>(program: &mut Program<'a>, source_maps: bool) {
-    if !source_maps {
-        AllSpanClearer.visit_program(program);
-        return;
-    }
+pub fn clear_generated_spans(program: &mut Program<'_>) {
     GeneratedSpanClearer.visit_program(program);
-}
-
-struct AllSpanClearer;
-
-impl<'a> VisitMut<'a> for AllSpanClearer {
-    fn visit_span(&mut self, span: &mut Span) {
-        *span = Span::default();
-        walk_mut::walk_span(self, span);
-    }
 }
 
 struct GeneratedSpanClearer;

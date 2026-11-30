@@ -5,7 +5,7 @@
 //! references, and no output-mode decisions (no template strings, walks, markers or names;
 //! those belong to the emitters).
 //!
-//! The builder implements a subset of the constructs `docs/legacy-dom-inventory.md` lists, and
+//! The builder implements a subset of the constructs `docs/archive/legacy-dom-inventory.md` lists, and
 //! answers [`Unsupported`] for the whole module as soon as it meets anything outside it. The
 //! types cover the rest, so a later slice fills in a variant instead of reshaping the plan.
 

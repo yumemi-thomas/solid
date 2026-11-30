@@ -1,7 +1,6 @@
 //! Direct lowering from compiler-owned TSRX semantics to Oxc AST.
 //!
-//! Moved from legacy (`solid_legacy/src/tsrx/lower.rs`), which calls [`frontend`] as the
-//! rebuild does, so both build the same tree. The steps: the engine and the semantic IR, the
+//! The steps: the engine and the semantic IR, the
 //! scoped-style plan, the scaffold parse ([`LeafProgram::parse`]), then the template-site,
 //! style-scaffold and control-flow replacements, the `Dynamic` anchors, the code-block returns,
 //! the style owners' setups, the text spans, and the authored comments.
@@ -35,8 +34,8 @@ use crate::{
     tape::Node,
 };
 
-/// Lowers a TSRX module: its tree, with the spans legacy gives it before clearing them, and its
-/// scoped styles.
+/// Lowers a TSRX module: its tree, before its generated spans are cleared
+/// ([`crate::spans::clear_generated_spans`]), and its scoped styles.
 pub fn frontend<'a>(
     allocator: &'a Allocator,
     source: &str,

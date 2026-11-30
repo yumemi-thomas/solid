@@ -129,15 +129,15 @@ with its own counters (`emit_ssr/src/hoist.rs:18-31`). **`hoistProps` is outside
 2. It is the same in every mode. DOM, SSR, universal and dynamic number the same roots in the
    same order.
 3. It keeps legacy's main invariant, "nested roots always number after their containing root"
-   (`docs/legacy-dom-inventory.md:127`). Only sibling order among nested roots changes (legacy:
-   output order, e.g. events reversed, `legacy-dom-inventory.md:122-124`), along with hoisted
+   (`docs/archive/legacy-dom-inventory.md:127`). Only sibling order among nested roots changes (legacy:
+   output order, e.g. events reversed, `archive/legacy-dom-inventory.md:122-124`), along with hoisted
    setup lowered at list end and the class-arrow quirks. That keeps the moved set small and
    readable.
 4. A reader can apply it by hand: find each `<` that starts a root, top to bottom.
 
 **Intra-root order stays as it is.** Inside one root, names follow the layout as today. That is
 legacy's inline order (component children numbered between the parent's,
-`legacy-dom-inventory.md:118-121`). Normalizing it touches every `fresh` call in
+`archive/legacy-dom-inventory.md:118-121`). Normalizing it touches every `fresh` call in
 `emit_dom/src/lower.rs` and deletes nothing. It is not needed to delete `shape.rs` or
 `traverse`, and it is listed as a possible later step, not part of batch 5.
 
@@ -285,7 +285,7 @@ The base is batch 4's landed head. Every commit gets the batch-3 gates (§5.3). 
 | C5b | plan: JSX in a class property key / decorator compiles (and `precheck.rs:295`) | new only | probe + jsdom |
 | C5c | plan: JSX in a class property arrow's params compiles | new only | probe + jsdom |
 | C5d | plan: a class inside a root compiles | new only | probe + jsdom, SSR round-trip |
-| C6 | **docs + snapshot**: `DESIGN.md` "Order" (`:683-716`), `Lower` block (`:420-445`), SSR §(`:497-509`), universal §(`:814-830`); `simplification.md` step 26 status; `cutover.md` §6.4; `legacy-dom-inventory.md` banner; refresh `snapshot.tsv` ("snapshot S5") | — | `git diff --stat` docs and snapshot only |
+| C6 | **docs + snapshot**: `DESIGN.md` "Order" (`:683-716`), `Lower` block (`:420-445`), SSR §(`:497-509`), universal §(`:814-830`); `simplification.md` step 26 status; `cutover.md` §6.4; `archive/legacy-dom-inventory.md` banner; refresh `snapshot.tsv` ("snapshot S5") | — | `git diff --stat` docs and snapshot only |
 
 The order matters. C1 proves the new data is right while the old machinery still decides. C2
 isolates the only intended behaviour change of the core. C3 is the large, mechanical rename,

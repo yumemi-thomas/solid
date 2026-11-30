@@ -191,7 +191,7 @@ a call's arguments reflow, and oxc prints `a < b > (c)` in TypeScript as it prin
 | Corpus under `both` | `__tests__/corpus.test.js:8-12, 50-75` (`SOLID_CORPUS_BOTH`) | deleted. The ledger suite above it stays |
 | Examples under `both` | `scripts/examples-both.mjs` (`SOLID_COMPILER_PIPELINE`, `SOLID_COMPILER_STATS`) | renamed `scripts/examples.mjs`: build every example and report failures |
 | Docs | `corpus/README.md:30-33`; `README.md:182-239` (Rust API); `DESIGN.md:22-32` (contract item 1, "the old code stays in the tree as the oracle"), `:879-893` (Hosts routing), `:917-958` (Migration) | rewritten |
-| Inventories | `docs/legacy-dom-inventory.md`, `legacy-ssr-inventory.md`, `legacy-universal-inventory.md`, `legacy-tsrx-inventory.md`: they cite legacy paths | moved to `docs/archive/` with a one-line banner. They still explain why the rebuild does what it does |
+| Inventories | `docs/archive/legacy-dom-inventory.md`, `archive/legacy-ssr-inventory.md`, `archive/legacy-universal-inventory.md`, `archive/legacy-tsrx-inventory.md`: they cite legacy paths | moved to `docs/archive/` with a one-line banner. They still explain why the rebuild does what it does |
 | `index.js`, `types.d.ts` | nothing legacy-specific | no change |
 
 ### 2.7 CI (a maintainer's edit; this plan does not touch `.github`)

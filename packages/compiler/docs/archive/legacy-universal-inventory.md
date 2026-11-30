@@ -1,5 +1,7 @@
 # Legacy JSX → universal transform: inventory for the render plan
 
+> **Archived.** This inventory describes `crates/solid_legacy`, which was deleted on `rebuild-22-legacy-deleted` (`docs/legacy-removal.md`); the paths and line numbers it cites no longer exist. It still explains why the rebuild does what it does.
+
 This document lists what the legacy universal transform (`generate: "universal"`, and
 `generate: "dynamic"`, which routes elements between it and the DOM transform) decides, in what
 order, and what shapes its output text. It also says which parts of the current render plan

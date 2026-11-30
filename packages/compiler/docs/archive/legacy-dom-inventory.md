@@ -1,5 +1,7 @@
 # Legacy JSX → DOM transform: inventory for the render plan
 
+> **Archived.** This inventory describes `crates/solid_legacy`, which was deleted on `rebuild-22-legacy-deleted` (`docs/legacy-removal.md`); the paths and line numbers it cites no longer exist. It still explains why the rebuild does what it does.
+
 > **Batch 5:** the rebuild no longer reproduces legacy's root order (the finding below). Roots are
 > laid out in source order and named in that order; outputs differ from legacy's by numbering
 > only (`solid-diff --canonical`). See `DESIGN.md` **Order**.

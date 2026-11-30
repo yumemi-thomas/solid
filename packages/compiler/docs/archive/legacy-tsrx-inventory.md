@@ -1,5 +1,7 @@
 # Legacy TSRX inventory
 
+> **Archived.** This inventory describes `crates/solid_legacy`, which was deleted on `rebuild-22-legacy-deleted` (`docs/legacy-removal.md`); the paths and line numbers it cites no longer exist. It still explains why the rebuild does what it does.
+
 What the legacy compiler (`crates/solid_legacy`) does with TSRX, what of it shows in the output,
 and how migration step 6 ("TSRX lowered directly") can replace it byte for byte. Paths are
 relative to `packages/compiler/crates/solid_legacy/src/` unless they say otherwise. Line numbers

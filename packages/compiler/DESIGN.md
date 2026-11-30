@@ -268,7 +268,7 @@ reads unless `when` is a getter call too.
 ## The render plan
 
 The plan describes what a JSX root _means_, independent of output mode. It is built for every JSX
-root, nested ones included, before anything changes. `docs/legacy-dom-inventory.md` lists every
+root, nested ones included, before anything changes. `docs/archive/legacy-dom-inventory.md` lists every
 decision the legacy DOM transform makes and where; the types below cover them.
 
 ```rust
@@ -444,7 +444,7 @@ Each emitter matches on the plan enums with no wildcard arm
 (`#![deny(clippy::wildcard_enum_match_arm)]`), so a new variant does not compile until all
 three handle it.
 
-**SSR output** (`solid_emit_ssr`, `docs/legacy-ssr-inventory.md`; as built, step 5 slices 1,
+**SSR output** (`solid_emit_ssr`, `docs/archive/legacy-ssr-inventory.md`; as built, step 5 slices 1,
 2, 3a, 3b and 4). A native root becomes `_$ssr(_tmpl$N, ...values)`, its template the string parts legacy
 writes (`ssr_template`): static attributes after SSR's planning (`$key` as `_key`, `xmlns` kept,
 every stateful default renamed to its attribute, then the dedupe), `prop:` and event handlers
@@ -744,7 +744,7 @@ as a render call when one starts the module, and every label a jump names is tak
 
 ## Universal output
 
-`generate: "universal"` (`docs/legacy-universal-inventory.md`) is `solid_emit_dom`'s `universal`
+`generate: "universal"` (`docs/archive/legacy-universal-inventory.md`) is `solid_emit_dom`'s `universal`
 module behind `DomEmitter::universal`. Components, fragments, holes and conditions are laid out
 and built by the DOM's code under the options universal shares (`UniversalOptions::shared`: its
 module and wrappers, every DOM-only option off), with universal's helper ranks
@@ -938,7 +938,7 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
    exports switch to it one at a time.
 4. **JSX DOM**: `solid_plan` and `DomEmitter`. `transform` with `generate: "dom"` switches.
 5. **SSR, universal, dynamic.**
-6. **TSRX** lowered directly (`docs/legacy-tsrx-inventory.md` §8; S1, the span-independent
+6. **TSRX** lowered directly (`docs/archive/legacy-tsrx-inventory.md` §8; S1, the span-independent
    traversal, is built, and S2: the frontend shared with legacy, `solid_tsrx`, reports its
    errors as legacy does). Legacy's CSS engine has moved once into the shared leaf crate
    `solid_style`, and the typecheck projection's back end into `solid_tsrx_typecheck`; legacy
