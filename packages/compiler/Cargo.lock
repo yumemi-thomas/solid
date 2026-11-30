@@ -1632,8 +1632,6 @@ dependencies = [
  "solid_style",
  "solid_tsrx",
  "solid_tsrx_typecheck",
- "tsrx_parser_engine",
- "tsrx_tape_schema",
 ]
 
 [[package]]
@@ -1740,6 +1738,8 @@ dependencies = [
  "oxc_syntax 0.160.0",
  "solid_kernel",
  "solid_syntax",
+ "solid_tsrx",
+ "tsrx_tape_schema",
 ]
 
 [[package]]

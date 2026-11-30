@@ -65,13 +65,13 @@ elements a `<style>` block governs (`Element`, with caller-owned ids) and gets b
 stylesheet, its `tsrx-` hash, the sorted class map and the elements to annotate. It reads no tree,
 so legacy (as `solid_legacy::style`) and the rebuild's TSRX lowering call the same code.
 
-`solid_tsrx_typecheck` is the back half of `projectTsrxForTypecheck`, a separate product from
-`transform`: it takes a frontend's projected TSX with the `ProjectionMap` of the authored ranges it
-copied, renames the generated Solid helpers to `__tsrx_*` imports, prints once, and composes the
-source map and the exact mappings back to the TSRX; `utf16::to_utf16` converts the offsets for
-the napi host (`src/typecheck.rs`). The front half, legacy's `run_tooling_frontend` and
-`tsrx/project.rs`, stays in legacy for now; it plans its styles with `solid_tsrx::style_projection`
-(moved with the lowering), and moves into this crate on top of the shared IR.
+`solid_tsrx_typecheck` is `projectTsrxForTypecheck`, a separate product from `transform`. Its
+front half (`project.rs`, moved from legacy) runs `solid_tsrx`'s engine (recovering what tooling
+tolerates), semantic IR and style plan and projects the authored TSRX to TSX, recording the
+authored ranges it copies in a `ProjectionMap`; the back half renames the generated Solid helpers
+to `__tsrx_*` imports, prints once, and composes the source map and the exact mappings back to
+the TSRX; `utf16::to_utf16` converts the offsets for the napi host (`src/typecheck.rs`, which
+calls the crate directly). Legacy's `project_tsrx_for_typecheck` only wraps it.
 
 Universal output is the `universal` module of `solid_emit_dom`, not a crate of its own: its
 components, fragments, holes and conditions, `<Show>` ternaries, refs, `Sources`, shapes and the

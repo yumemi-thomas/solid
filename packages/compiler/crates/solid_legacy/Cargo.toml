@@ -8,16 +8,9 @@ description = "Today's compiler, unchanged: the oracle the rebuilt crates are co
 
 [features]
 default = ["tsrx"]
-# TSRX syntax frontend. `tsrx_parser_engine` (community oxc-tsrx project, pinned
-# rev) is the only TSRX grammar authority on the Rust side; it carries its own
-# git-pinned oxc (0.140) which coexists with our crates.io oxc — no oxc types
-# cross the boundary (the parse result is a revision-neutral FlatTape).
-tsrx = [
-  "dep:solid_tsrx",
-  "dep:solid_tsrx_typecheck",
-  "dep:tsrx_parser_engine",
-  "dep:tsrx_tape_schema",
-]
+# TSRX syntax frontend: the engine, the lowering and the typecheck projection live in
+# `solid_tsrx` and `solid_tsrx_typecheck`, which pin the community oxc-tsrx engine.
+tsrx = ["dep:solid_tsrx", "dep:solid_tsrx_typecheck"]
 
 # Records every classification decision, for the rebuild's fact comparison.
 trace = []
@@ -38,6 +31,4 @@ oxc_syntax = "0.160"
 solid_style.workspace = true
 solid_tsrx = { path = "../solid_tsrx", optional = true }
 solid_tsrx_typecheck = { workspace = true, optional = true }
-tsrx_parser_engine = { git = "https://github.com/tsrx-org/oxc", rev = "218e90ed566b4b83d4a23550cb0fc0de2d10fef0", optional = true }
-tsrx_tape_schema = { git = "https://github.com/tsrx-org/oxc", rev = "218e90ed566b4b83d4a23550cb0fc0de2d10fef0", optional = true }
 

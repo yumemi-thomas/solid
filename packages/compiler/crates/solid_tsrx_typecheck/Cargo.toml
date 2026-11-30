@@ -18,3 +18,6 @@ oxc_str.workspace = true
 oxc_syntax.workspace = true
 solid_kernel.workspace = true
 solid_syntax.workspace = true
+solid_tsrx.workspace = true
+# The tape's value kinds the projection reads; pinned with the engine in `solid_tsrx`.
+tsrx_tape_schema = { git = "https://github.com/tsrx-org/oxc", rev = "218e90ed566b4b83d4a23550cb0fc0de2d10fef0" }
