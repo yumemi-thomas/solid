@@ -1,7 +1,8 @@
 //! A syntactic pass that finds, before any analysis, the constructs [`build`](crate::build)
-//! rejects whatever the facts say (JSX attribute values, coverage pragmas, and the positions
-//! legacy reaches out of source order, in every root, nested ones included), and what an
-//! output mode refuses on syntax alone ([`Prechecked`]). A module that holds one costs a parse and this walk, not an analysis.
+//! rejects whatever the facts say (JSX attribute values and the positions legacy reaches out of
+//! source order, in every root, nested ones included), and what an output mode refuses on
+//! syntax alone ([`Prechecked`]). A module that holds one costs a parse and this walk, not an
+//! analysis.
 //!
 //! It only ever rejects what the builder rejects too (the builder checks everything again), so
 //! it changes no outcome, only how fast the refusal comes.
@@ -10,16 +11,15 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use solid_syntax::Module;
 
-use crate::component::has_coverage_pragma;
 use crate::{PlanOptions, Unsupported};
 
 /// What the walk saw that an output mode may refuse on syntax alone.
 #[derive(Debug, Default)]
 pub struct Prechecked {
-    /// The first native textarea without a spread whose default value is a literal as written
-    /// (the first `defaultValue`, else the first `value`): content the DOM moves out of its
-    /// attributes.
-    pub literal_textarea: Option<oxc_span::Span>,
+    /// The first native textarea without a spread whose default value (the first
+    /// `defaultValue`, else the first `value`) is bare or a boolean as written: content the DOM
+    /// moves out of its attributes as a hole.
+    pub boolean_textarea: Option<oxc_span::Span>,
 }
 
 /// The first construct the builder will reject on syntax alone, or what the walk saw.
@@ -28,7 +28,6 @@ pub fn precheck(
     _options: &PlanOptions<'_>,
 ) -> Result<Prechecked, Unsupported> {
     let mut check = Precheck {
-        source: module.source(),
         lists: 0,
         module_block: false,
         found: None,
@@ -41,8 +40,7 @@ pub fn precheck(
     }
 }
 
-struct Precheck<'m> {
-    source: &'m str,
+struct Precheck {
     /// How many statement lists the walk is inside.
     lists: u32,
     /// The next list walked is a TypeScript module block's.
@@ -51,7 +49,7 @@ struct Precheck<'m> {
     seen: Prechecked,
 }
 
-impl Precheck<'_> {
+impl Precheck {
     fn fail(&mut self, span: oxc_span::Span, reason: &'static str) {
         if self.found.is_none() {
             self.found = Some(Unsupported::new(span, reason));
@@ -64,15 +62,15 @@ impl Precheck<'_> {
             return;
         }
         let attributes = &element.opening_element.attributes;
-        if self.seen.literal_textarea.is_none()
+        if self.seen.boolean_textarea.is_none()
             && matches!(&element.opening_element.name,
                 JSXElementName::Identifier(tag) if tag.name.eq_ignore_ascii_case("textarea"))
             && !attributes
                 .iter()
                 .any(|item| matches!(item, JSXAttributeItem::SpreadAttribute(_)))
-            && literal_textarea_value(attributes)
+            && boolean_textarea_value(attributes)
         {
-            self.seen.literal_textarea = Some(element.span);
+            self.seen.boolean_textarea = Some(element.span);
         }
         for item in &element.opening_element.attributes {
             let attribute = match item {
@@ -103,13 +101,8 @@ impl Precheck<'_> {
                 JSXChild::Element(child) => self.element(child),
                 JSXChild::Fragment(fragment) => self.children(&fragment.children),
                 JSXChild::ExpressionContainer(container) => {
-                    match container.expression.as_expression() {
-                        Some(expression) => self.expression(expression, container.span),
-                        None => {
-                            if has_coverage_pragma(self.source, container.span) {
-                                self.fail(container.span, "coverage pragma");
-                            }
-                        }
+                    if let Some(expression) = container.expression.as_expression() {
+                        self.expression(expression, container.span);
                     }
                 }
                 JSXChild::Spread(spread) => self.expression(&spread.expression, spread.span),
@@ -128,9 +121,9 @@ impl Precheck<'_> {
     }
 }
 
-/// Whether a textarea's default value is a literal as written: the first `defaultValue`, or
-/// the first `value` when there is no `defaultValue`.
-fn literal_textarea_value(attributes: &[JSXAttributeItem<'_>]) -> bool {
+/// Whether a textarea's default value is bare or a boolean as written: the first
+/// `defaultValue`, or the first `value` when there is no `defaultValue`.
+fn boolean_textarea_value(attributes: &[JSXAttributeItem<'_>]) -> bool {
     let first = |key: &str| {
         attributes.iter().find_map(|item| match item {
             JSXAttributeItem::Attribute(attribute) => matches!(
@@ -141,20 +134,21 @@ fn literal_textarea_value(attributes: &[JSXAttributeItem<'_>]) -> bool {
             JSXAttributeItem::SpreadAttribute(_) => None,
         })
     };
-    let literal = |attribute: Option<&JSXAttribute<'_>>| {
+    let boolean = |attribute: Option<&JSXAttribute<'_>>| {
         attribute.is_some_and(|attribute| match &attribute.value {
-            None | Some(JSXAttributeValue::StringLiteral(_)) => true,
-            Some(JSXAttributeValue::ExpressionContainer(container)) => matches!(
-                container.expression,
-                JSXExpression::StringLiteral(_)
-                    | JSXExpression::NumericLiteral(_)
-                    | JSXExpression::BooleanLiteral(_)
-            ),
-            Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => false,
+            None => true,
+            Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                matches!(container.expression, JSXExpression::BooleanLiteral(_))
+            }
+            Some(
+                JSXAttributeValue::StringLiteral(_)
+                | JSXAttributeValue::Element(_)
+                | JSXAttributeValue::Fragment(_),
+            ) => false,
         })
     };
     let default = first("defaultValue");
-    literal(default) || (default.is_none() && literal(first("value")))
+    boolean(default) || (default.is_none() && boolean(first("value")))
 }
 
 #[derive(Default)]
@@ -171,7 +165,7 @@ impl<'a> Visit<'a> for Find {
     }
 }
 
-impl<'a> Visit<'a> for Precheck<'_> {
+impl<'a> Visit<'a> for Precheck {
     fn visit_ts_module_block(&mut self, block: &TSModuleBlock<'a>) {
         self.module_block = true;
         oxc_ast_visit::walk::walk_ts_module_block(self, block);

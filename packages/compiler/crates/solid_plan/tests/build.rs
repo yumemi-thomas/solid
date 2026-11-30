@@ -201,10 +201,6 @@ fn anything_dynamic_is_unsupported() {
         "JSX in a class inside a root"
     );
     assert_eq!(
-        reason("const a = <A>{/* c8 ignore next */}</A>;"),
-        "coverage pragma"
-    );
-    assert_eq!(
         reason("class K { x = () => <>{this.y}</>; }"),
         "this in a fragment class arrow"
     );
@@ -239,6 +235,32 @@ fn component(plans: &Plans) -> &solid_plan::Component {
         PlanNode::Component(component) => component,
         _ => unreachable!(),
     }
+}
+
+#[test]
+fn coverage_pragmas_lead_the_children_getter_they_guard() {
+    let pragma = |source: &str| {
+        let plans = plans(source).unwrap();
+        component(&plans)
+            .children_pragma
+            .map(|span| &source[span.start as usize..span.end as usize])
+            .map(str::to_owned)
+    };
+    // The run before the first other child, its first comment's span.
+    assert_eq!(
+        pragma("const a = <A>{/* c8 ignore next */}{/* istanbul ignore next */}<b /></A>;"),
+        Some("/* c8 ignore next */".to_owned())
+    );
+    // A run before a nested component with a getter is that component's; nothing trails.
+    assert_eq!(
+        pragma("const a = <A>{/* c8 ignore next */}<B>{x.y}</B></A>;"),
+        None
+    );
+    assert_eq!(
+        pragma("const a = <A><b />{/* c8 ignore next */}</A>;"),
+        None
+    );
+    assert_eq!(pragma("const a = <A>{/* c8 ignored */}<b /></A>;"), None);
 }
 
 #[test]
@@ -489,17 +511,12 @@ fn nested_roots_lower_with_their_statement_or_at_the_end_of_the_list() {
 }
 
 #[test]
-fn a_root_whose_output_drops_its_source_is_unsupported() {
-    // `Holes` places only holes: an attribute's root never reaches the output.
-    with_plans(
-        "const a = <div title={<i />} />;",
-        None,
-        |program, extents, plans| {
-            let plans = plans.unwrap();
-            let error =
-                traverse(program, &plans, extents, &mut Holes(&plans), Mode::Dom).unwrap_err();
-            assert_eq!(error.reason, "JSX dropped from the output");
-        },
+fn a_root_whose_output_drops_its_source_is_never_lowered() {
+    // `Holes` places only holes: an attribute's root never reaches the output, as an SSR
+    // handler's does not, and legacy never lowers it.
+    assert_eq!(
+        lowered_tags("const a = <div title={<i />}>{<b />}</div>;"),
+        ["div", "b"]
     );
 }
 

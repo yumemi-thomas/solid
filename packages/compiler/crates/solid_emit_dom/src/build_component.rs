@@ -171,6 +171,8 @@ fn build_children<'a>(
 ) -> Option<ObjectPropertyKind<'a>> {
     let plan = layout.plan;
     let span = plan.span;
+    // Coverage pragmas print ahead of the getter that takes their span.
+    let getter_span = plan.children_pragma.unwrap_or(span);
     let mut nodes = layout.children.iter();
     match plan.children.as_slice() {
         [] => None,
@@ -217,7 +219,7 @@ fn build_children<'a>(
                 }
             };
             Some(if getter_needed {
-                getter(ast, span, "children", built.setup, built.value)
+                getter(ast, getter_span, "children", built.setup, built.value)
             } else {
                 init_property(ast, span, "children", built.value)
             })
@@ -266,7 +268,7 @@ fn build_children<'a>(
                 elements.push(ArrayExpressionElement::from(value));
             }
             let array = Expression::new_array_expression(plan.children_span, elements, ast);
-            Some(getter(ast, span, "children", Vec::new(), array))
+            Some(getter(ast, getter_span, "children", Vec::new(), array))
         }
     }
 }

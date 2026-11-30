@@ -199,6 +199,19 @@ pub fn all_tasks() -> Vec<Task> {
         }),
         jsx("universal", universal),
         jsx("dynamic", dynamic),
+        jsx("dynamic-hydratable", |o| {
+            dynamic(o);
+            o.hydratable = Some(true);
+        }),
+        jsx("dynamic-hydratable-dev", |o| {
+            dynamic(o);
+            o.hydratable = Some(true);
+            o.dev = Some(true);
+        }),
+        jsx("dynamic/dev", |o| {
+            dynamic(o);
+            o.dev = Some(true);
+        }),
         // One DOM option at a time.
         jsx("dom/source-names", |o| {
             o.source_names = source_names_all();

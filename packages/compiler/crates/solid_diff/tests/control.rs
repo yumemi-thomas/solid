@@ -415,7 +415,7 @@ fn rebuilt_transform_falls_back_per_module() {
     assert_eq!(coverage("dom-static-invalid.tsx"), Coverage::NoTemplates);
     assert_eq!(
         coverage("dom-static-mixed.tsx"),
-        Coverage::Fallback("JSX dropped from the output")
+        Coverage::Fallback("JSX in a copied expression")
     );
     // A reassigned name never folds: it is inserted as a hole.
     assert_eq!(coverage("dom-holes-reassigned.tsx"), Coverage::Templates);
@@ -443,6 +443,7 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-nested-functions.tsx",
         "dom-nested-bindings.tsx",
         "dom-nested-ref.tsx",
+        "dom-nested-dropped.tsx",
         "dom-nested-class-fields.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
@@ -461,10 +462,8 @@ fn rebuilt_transform_falls_back_per_module() {
         coverage("dom-fragments-child-error.tsx"),
         Coverage::NoTemplates
     );
-    assert_eq!(
-        coverage("dom-components-pragma.tsx"),
-        Coverage::Fallback("coverage pragma")
-    );
+    // A coverage pragma leads the children getter it guards.
+    assert_eq!(coverage("dom-components-pragma.tsx"), Coverage::Components);
     // A string `fallback` keeps the component.
     assert_eq!(coverage("dom-components-show.tsx"), Coverage::Components);
     // `<Show>` lowered to its ternary, a callback child to its body.
@@ -472,6 +471,10 @@ fn rebuilt_transform_falls_back_per_module() {
         "dom-show-forms.tsx",
         "dom-show-nested.tsx",
         "dom-show-callbacks.tsx",
+        // A `when` reading bindings that fold to nothing; `u()` as a component prop's value.
+        "dom-show-callback-identifier.tsx",
+        "dom-show-callback-inert-when.tsx",
+        "dom-show-callback-prop-call.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
@@ -487,10 +490,6 @@ fn rebuilt_transform_falls_back_per_module() {
             "Show callback with a static when",
         ),
         (
-            "dom-show-callback-identifier.tsx",
-            "Show callback with a static when",
-        ),
-        (
             "dom-show-callback-marked.tsx",
             "Show callback with a marked when",
         ),
@@ -502,7 +501,6 @@ fn rebuilt_transform_falls_back_per_module() {
         assert_eq!(coverage(probe), Coverage::Fallback(reason), "{probe}");
     }
     for (probe, reason) in [
-        ("dom-nested-dropped.tsx", "JSX dropped from the output"),
         ("dom-nested-copied.tsx", "JSX in a copied expression"),
         ("dom-nested-ref-assignable.tsx", "JSX in a ref"),
         ("dom-nested-class.tsx", "JSX in a class inside a root"),
@@ -597,7 +595,7 @@ fn precheck_refuses_only_what_the_builder_refuses() {
 
 /// The DOM precheck only refuses what the DOM emitter refuses: every module it rejects either
 /// has no plan or plans a native textarea whose default value is an attribute known at compile
-/// time, which the emitter refuses wherever it is laid out.
+/// time (bare or a boolean as written), which the emitter refuses wherever it is laid out.
 #[test]
 fn dom_precheck_refuses_only_what_the_emitter_refuses() {
     use solid_plan::{AttrSlot, ComponentChild, FragmentChild, PlanNode};
@@ -662,12 +660,13 @@ fn dom_precheck_refuses_only_what_the_emitter_refuses() {
         if let Ok(plans) = solid_plan::build(&module, &facts, &options) {
             assert!(
                 plans.roots.values().any(|root| textarea(&root.node)),
-                "the DOM precheck refused {:?}, which plans no literal textarea value",
+                "the DOM precheck refused {:?}, which plans no boolean textarea value",
                 input.path
             );
         }
     }
-    assert!(refused > 2, "only {refused} refused");
+    // `dom-textarea-boolean.tsx`.
+    assert!(refused > 0, "only {refused} refused");
 }
 
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their
@@ -994,12 +993,14 @@ fn rebuilt_universal_transform_probes() {
         "universal-this-tags.tsx",
         "universal-children-attribute.tsx",
         "universal-declarators.tsx",
+        "universal-conditions-deep.tsx",
+        "universal-conditions-deep-cases.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
-    // A fragment deeper inside a condition branch lowers to a value no fact describes.
+    // A fragment deeper inside a condition branch under an object: its value is not described.
     assert_eq!(
-        coverage("universal-conditions-deep.tsx"),
+        coverage("universal-conditions-deep-object.tsx"),
         Coverage::Fallback("fragment inside a condition branch")
     );
 }

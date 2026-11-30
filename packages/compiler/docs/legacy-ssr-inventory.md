@@ -862,9 +862,11 @@ Until slice 6, `hydratable` was refused, as DOM did then.
      ordering difference in class property arrows (probe dom-nested-class-fields: legacy lowers
      the roots in an arrow's expression body before a later field's component getter), which
      needs its own traversal work; the stolen setup (legacy declares the temps where the root
-     cannot read them) and the dropped nested ref (legacy writes `_tmpl$N` and drops the temps,
-     decided by the parent's escaper after the layout), both legacy bugs that would have to be
-     reproduced; the `<Show>` callback refusals, which the DOM shares (plan-level).
+     cannot read them), a legacy bug that would have to be reproduced (issue draft 08); the
+     `<Show>` callback refusals, which the DOM shares (plan-level). The dropped nested ref
+     (legacy writes `_tmpl$N` and drops the temps, decided by the parent's escaper after the
+     layout) is matched since: a server render never calls a ref, so only the ref expression's
+     evaluation goes.
    - Not taken yet, each needing more than the emitter: the child properties (`innerHTML`,
      `textContent`, `innerText`) and the `children` attribute need the plan to keep every one of
      the four with its position (SSR's last one wins, where the DOM promotes `children` alone) and

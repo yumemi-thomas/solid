@@ -609,9 +609,14 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
             PlanNode::Element(element) => {
                 let template = lowering.root(element, root.site, placement)?;
                 // Where escaping leaves a nested element as it is, legacy writes a template of one
-                // part as its name before placing its temps (a ref's), dropping them.
-                if root.parent.is_some() && template.parts == 1 && !template.temps.is_empty() {
-                    return Err(Unsupported::new(element.span, "SSR nested ref dropped").into());
+                // part as its name before placing its temps, dropping them unlowered: the roots in
+                // them (a select value's) were lowered already.
+                if root.parent.is_some()
+                    && template.parts == 1
+                    && !template.temps.is_empty()
+                    && !root.nested.is_empty()
+                {
+                    return Err(Unsupported::new(element.span, "SSR nested temps dropped").into());
                 }
                 NodeLayout::Template(template)
             }

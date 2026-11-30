@@ -21,7 +21,7 @@ impl TakenNames {
 }
 
 /// The taken names and the reassigned names, in one walk. Legacy scans after `<Show>` is
-/// lowered: a lowered callback's parameter and its `u()` reads are gone by then.
+/// lowered: a lowered callback's parameter and its reads are gone by then.
 pub(crate) fn scan(
     program: &Program<'_>,
     show: Option<&crate::ShowFacts>,
@@ -29,7 +29,11 @@ pub(crate) fn scan(
     let mut scan = Scan::default();
     if let Some(show) = show {
         scan.lowered_callbacks = show.callback_containers().collect();
-        scan.lowered_reads = show.substitutions().map(|(call, _)| call).collect();
+        scan.lowered_reads = show
+            .substitutions()
+            .map(|(call, _)| call)
+            .chain(show.bare_reads())
+            .collect();
     }
     scan.visit_program(program);
     (TakenNames(scan.taken), scan.reassigned)
@@ -41,7 +45,8 @@ struct Scan {
     reassigned: FxHashSet<String>,
     /// The lowered `<Show>` callbacks, whose parameters the lowering removes.
     lowered_callbacks: FxHashSet<oxc_syntax::node::NodeId>,
-    /// Their `u()` calls, which become copies of `when`.
+    /// Their `u()` calls, which become copies of `when`, and bare reads, which become arrows
+    /// returning one.
     lowered_reads: FxHashSet<oxc_syntax::node::NodeId>,
 }
 
@@ -72,7 +77,9 @@ impl<'a> Visit<'a> for Scan {
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        self.take(&it.name);
+        if self.lowered_reads.is_empty() || !self.lowered_reads.contains(&it.node_id()) {
+            self.take(&it.name);
+        }
     }
 
     // Only a target that is itself an identifier counts: `a = 1`, `[a] = x`, `for (a of x)`.

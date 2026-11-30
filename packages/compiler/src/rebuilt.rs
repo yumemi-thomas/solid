@@ -147,7 +147,7 @@ fn import_option(option: &DirectiveImportOption) -> solid_compile::ImportOption<
 
 /// The JSX transform on the rebuild, for the modules it implements: `None` when the module (or
 /// an option) is outside what is ported, and the caller must compile it with legacy.
-/// `generate: "dom"`, `"ssr"`, `"universal"` and `"dynamic"` (without hydration or dev output)
+/// `generate: "dom"`, `"ssr"`, `"universal"` and `"dynamic"` (not dev output without hydration)
 /// are ported.
 pub fn try_transform(
     code: &str,
@@ -225,15 +225,15 @@ pub fn transform_or_reason(
     let validate = options.validate.unwrap_or(true);
     let generate = if let Some(renderer) = dynamic {
         // Legacy's dynamic DOM transform never names bindings or components, and writes no
-        // stateful-property checks in dev output.
-        if options.hydratable.unwrap_or(false) || dev {
+        // stateful-property checks in dev output (hydratable output writes none either).
+        if dev && !options.hydratable.unwrap_or(false) {
             return Err("dynamic option");
         }
         let delegated_events = options.delegated_events.as_deref().unwrap_or_default();
         solid_compile::Generate::Dynamic(solid_compile::DynamicOptions {
             dom: solid_compile::DomOptions {
                 module_name: renderer.module_name.as_deref().unwrap_or(module_name),
-                hydratable: false,
+                hydratable: options.hydratable.unwrap_or(false),
                 context_to_custom_elements: options.context_to_custom_elements.unwrap_or(true),
                 omit_quotes: options.omit_quotes.unwrap_or(true),
                 omit_attribute_spacing: options.omit_attribute_spacing.unwrap_or(true),
@@ -243,7 +243,7 @@ pub fn transform_or_reason(
                 validate,
                 wrap_conditionals,
                 effect_wrapper,
-                dev: false,
+                dev,
                 delegate_events: options.delegate_events.unwrap_or(true),
                 delegated_events,
                 memo_wrapper,
