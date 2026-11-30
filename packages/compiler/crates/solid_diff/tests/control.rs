@@ -1071,11 +1071,13 @@ fn rebuilt_errors_match_legacy() {
 }
 
 /// The `.tsrx` probes are TSRX inputs: they get `tsrx-projection` and neither `refresh` nor
-/// `source-names`; the rebuilt `transform` reports the error of every one the TSRX frontend
-/// rejects and refuses the rest (slice S2), and legacy's outcome on each is either an error or a
-/// stylesheet (empty without a `<style>`), so the harness compares `css` and `css_hash` for TSRX.
+/// `source-names`; without a source map the rebuilt `transform` reports the error of every one
+/// the TSRX frontend rejects and refuses the rest (slice S2); with one it compiles them (slices
+/// S3 to S6) but for legacy's span-keyed collisions; and legacy's outcome on each is
+/// either an error or a stylesheet (empty without a `<style>`), so the harness compares `css`
+/// and `css_hash` for TSRX.
 #[test]
-fn tsrx_probes_are_tsrx_and_refused() {
+fn tsrx_probes_are_tsrx_and_covered() {
     use solid_diff::{Coverage, rebuild_coverage};
     let inputs = solid_diff::inputs::discover();
     let probes: Vec<_> = inputs
@@ -1085,7 +1087,7 @@ fn tsrx_probes_are_tsrx_and_refused() {
         .collect();
     assert!(probes.len() >= 35, "only {} TSRX probes", probes.len());
     let tasks = all_tasks();
-    let (mut errors, mut styled, mut reported) = (0, 0, 0);
+    let (mut errors, mut styled, mut reported, mut compiled) = (0, 0, 0, 0);
     for probe in &probes {
         assert_eq!(probe.kind, InputKind::Tsrx, "{}", probe.filename);
         let dom = tasks.iter().find(|task| task.name == "jsx/dom").unwrap();
@@ -1100,9 +1102,22 @@ fn tsrx_probes_are_tsrx_and_refused() {
             }
             if task.name == "jsx/dom" || task.name == "jsx/ssr" {
                 match rebuild_coverage(task, probe) {
-                    Some(Coverage::Fallback("TSRX syntax")) => {}
+                    Some(Coverage::Fallback("TSRX without a source map")) => {}
                     // The frontend's error, which legacy reports too.
                     Some(Coverage::NoTemplates) if legacy.error.is_some() => reported += 1,
+                    other => panic!("{} on {}: {other:?}", task.name, probe.filename),
+                }
+            }
+            if task.name == "jsx/dom/source-map" {
+                match rebuild_coverage(task, probe) {
+                    Some(Coverage::Templates) => compiled += 1,
+                    Some(Coverage::Fallback(reason)) => assert_eq!(
+                        reason, "TSRX built-in shadowed at offset 0",
+                        "{} on {}",
+                        task.name, probe.filename
+                    ),
+                    // An error, or the `requireImportSource` skip.
+                    Some(Coverage::NoTemplates) => {}
                     other => panic!("{} on {}: {other:?}", task.name, probe.filename),
                 }
             }
@@ -1114,6 +1129,10 @@ fn tsrx_probes_are_tsrx_and_refused() {
         }
     }
     assert!(reported >= 18, "only {reported} frontend errors reported");
+    assert!(
+        compiled >= 12,
+        "only {compiled} TSRX probes compiled with a source map"
+    );
     assert!(errors >= 12, "only {errors} TSRX error probes");
     assert!(styled >= 9, "only {styled} TSRX probes with a scoped style");
 }

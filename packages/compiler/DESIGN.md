@@ -41,8 +41,10 @@ above it in this table, never on a sibling in its own row. `tests/structure.rs` 
 | ---------------------------------------------------------- | -------------------------------------------- | ------------------------------ |
 | `solid_kernel`                                             | documents, spans, diagnostics, names, output | oxc_span, oxc_allocator        |
 | `solid_html`                                               | HTML: elements, stateful properties, escaping, markup validation | kernel, html5ever |
-| `solid_tsrx`                                               | the TSRX engine call and diagnostics, tape walker, semantic IR (shared with legacy) | tsrx_parser_engine, tsrx_tape_schema |
+| `solid_tsrx`                                               | the TSRX engine call and diagnostics, tape walker, semantic IR, the scaffold lowering to an oxc tree (shared with legacy) | tsrx_parser_engine, tsrx_tape_schema, tsrx_syntax, oxc |
+| `solid_style`                                              | scoped CSS: parse, scope, hash a `<style>` block | nothing                    |
 | `solid_syntax`                                             | parsing TSX/JSX and TSRX into one tree       | kernel, oxc*parser, tsrx*\*    |
+| `solid_tsrx_typecheck`                                     | TSRX's typecheck projection: projected TSX to the virtual TSX type checkers read, and its maps | kernel, syntax, oxc_codegen, oxc_semantic, oxc_sourcemap |
 | `solid_semantic`                                           | facts about the untouched tree               | kernel, syntax, oxc_semantic   |
 | `solid_plan`                                               | the mode-neutral `RenderPlan`                | kernel, syntax, semantic       |
 | `solid_emit_dom`, `solid_emit_ssr`                         | the client modes (DOM and universal), SSR    | kernel, syntax, semantic, plan |
@@ -57,6 +59,19 @@ stateful properties and the attribute dedupe after it (generic over each mode's 
 `NamedAttribute`), and the `validate` port of `isInvalidMarkup` with its compile error. Moving
 them out of `solid_emit_dom` is what lets `solid_emit_ssr` use them without depending on a
 sibling.
+
+`solid_style` is TSRX's scoped-CSS engine, moved out of legacy unchanged: a frontend describes the
+elements a `<style>` block governs (`Element`, with caller-owned ids) and gets back the scoped
+stylesheet, its `tsrx-` hash, the sorted class map and the elements to annotate. It reads no tree,
+so legacy (as `solid_legacy::style`) and the rebuild's TSRX lowering call the same code.
+
+`solid_tsrx_typecheck` is the back half of `projectTsrxForTypecheck`, a separate product from
+`transform`: it takes a frontend's projected TSX with the `ProjectionMap` of the authored ranges it
+copied, renames the generated Solid helpers to `__tsrx_*` imports, prints once, and composes the
+source map and the exact mappings back to the TSRX; `utf16::to_utf16` converts the offsets for
+the napi host (`src/typecheck.rs`). The front half, legacy's `run_tooling_frontend` and
+`tsrx/project.rs`, stays in legacy for now; it plans its styles with `solid_tsrx::style_projection`
+(moved with the lowering), and moves into this crate on top of the shared IR.
 
 Universal output is the `universal` module of `solid_emit_dom`, not a crate of its own: its
 components, fragments, holes and conditions, `<Show>` ternaries, refs, `Sources`, shapes and the
@@ -155,9 +170,14 @@ pub struct Module<'a> {
 ```
 
 - TSX/JSX: `oxc_parser`, as today.
-- TSRX: the tsrx parser's `FlatTape` is lowered straight into an oxc 0.144 `Program` with the
-  `AstBuilder`. Control-flow blocks, style blocks and authored spans go into `TsrxTable`. There
-  is no per-leaf text projection and no reparse. The style compiler moves to `solid_syntax::style`.
+- TSRX (as built, slice S6; `solid_syntax::tsrx`, feature `tsrx`): the engine validates the
+  module once and its `FlatTape` becomes the semantic IR; the parser's legal-TSX scaffold is
+  parsed once with oxc 0.160 and becomes the tree, each control-flow construct, template site
+  and scoped-style scaffold replaced by the Solid JSX legacy builds. That lowering is legacy's,
+  moved whole into `solid_tsrx::lower` (legacy calls it). Authored nodes keep authored spans;
+  generated ones get legacy's map-mode spans (empty ones `(0, 0)`). No NodeId-keyed table is
+  needed: `Module::is_tsrx` is the only TSRX fact downstream (the `input.tsrx` map name and
+  `<Show>` elements the source does not spell); the stylesheet comes back beside the tree.
 - `syntax` is the only crate that reads source bytes.
 
 ## Facts
@@ -853,6 +873,9 @@ stay, each as a pipeline with one pass:
 | `transformDirectives` | `server_fns`, `dce`                                  |
 | `transform`           | `jsx`, plus any requested in the new `passes` option |
 
+`projectTsrxForTypecheck` is not a pipeline: the host (`src/typecheck.rs`) runs legacy's TSRX
+frontend and projection, then `solid_tsrx_typecheck`, and converts the offsets to UTF-16.
+
 Until `transform` is fully ported, `SOLID_COMPILER_PIPELINE` picks its route: unset or `legacy`
 compiles on legacy; `new` compiles every `dom`, `ssr` (hydratable or not), `universal` or
 `dynamic` (not hydratable, not dev) module the rebuild implements on the rebuild and the rest
@@ -904,19 +927,19 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
 5. **SSR, universal, dynamic.**
 6. **TSRX** lowered directly (`docs/legacy-tsrx-inventory.md` §8; S1, the span-independent
    traversal, is built, and S2: the frontend shared with legacy, `solid_tsrx`, reports its
-   errors as legacy does). Decided: legacy's CSS engine moves once into a shared leaf crate,
-   `solid_style`, used by legacy and the rebuild; TSRX without source maps stays refused until
+   errors as legacy does). Legacy's CSS engine has moved once into the shared leaf crate
+   `solid_style`, and the typecheck projection's back end into `solid_tsrx_typecheck`; legacy
+   imports both. Decided: TSRX without source maps stays refused until
    the cutover, where its comment placement changes as an intended ledger change. Then
-   `crates/solid_legacy` is deleted. Until then the rebuilt
-   `transform` refuses TSRX sources before parsing, and they compile on legacy. Legacy does not
-   project TSRX to TSX text for compiling (that projection serves type checking only): it parses
-   the tape, re-parses each embedded leaf, builds the Solid JSX tree from its typed IR straight
-   into an oxc `Program`, extracts the scoped styles (`css`, `cssHash`), and clears every span
-   (without source maps) or every generated one before the JSX transform runs. Taking that tree
-   now would mean calling legacy's private frontend from `solid_syntax` or copying it, and
-   reproducing a span-cleared tree in facts that read spans (static markers, locations, error
-   positions): a compatibility layer around code this step replaces, so the rebuild waits for
-   it instead.
+   `crates/solid_legacy` is deleted. S3 is built: with source maps the rebuilt `transform`
+   compiles TSRX control flow through the lowering moved into `solid_tsrx` (see Syntax), and
+   S4 its template sites (dynamic tags, shorthand attributes, raw scripts), and S6 its scoped
+   styles: legacy's whole lowering, `style_projection` included, is `solid_tsrx::lower::frontend`,
+   which legacy and the rebuild both call. It refuses TSRX without source maps (legacy clears
+   every span then), a built-in tag at offset 0
+   when the module binds that name (legacy keys shadowing by span start, so one shadowed
+   generated tag shadows them all), and SSR hoisted props of components that share a span
+   start (legacy keys props sites by it).
 7. **Simplification.** Byte-identical replacement carries legacy's quirks over on purpose; each
    one lives in a named place so it can be removed afterwards. One quirk per change: choose the
    simpler behavior, accept its output change in its own ledger commit, delete the code that

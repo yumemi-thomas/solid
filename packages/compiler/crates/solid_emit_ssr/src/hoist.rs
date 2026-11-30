@@ -53,6 +53,9 @@ pub struct Registry<'a> {
     sites: FxHashMap<u32, Site<'a>>,
     /// Whether a component wrote a getter: only then is there a props object to rewrite.
     getters: bool,
+    /// Whether two components built differently share a span start (generated TSRX components
+    /// sit at 0): legacy cannot tell their props objects apart.
+    shared: bool,
     /// The temps declared bare, by name (generated names are unique in the module).
     temps: FxHashMap<&'a str, BareTemp>,
     /// Each `_self$`, and the source node its `const _self$ = this;` goes in (`None` for a
@@ -98,7 +101,11 @@ impl<'a> Registry<'a> {
     /// with a getter or not.
     pub(crate) fn site(&mut self, span: Span, root: usize, call_refs: Vec<&'a str>, getter: bool) {
         self.getters |= getter;
-        self.sites.insert(span.start, Site { root, call_refs });
+        let site = Site { root, call_refs };
+        if let Some(other) = self.sites.get(&span.start) {
+            self.shared |= other.root != site.root || other.call_refs != site.call_refs;
+        }
+        self.sites.insert(span.start, site);
     }
 
     /// A temp of the root lowered `root`-th, declared bare at `home`.
@@ -136,6 +143,11 @@ impl<'a> Registry<'a> {
     /// Whether a component wrote a getter: only then is there a props object to rewrite.
     pub fn has_getters(&self) -> bool {
         self.getters
+    }
+
+    /// Whether two components built differently share a span start.
+    pub fn shares_a_start(&self) -> bool {
+        self.shared
     }
 }
 

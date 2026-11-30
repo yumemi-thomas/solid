@@ -66,7 +66,10 @@ impl std::error::Error for CompileError {}
 #[cfg(feature = "tsrx")]
 impl From<solid_tsrx::FrontendError> for CompileError {
     fn from(error: solid_tsrx::FrontendError) -> Self {
-        Self::parse(error.message)
+        match error.kind {
+            solid_tsrx::FrontendErrorKind::Parse => Self::parse(error.message),
+            solid_tsrx::FrontendErrorKind::Transform => Self::transform(error.message),
+        }
     }
 }
 

@@ -32,7 +32,6 @@ mod shared;
 #[cfg(feature = "node")]
 mod source_names;
 mod ssr;
-pub mod style;
 #[cfg(feature = "tsrx")]
 mod tsrx;
 mod universal;
@@ -42,6 +41,8 @@ pub use compiler::{
     compile_program,
 };
 pub use error::{CompileError, CompileErrorKind};
+/// The scoped-CSS engine, which lives in its own crate.
+pub use solid_style as style;
 #[cfg(feature = "tsrx")]
 pub use tsrx::{
     TsrxEmbeddedRegion, TsrxEmbeddedRegionKind, TsrxTypecheckMapping, TsrxTypecheckProjection,

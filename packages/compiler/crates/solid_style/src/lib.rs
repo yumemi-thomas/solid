@@ -1,6 +1,6 @@
 //! Scoped-CSS semantics: TSRX's `<style>` engine, shared by any frontend.
 //!
-//! This module deliberately has no dependency on the TSRX/Oxc frontend or on
+//! This crate deliberately has no dependency on the TSRX/Oxc frontend or on
 //! the `tsrx` feature. A frontend describes the elements a `<style>` block
 //! governs as [`Element`] values; [`compile_style`] returns the scoped
 //! stylesheet, its hash, the class map, and which elements to annotate with

@@ -19,11 +19,18 @@ pub struct Module<'a> {
     pub program: Program<'a>,
     pub source_type: SourceType,
     source: &'a str,
+    /// Built by the TSRX frontend.
+    tsrx: bool,
 }
 
 impl<'a> Module<'a> {
     pub fn source(&self) -> &'a str {
         self.source
+    }
+
+    /// Whether the TSRX frontend built the tree (from `.tsrx` source).
+    pub fn is_tsrx(&self) -> bool {
+        self.tsrx
     }
 
     pub fn comments(&self) -> &[Comment] {
@@ -147,5 +154,6 @@ pub fn parse_as<'a>(
         program: parsed.program,
         source_type,
         source: document.source,
+        tsrx: false,
     })
 }

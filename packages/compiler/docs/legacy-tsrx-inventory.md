@@ -580,8 +580,38 @@ nestedControlFlow (×2), rawContent (×2; `innerHTML`/`textContent` only, no raw
 simpleElement, switchCase (×3), tryCatchPending (×3), tryShapeMatrix, typedProps, unicodeSpans,
 runtime/dom, runtime/ssr, and lexicalTraps in the map tasks.
 
+Done, with source maps only (the user's decision above). Legacy's lowering moved instead of
+being ported: `leaf.rs` (the scaffold parse, the leaf map, the parenthesis normalizer and the
+leaf finders), `spans.rs`, and the control-flow part of `lower.rs` (`Lowerer`, the scaffold
+replacer, the code-block finalizer and the text sanitizer) now live in `solid_tsrx` as
+`leaf`, `spans` and `lower`; legacy imports them and keeps its template and style passes between
+the shared steps (its outcomes checked unchanged against a snapshot of every task). The rebuild
+runs the engine once and parses the scaffold once (the engine's own projection and oxc 0.140
+parse are internal to it); its leaf lookups are still legacy's span searches, cloned. It
+refuses: TSRX without a source map (`check` still reports the frontend's errors), any template
+site (dynamic tag, shorthand attribute, raw script, `<style>`), and Q9 conservatively (a
+built-in tag at offset 0 whose name the module binds anywhere, which also refuses the Q10
+import case). One rebuild prefilter needed the TSRX case: `lowerShow`'s "is `Show` spelled in
+the source" (`solid_semantic::show`), now also true for a TSRX tree. Coverage with a source map
+(`dom`, `ssr`, `ssr-hydratable`, `ssr/hoist-props-off`, `dynamic` source-map tasks): 43 inputs
+with templates and 15 frontend or transform errors of the 77 TSRX inputs; `universal/source-map`
+45 and 13. Not covered: 12 style probes, 3 dynamic-tag inputs, `propShorthand`,
+`tsrx-script-raw`, and the two shadowing probes.
+
 **S4: template sites.** Dynamic tags (`Dynamic`/`component`, the anchorer) and shorthand
 attributes. This unlocks `dom/dynamicTags`, `universal/dynamicTags` and `dom/propShorthand`.
+
+Done, with raw scripts too: the template scaffold replacer and the `Dynamic` anchorer moved into
+`solid_tsrx::lower` (`replace_template_sites`, `anchor_dynamic_elements`), and legacy imports
+them. A generated `Dynamic` takes its tag's generated span, so in SSR with `hoistProps` several
+generated components share the props site at offset 0, which legacy keys by span start (§7
+item 10, now verified: `dom/dynamicTags` moved its getter's temp). The rebuild's SSR registry
+now records when two components built differently (root or setup refs) share a span start, and
+refuses the module when it writes a getter ("SSR hoisted props of components sharing a span
+start"). That is conservative: it also refuses 12 TSRX inputs that compiled in S3. Coverage with
+a source map: 48 inputs with templates in the DOM and dynamic map tasks (50 universal), 36 in
+the two SSR map tasks with `hoistProps`, 48 with it off; refused are the 12 style probes and the
+two shadowing probes.
 
 **S5: dropping the non-map refusals.** This needs a decision.
 
@@ -596,7 +626,20 @@ Option (ii) unlocks every dev task for the 21 inputs that differ, and `lexicalTr
 non-map tasks. Babel parity verdicts should not move (the harness normalizes comments), but that
 needs checking for `loc`.
 
+Decided: (i). TSRX without source maps stays refused until the cutover (DESIGN.md, step 6).
+
 **S6: scoped styles and raw scripts.** Covered by probes only, because the corpus has none.
+
+Done (raw scripts already in S4). `style_projection` moved into `solid_tsrx`, and with it the
+rest of legacy's lowering (the style scaffold pass, the ref setups and the style owners):
+`solid_tsrx::lower::frontend` runs the engine, the semantic IR, the style plan and the lowering,
+and legacy's `run_compiler_frontend` now only calls it, so the two cannot drift. Legacy's
+`tsrx/project.rs` (the typecheck projection) imports the style plan from there. The rebuild
+reports the frontend's stylesheet and scope hash as the output's `css` (on the
+`requireImportSource` skip too, as legacy does). Coverage with a source map: 56 inputs with
+templates in the DOM and dynamic map tasks (58 universal), 43 in the two SSR map tasks with
+`hoistProps`, 56 with it off; refused are the two shadowing probes, and in the SSR hoisting
+tasks 13 inputs for components sharing a span start (`tsrx-style-control` among them).
 
 **S7: typecheck projection moved; then universal and dynamic.** After step 5 ports universal and
 dynamic, the TSRX inputs follow automatically, because the tree is mode-neutral. This unlocks
