@@ -705,7 +705,6 @@ impl<'o> DomEmitter<'o> {
             imports,
             source,
             layout: Layout::default(),
-            recorded: None,
             lines: std::cell::OnceCell::new(),
         };
         let mode = if self.is_universal() {
@@ -760,10 +759,6 @@ pub(crate) struct RootLowering<'e, 'o, 'n, 't, 'p> {
     pub(crate) imports: &'n mut Imports,
     pub(crate) source: &'e str,
     pub(crate) layout: Layout<'p>,
-    /// The compile error a root lowered inline raised: legacy's universal transform records it
-    /// and goes on laying out the parent, whose own error replaces it; its walk does nothing
-    /// more (no further root is lowered inline).
-    pub(crate) recorded: Option<Diagnostic>,
     /// The source's line starts, read when the first dev `loc` is written.
     pub(crate) lines: std::cell::OnceCell<solid_kernel::location::Lines>,
 }
@@ -787,12 +782,7 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
         // Universal output lowers some of a root's nested roots while it lays the root out.
         let inline = (self.emitter.is_universal() && !root.nested.is_empty())
             .then(|| lower::reborrow(inline));
-        let laid_out = Lowering::new(self, inline).node(&root.node);
-        let recorded = self.recorded.take();
-        let laid_out = laid_out?;
-        if let Some(error) = recorded {
-            return Err(Refusal::Error(error));
-        }
+        let laid_out = Lowering::new(self, inline).node(&root.node)?;
         let shape = if shape {
             shape::node(&laid_out)
         } else {

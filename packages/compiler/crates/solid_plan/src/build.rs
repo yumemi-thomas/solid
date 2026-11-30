@@ -60,7 +60,6 @@ pub fn build(
         stack_functions: Vec::new(),
         functions: 0,
         class_arrow_fragments: Default::default(),
-        class_field_root: false,
         program: &module.program,
         foreign_raw_text: std::cell::OnceCell::new(),
         module_blocks: Vec::new(),
@@ -93,8 +92,6 @@ pub(crate) struct Builder<'f, 'm> {
     functions: u32,
     /// The fragment bodies of class property arrows.
     class_arrow_fragments: rustc_hash::FxHashSet<NodeId>,
-    /// A class property's value was a root.
-    class_field_root: bool,
     program: &'m Program<'m>,
     /// The `<script>`/`<style>` elements in SVG or MathML content, found when the first of
     /// those tags is planned.
@@ -189,15 +186,6 @@ impl Builder<'_, '_> {
                 declaration.span,
                 "JSX in a declaration pattern",
             ));
-        }
-        if declaration
-            .declarations
-            .iter()
-            .filter(|declarator| declarator.init.as_ref().is_some_and(bare))
-            .nth(1)
-            .is_some()
-        {
-            self.plans.lowered_after_error = true;
         }
         for (index, declarator) in declaration.declarations.iter().enumerate() {
             let node = match &declarator.init {
@@ -2420,9 +2408,6 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
             _ => None,
         };
         if let Some((node, arrow)) = site {
-            if std::mem::replace(&mut self.class_field_root, true) {
-                self.plans.lowered_after_error = true;
-            }
             let property = property.node_id();
             self.sites.insert(
                 node,

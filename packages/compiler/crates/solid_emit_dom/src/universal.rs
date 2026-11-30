@@ -833,37 +833,17 @@ impl Lowering<'_, '_, '_, '_, '_, '_> {
     /// roots in a static attribute's value, a ref, a hole and a spread child while it lowers
     /// their element.
     fn walk_inline(&mut self, value: ExprRef) -> Result<(), Refusal> {
-        if self.cx.recorded.is_some() {
-            return Ok(());
-        }
-        let walked = match self.inline.as_deref_mut() {
+        match self.inline.as_deref_mut() {
             Some(inline) => inline.walk(self.cx, value, &[]),
             None => Ok(()),
-        };
-        self.record(walked)
+        }
     }
 
     /// Lowers `key`, a root no source node holds (a `<Show>`'s consequent), now.
     fn lower_inline(&mut self, key: solid_plan::RootKey) -> Result<(), Refusal> {
-        if self.cx.recorded.is_some() {
-            return Ok(());
-        }
-        let lowered = match self.inline.as_deref_mut() {
+        match self.inline.as_deref_mut() {
             Some(inline) => inline.root(self.cx, key),
             None => Ok(()),
-        };
-        self.record(lowered)
-    }
-
-    /// An inline walk's compile error is recorded, and the root's layout goes on (legacy's
-    /// visit records it and returns); a refusal stops it.
-    fn record(&mut self, walked: Result<(), Refusal>) -> Result<(), Refusal> {
-        match walked {
-            Err(Refusal::Error(error)) => {
-                self.cx.recorded = Some(error);
-                Ok(())
-            }
-            walked => walked,
         }
     }
 }

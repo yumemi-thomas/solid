@@ -47,7 +47,19 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     // Step 2: legacy keys built-in shadowing by span start, and generated TSRX tags share 0.
     let tsrx_shadowing =
         input.kind == InputKind::Tsrx && input.filename.starts_with("tsrx-shadow-");
-    tsrx_spans || tsrx_shadowing
+    // Step 5: legacy's DOM and universal transforms report the last of several errors; the
+    // rebuild stops at the first.
+    let first_error = !task.name.starts_with("jsx/ssr")
+        && [
+            "dom-error-call-declarator.tsx",
+            "dom-error-last-class-field.tsx",
+            "dom-error-last-declarator.tsx",
+            "dom-error-wrapped-declarator.tsx",
+            "dynamic-error-declarators.tsx",
+            "dynamic-error-inline-then-own.tsx",
+        ]
+        .contains(&input.filename.as_str());
+    tsrx_spans || tsrx_shadowing || first_error
 }
 
 fn differences(mutant: Mutant) -> Vec<(String, &'static str)> {
@@ -1054,9 +1066,13 @@ fn rebuilt_errors_match_legacy() {
         })
         .collect();
     // The intended changes are left out: TSRX error positions without a source map (step 1),
-    // checked against legacy's with a source map below.
+    // checked against legacy's with a source map below, and the first of several errors
+    // (step 5).
     let (tsrx, inputs): (Vec<_>, Vec<_>) = inputs
         .into_iter()
+        .filter(|input| {
+            input.kind == InputKind::Tsrx || !tasks.iter().any(|task| intended_change(task, input))
+        })
         .partition(|input| input.kind == InputKind::Tsrx);
     let report = solid_diff::errors::error_parity(&inputs, &tasks, 4);
     let disagreed: Vec<_> = report

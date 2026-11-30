@@ -108,10 +108,6 @@ pub struct Plans {
     /// wrappers (the latter's span): the universal transform lowers the wrapped one after the
     /// statement's bare ones, out of document order (the traversal replays it).
     pub wrapped_beside_bare: Option<Span>,
-    /// A declaration holds several bare roots, or a class several property roots: legacy's DOM
-    /// and universal transforms go on lowering those after one of them raised an error (the
-    /// last error is the one reported), which the traversal replays only on its full walk.
-    pub lowered_after_error: bool,
     /// Dynamic mode: the universal elements a component or fragment holds under a DOM element
     /// ([`PlanNode::Foreign`]). Each is a root of its own (`RootKey::Jsx`), built where its
     /// parent's output holds it, from its parent's expressions.

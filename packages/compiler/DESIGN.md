@@ -843,13 +843,11 @@ transform's indentation. Hydratable output (dev or not) is the DOM emitter's, ma
 transform writes no stateful-property checks there (a compatibility flag the DOM emitter does not
 grow).
 
-Legacy reports the last error it records, and it records some and goes on: its universal
-transform after a root lowered inline failed (laying out the parent, whose own error replaces
-it, with its walk inert), its DOM and universal transforms after a root in a declaration
-failed (bare, under a TypeScript wrapper or inside an initializer; lowering the later bare
-ones), its DOM transform after a class property's root failed (lowering every later property
-root). `RootLowering::recorded` and
-`State::lower_after_error` replay those; elsewhere the first error stops the walk, as there.
+The first compile error in lowering order stops the walk, in every mode. (Legacy records some
+errors and goes on, reporting the last one: in its universal transform after a root lowered
+inline, in its DOM and universal transforms after a root in a declaration, in its DOM
+transform after a class property's root. The rebuild stopped replaying that in
+`simplification.md` step 5.)
 
 ## Passes
 
