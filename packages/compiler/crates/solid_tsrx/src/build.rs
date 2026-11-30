@@ -48,6 +48,22 @@ impl<'a> Builder<'a> {
         Str::from_str_in(value, &self.inner())
     }
 
+    pub(crate) fn alloc<T>(&self, value: T) -> ArenaBox<'a, T> {
+        ArenaBox::new_in(value, &self.inner())
+    }
+
+    pub(crate) fn alloc_identifier_reference(
+        &self,
+        span: Span,
+        name: impl Into<Ident<'a>>,
+    ) -> ArenaBox<'a, IdentifierReference<'a>> {
+        IdentifierReference::boxed(span, name, &self.inner())
+    }
+
+    pub(crate) fn jsx_identifier(&self, span: Span, name: impl Into<Str<'a>>) -> JSXIdentifier<'a> {
+        JSXIdentifier::new(span, name, &self.inner())
+    }
+
     pub(crate) fn expression_boolean_literal(&self, span: Span, value: bool) -> Expression<'a> {
         Expression::new_boolean_literal(span, value, &self.inner())
     }

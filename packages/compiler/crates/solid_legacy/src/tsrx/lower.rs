@@ -1,12 +1,12 @@
 //! Direct lowering from compiler-owned TSRX semantics to Oxc AST.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, AssignmentTarget, Expression, FormalParameterKind, FunctionBody, JSXAttributeItem,
-    JSXAttributeName, JSXAttributeValue, JSXChild, JSXElement, JSXElementName, Program,
-    PropertyKey, PropertyKind, Statement, TemplateElementValue, VariableDeclarationKind,
+    JSXAttributeValue, JSXChild, JSXElement, Program, PropertyKey, PropertyKind, Statement,
+    TemplateElementValue, VariableDeclarationKind,
 };
 use oxc_ast_visit::{VisitMut, walk_mut};
 use oxc_span::{GetSpan, Span};
@@ -16,13 +16,14 @@ use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, 
 use solid_tsrx::{
     leaf::{LeafMap, LeafProgram},
     lower::{
-        Replaced, check_control_count, check_supported, finalize_code_blocks, first_authored_start,
-        generated_span, jsx_element_start, jsx_fragment_start, replace_controls, sanitize_text,
+        Replaced, anchor_dynamic_elements, check_control_count, check_supported,
+        finalize_code_blocks, first_authored_start, jsx_attribute_name, jsx_element_start,
+        jsx_fragment_start, replace_controls, replace_template_sites, sanitize_text,
     },
 };
 
 use super::{
-    semantic::{AuthoredSpan, SolidTsrxModule, TemplateSite},
+    semantic::{AuthoredSpan, SolidTsrxModule},
     style_projection::{
         RefSetup, StyleAction, StyleProjection, is_callback_ref, is_direct_ref_target,
     },
@@ -53,20 +54,7 @@ pub(super) fn lower<'a>(
     };
     check_control_count(&leaves, semantic)?;
 
-    let marker_prefix = leaves.marker_prefix().to_string();
-    let mut templates = TemplateScaffoldReplacer::new(
-        AstBuilder::new(allocator),
-        &leaves.map,
-        &marker_prefix,
-        semantic,
-        source,
-    );
-    templates.visit_program(&mut leaves.program);
-    if !templates.complete() {
-        return Err(direct_invariant(
-            "a template scaffold could not be replaced",
-        ));
-    }
+    replace_template_sites(allocator, &mut leaves, semantic, source)?;
     let mut style_lowerer =
         StyleScaffoldLowerer::new(AstBuilder::new(allocator), &leaves.map, styles);
     style_lowerer.visit_program(&mut leaves.program);
@@ -81,18 +69,7 @@ pub(super) fn lower<'a>(
         function_style_owners,
         parenthesized_starts,
     } = replace_controls(allocator, &mut leaves, semantic)?;
-    let dynamic_origins = semantic
-        .template_sites
-        .iter()
-        .filter_map(|site| match site {
-            TemplateSite::DynamicElement { origin } => Some(origin.span),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    DynamicElementAnchorer {
-        origins: &dynamic_origins,
-    }
-    .visit_program(&mut leaves.program);
+    anchor_dynamic_elements(&mut leaves.program, semantic);
 
     finalize_code_blocks(
         allocator,
@@ -637,229 +614,6 @@ impl<'a> VisitMut<'a> for StyleScaffoldLowerer<'a, '_> {
             && let Some(hashes) = self.hashes.remove(&start)
         {
             self.inject_hash(element, &hashes.join(" "));
-        }
-        walk_mut::walk_jsx_element(self, element);
-    }
-}
-
-struct TemplateScaffoldReplacer<'a, 'm, 's> {
-    ast: AstBuilder<'a>,
-    map: &'m LeafMap,
-    marker_prefix: &'m str,
-    shorthand_names: Vec<&'s str>,
-    raw_scripts: HashMap<AuthoredSpan, AuthoredSpan>,
-    dynamic_spans: Vec<AuthoredSpan>,
-    seen_dynamic: HashSet<usize>,
-    seen_shorthand: HashSet<usize>,
-    seen_raw: HashSet<AuthoredSpan>,
-    source: &'s str,
-}
-
-impl<'a, 'm, 's> TemplateScaffoldReplacer<'a, 'm, 's> {
-    fn new(
-        ast: AstBuilder<'a>,
-        map: &'m LeafMap,
-        marker_prefix: &'m str,
-        semantic: &'s SolidTsrxModule<'s>,
-        source: &'s str,
-    ) -> Self {
-        let mut shorthand_names = Vec::new();
-        let mut raw_scripts = HashMap::new();
-        let mut dynamic_spans = Vec::new();
-        for site in &semantic.template_sites {
-            match site {
-                TemplateSite::DynamicElement { origin, .. } => dynamic_spans.push(origin.span),
-                TemplateSite::ShorthandAttribute { name, .. } => shorthand_names.push(*name),
-                TemplateSite::RawTextScript(script) => {
-                    raw_scripts.insert(script.origin.span, script.payload);
-                }
-                TemplateSite::StyleElement { .. } => {}
-            }
-        }
-        Self {
-            ast,
-            map,
-            marker_prefix,
-            shorthand_names,
-            raw_scripts,
-            dynamic_spans,
-            seen_dynamic: HashSet::new(),
-            seen_shorthand: HashSet::new(),
-            seen_raw: HashSet::new(),
-            source,
-        }
-    }
-
-    fn complete(&self) -> bool {
-        self.seen_dynamic.len() == self.dynamic_spans.len()
-            && self.seen_shorthand.len() == self.shorthand_names.len()
-            && self.seen_raw.len() == self.raw_scripts.len()
-    }
-}
-
-impl<'a> VisitMut<'a> for TemplateScaffoldReplacer<'a, '_, '_> {
-    fn visit_jsx_element(&mut self, element: &mut JSXElement<'a>) {
-        let authored = self.map.authored_extent(element.span);
-        if let Some(payload) = authored.and_then(|span| self.raw_scripts.get(&span).copied()) {
-            let content = &self.source[payload.start as usize..payload.end as usize];
-            for child in &mut element.children {
-                if let JSXChild::ExpressionContainer(container) = child {
-                    container.expression = self
-                        .ast
-                        .expression_string_literal(Span::default(), self.ast.str(content), None)
-                        .into();
-                    self.seen_raw.insert(
-                        authored.expect("raw script was selected from an authored element span"),
-                    );
-                    break;
-                }
-            }
-        }
-
-        for attribute in &mut element.opening_element.attributes {
-            let JSXAttributeItem::Attribute(attribute) = attribute else {
-                continue;
-            };
-            let Some(name) = jsx_attribute_name(&attribute.name) else {
-                continue;
-            };
-            let Some(index) = marker_index(name, self.marker_prefix, "S", true) else {
-                continue;
-            };
-            let Some(authored_name) = self.shorthand_names.get(index) else {
-                continue;
-            };
-            attribute.name = JSXAttributeName::Identifier(
-                self.ast.alloc(
-                    self.ast
-                        .jsx_identifier(Span::default(), self.ast.str(authored_name)),
-                ),
-            );
-            self.seen_shorthand.insert(index);
-        }
-
-        let dynamic = jsx_element_name(&element.opening_element.name)
-            .and_then(|name| marker_index(name, self.marker_prefix, "D", false));
-        if let Some(index) = dynamic {
-            let dynamic_name = || {
-                JSXElementName::IdentifierReference(
-                    self.ast
-                        .alloc_identifier_reference(Span::default(), self.ast.ident("Dynamic")),
-                )
-            };
-            element.opening_element.name = dynamic_name();
-            if let Some(closing) = &mut element.closing_element {
-                closing.name = dynamic_name();
-            }
-            for attribute in &mut element.opening_element.attributes {
-                let JSXAttributeItem::Attribute(attribute) = attribute else {
-                    continue;
-                };
-                let Some(name) = jsx_attribute_name(&attribute.name) else {
-                    continue;
-                };
-                if marker_index(name, self.marker_prefix, "A", true) == Some(index) {
-                    attribute.name = JSXAttributeName::Identifier(
-                        self.ast.alloc(
-                            self.ast
-                                .jsx_identifier(Span::default(), self.ast.str("component")),
-                        ),
-                    );
-                }
-            }
-            element.opening_element.attributes.retain(|attribute| {
-                let JSXAttributeItem::Attribute(attribute) = attribute else {
-                    return true;
-                };
-                jsx_attribute_name(&attribute.name)
-                    .and_then(|name| marker_index(name, self.marker_prefix, "Z", true))
-                    != Some(index)
-            });
-            element.children.retain(|child| {
-                let JSXChild::ExpressionContainer(container) = child else {
-                    return true;
-                };
-                let Some(expression) = container.expression.as_expression() else {
-                    return true;
-                };
-                let Expression::CallExpression(call) = expression else {
-                    return true;
-                };
-                call.callee.get_identifier_reference().and_then(|callee| {
-                    marker_index(callee.name.as_str(), self.marker_prefix, "C", true)
-                }) != Some(index)
-            });
-            self.seen_dynamic.insert(index);
-        }
-
-        walk_mut::walk_jsx_element(self, element);
-    }
-}
-
-fn marker_index(name: &str, prefix: &str, tag: &str, suffix: bool) -> Option<usize> {
-    let digits = name.strip_prefix(prefix)?.strip_prefix(tag)?;
-    let digits = if suffix {
-        digits.strip_suffix('_')?
-    } else {
-        digits
-    };
-    (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| digits.parse().ok())
-        .flatten()
-}
-
-fn jsx_element_name<'a>(name: &'a JSXElementName<'_>) -> Option<&'a str> {
-    match name {
-        JSXElementName::Identifier(identifier) => Some(identifier.name.as_str()),
-        JSXElementName::IdentifierReference(identifier) => Some(identifier.name.as_str()),
-        _ => None,
-    }
-}
-
-fn jsx_attribute_name<'a>(name: &'a JSXAttributeName<'_>) -> Option<&'a str> {
-    match name {
-        JSXAttributeName::Identifier(identifier) => Some(identifier.name.as_str()),
-        _ => None,
-    }
-}
-
-struct DynamicElementAnchorer<'s> {
-    origins: &'s [AuthoredSpan],
-}
-
-impl<'a> VisitMut<'a> for DynamicElementAnchorer<'_> {
-    fn visit_jsx_element(&mut self, element: &mut JSXElement<'a>) {
-        if element.span == Span::default()
-            && jsx_element_name(&element.opening_element.name) == Some("Dynamic")
-        {
-            let component_start = element
-                .opening_element
-                .attributes
-                .iter()
-                .find_map(|attribute| {
-                    let JSXAttributeItem::Attribute(attribute) = attribute else {
-                        return None;
-                    };
-                    if jsx_attribute_name(&attribute.name) != Some("component") {
-                        return None;
-                    }
-                    let Some(JSXAttributeValue::ExpressionContainer(container)) =
-                        attribute.value.as_ref()
-                    else {
-                        return None;
-                    };
-                    container
-                        .expression
-                        .as_expression()
-                        .and_then(first_authored_start)
-                });
-            if let Some(origin) = component_start.and_then(|start| {
-                self.origins
-                    .iter()
-                    .find(|origin| origin.start <= start && start <= origin.end)
-            }) {
-                element.span = generated_span(*origin);
-            }
         }
         walk_mut::walk_jsx_element(self, element);
     }

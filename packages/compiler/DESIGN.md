@@ -932,11 +932,12 @@ New crates are built beside `crates/solid_legacy` (today's code, moved unchanged
    imports both. Decided: TSRX without source maps stays refused until
    the cutover, where its comment placement changes as an intended ledger change. Then
    `crates/solid_legacy` is deleted. S3 is built: with source maps the rebuilt `transform`
-   compiles TSRX control flow through the lowering moved into `solid_tsrx` (see Syntax). It
-   refuses TSRX without source maps (legacy clears every span then), template sites (dynamic
-   tags, shorthand attributes, raw scripts), `<style>`, and a built-in tag at offset 0 when the
-   module binds that name (legacy keys shadowing by span start, so one shadowed generated tag
-   shadows them all).
+   compiles TSRX control flow through the lowering moved into `solid_tsrx` (see Syntax), and
+   S4 its template sites (dynamic tags, shorthand attributes, raw scripts). It refuses TSRX
+   without source maps (legacy clears every span then), `<style>`, a built-in tag at offset 0
+   when the module binds that name (legacy keys shadowing by span start, so one shadowed
+   generated tag shadows them all), and SSR hoisted props of components that share a span
+   start (legacy keys props sites by it).
 7. **Simplification.** Byte-identical replacement carries legacy's quirks over on purpose; each
    one lives in a named place so it can be removed afterwards. One quirk per change: choose the
    simpler behavior, accept its output change in its own ledger commit, delete the code that

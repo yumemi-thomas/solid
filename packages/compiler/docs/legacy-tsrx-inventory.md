@@ -601,6 +601,18 @@ with templates and 15 frontend or transform errors of the 77 TSRX inputs; `unive
 **S4: template sites.** Dynamic tags (`Dynamic`/`component`, the anchorer) and shorthand
 attributes. This unlocks `dom/dynamicTags`, `universal/dynamicTags` and `dom/propShorthand`.
 
+Done, with raw scripts too: the template scaffold replacer and the `Dynamic` anchorer moved into
+`solid_tsrx::lower` (`replace_template_sites`, `anchor_dynamic_elements`), and legacy imports
+them. A generated `Dynamic` takes its tag's generated span, so in SSR with `hoistProps` several
+generated components share the props site at offset 0, which legacy keys by span start (§7
+item 10, now verified: `dom/dynamicTags` moved its getter's temp). The rebuild's SSR registry
+now records when two components built differently (root or setup refs) share a span start, and
+refuses the module when it writes a getter ("SSR hoisted props of components sharing a span
+start"). That is conservative: it also refuses 12 TSRX inputs that compiled in S3. Coverage with
+a source map: 48 inputs with templates in the DOM and dynamic map tasks (50 universal), 36 in
+the two SSR map tasks with `hoistProps`, 48 with it off; refused are the 12 style probes and the
+two shadowing probes.
+
 **S5: dropping the non-map refusals.** This needs a decision.
 
 - (i) Keep the refusals. Dev and commented files then stay on legacy until legacy is deleted,

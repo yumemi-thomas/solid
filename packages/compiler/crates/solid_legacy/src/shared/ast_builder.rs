@@ -729,10 +729,6 @@ impl<'a> AstBuilder<'a> {
         ))
     }
 
-    pub(crate) fn jsx_identifier(&self, span: Span, name: impl Into<Str<'a>>) -> JSXIdentifier<'a> {
-        JSXIdentifier::new(span, name, &self.inner())
-    }
-
     pub(crate) fn jsx_child_expression(
         &self,
         span: Span,

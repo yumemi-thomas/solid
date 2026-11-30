@@ -6,8 +6,8 @@
 //! code-block IIFEs). Authored nodes keep their authored spans; generated ones get the spans
 //! legacy gives them with source maps on, empty ones cleared to `(0, 0)`.
 //!
-//! As built (slice S3): template sites (dynamic tags, shorthand attributes, raw scripts) and
-//! `<style>` are not lowered yet, and the caller compiles TSRX only with source maps.
+//! As built (slice S4): template sites (dynamic tags, shorthand attributes, raw scripts) are
+//! lowered too; `<style>` is not yet, and the caller compiles TSRX only with source maps.
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{BindingIdentifier, JSXElementName, JSXOpeningElement};
@@ -54,22 +54,23 @@ pub fn lower<'a>(
     let tape = solid_tsrx::parse_tape(source, filename.unwrap_or("input.tsrx")).map_err(error)?;
     let semantic = solid_tsrx::lower_semantic(source, &tape).map_err(error)?;
     // Legacy plans the scoped styles here; with no `<style>` the plan is empty and cannot fail.
-    if let Some(site) = semantic.template_sites.first() {
-        return Ok(Lowered::Unsupported(match site {
-            TemplateSite::DynamicElement { .. } => "TSRX dynamic tag",
-            TemplateSite::ShorthandAttribute { .. } => "TSRX shorthand attribute",
-            TemplateSite::RawTextScript(_) => "TSRX raw script",
-            TemplateSite::StyleElement { .. } => "TSRX <style>",
-        }));
+    if semantic
+        .template_sites
+        .iter()
+        .any(|site| matches!(site, TemplateSite::StyleElement { .. }))
+    {
+        return Ok(Lowered::Unsupported("TSRX <style>"));
     }
     lower::check_supported(&semantic).map_err(error)?;
     let mut leaves = LeafProgram::parse(allocator, source).map_err(error)?;
     lower::check_control_count(&leaves, &semantic).map_err(error)?;
+    lower::replace_template_sites(allocator, &mut leaves, &semantic, source).map_err(error)?;
     let lower::Replaced {
         mut code_blocks,
         parenthesized_starts,
         ..
     } = lower::replace_controls(allocator, &mut leaves, &semantic).map_err(error)?;
+    lower::anchor_dynamic_elements(&mut leaves.program, &semantic);
     lower::finalize_code_blocks(
         allocator,
         &mut leaves.program,
@@ -178,24 +179,23 @@ mod tests {
     }
 
     #[test]
-    fn template_sites_are_refused() {
-        for (source, reason) in [
-            ("export const V = (as) => <{as} />;", "TSRX dynamic tag"),
-            (
-                "export function V({ value }) @{ <input {value} /> }",
-                "TSRX shorthand attribute",
-            ),
-            (
-                "export function V() @{ <div><style>.a { color: red; }</style></div> }",
-                "TSRX <style>",
-            ),
+    fn template_sites_are_lowered_and_styles_refused() {
+        for source in [
+            "export const V = (as) => <{as} />;",
+            "export function V({ value }) @{ <input {value} /> }",
         ] {
             let allocator = Allocator::default();
-            match lowered(&allocator, source) {
-                Lowered::Unsupported(refused) => assert_eq!(refused, reason, "{source}"),
-                Lowered::Module(_) => panic!("lowered {source}"),
-            }
+            assert!(
+                matches!(lowered(&allocator, source), Lowered::Module(_)),
+                "{source}"
+            );
         }
+        let source = "export function V() @{ <div><style>.a { color: red; }</style></div> }";
+        let allocator = Allocator::default();
+        assert!(matches!(
+            lowered(&allocator, source),
+            Lowered::Unsupported("TSRX <style>")
+        ));
     }
 
     #[test]
