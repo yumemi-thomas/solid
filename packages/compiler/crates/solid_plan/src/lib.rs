@@ -21,6 +21,7 @@ mod component;
 pub mod confident;
 mod coverage;
 mod foreign;
+mod layout;
 mod order;
 mod precheck;
 pub mod show;
@@ -30,9 +31,10 @@ pub use build::build;
 pub use capture::{CapturePlan, CaptureSite};
 pub use component::{guarded_ref_member, is_component_tag};
 pub use coverage::Coverage;
+pub use layout::{Dropped, LayOut, lay_out};
 pub use order::{
     Body, Capture, CapturePlacement, EmitOrder, Inline, Lower, Mode, Out, Placement, Shape, Step,
-    Stmt, Stop, check_plan_order, traverse,
+    Stmt, Stop, check_layout, traverse,
 };
 pub use precheck::{
     MODULE_DECLARATION_POSITION, Prechecked, REF_OPTIONAL_TARGET, Rejected, member_tag_error,
@@ -582,6 +584,8 @@ pub struct BoundHandler {
     pub handler_plain: bool,
     /// `None` without a data element.
     pub data_plain: Option<bool>,
+    /// The first element after the data, which the DOM drops with the rest.
+    pub extra: Option<NodeId>,
 }
 
 #[derive(Debug)]

@@ -372,7 +372,9 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                     (InlineValue::Text(text), _) => AttrValue::Text(text.clone()),
                     // A literal as written stays as it is.
                     (InlineValue::Folded(_), Some((source, true))) => AttrValue::Source(*source),
+                    // The folded value replaces the expression, and the roots in it.
                     (InlineValue::Folded(folded), Some((source, false))) => {
+                        self.drop_source(source.0);
                         AttrValue::Folded(folded.clone(), *source)
                     }
                     (InlineValue::Folded(_), None) => unreachable!("folded from an expression"),
@@ -555,10 +557,21 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                     condition,
                     called_function,
                     ..
-                } => (
-                    folded_value(*value, fold.as_ref()),
-                    dynamic.then_some((*value, condition.as_ref(), *container, *called_function)),
-                ),
+                } => {
+                    // A literal folded value replaces the expression, and the roots in it.
+                    if !*dynamic && matches!(fold, Some(Fold::Literal(_))) {
+                        self.drop_source(value.0);
+                    }
+                    (
+                        folded_value(*value, fold.as_ref()),
+                        dynamic.then_some((
+                            *value,
+                            condition.as_ref(),
+                            *container,
+                            *called_function,
+                        )),
+                    )
+                }
             };
             // A `ref` (one written without an expression is a prop here) and `prop:` keep the
             // attribute path.

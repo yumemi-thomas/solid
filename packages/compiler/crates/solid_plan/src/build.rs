@@ -1572,21 +1572,30 @@ impl Builder<'_, '_> {
                     .is_some_and(|binding| binding.is_function),
                 _ => false,
             };
-            let bound = match expression {
-                Expression::ArrayExpression(array) => array
-                    .elements
-                    .first()
-                    .and_then(ArrayExpressionElement::as_expression)
-                    .map(|handler| BoundHandler {
-                        handler_plain: is_plain_handler(handler),
-                        data_plain: array
-                            .elements
-                            .get(1)
-                            .and_then(ArrayExpressionElement::as_expression)
-                            .map(is_plain_handler),
-                    }),
-                _ => None,
-            };
+            let bound =
+                match expression {
+                    Expression::ArrayExpression(array) => array
+                        .elements
+                        .first()
+                        .and_then(ArrayExpressionElement::as_expression)
+                        .map(|handler| BoundHandler {
+                            handler_plain: is_plain_handler(handler),
+                            data_plain: array
+                                .elements
+                                .get(1)
+                                .and_then(ArrayExpressionElement::as_expression)
+                                .map(is_plain_handler),
+                            extra: array.elements.iter().skip(2).find_map(
+                                |element| match element {
+                                    ArrayExpressionElement::SpreadElement(spread) => {
+                                        Some(spread.node_id())
+                                    }
+                                    element => element.as_expression().map(Expression::node_id),
+                                },
+                            ),
+                        }),
+                    _ => None,
+                };
             return Ok(AttrSlot::Event {
                 name,
                 handler: Handler {

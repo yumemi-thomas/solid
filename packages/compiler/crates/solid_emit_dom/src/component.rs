@@ -27,6 +27,15 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
         for prop in &component.props {
             // Legacy's universal protocol names a ref it drops (one with no assignable target,
             // or written without an expression) before it drops it; the DOM's names none.
+            // A ref Babel drops is never written, nor the roots in it.
+            if let PropEntry::Ref {
+                value,
+                kind: ComponentRef::Dropped,
+                ..
+            } = prop
+            {
+                self.drop_source(value.0);
+            }
             if self.universal && (prop.is_dropped_ref() || prop.is_literal_ref()) {
                 self.request("applyRef");
                 self.cx.names.fresh("_ref$");

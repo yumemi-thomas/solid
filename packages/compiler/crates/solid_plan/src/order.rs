@@ -1705,10 +1705,16 @@ impl<'a, L: Lower> Visit<'a> for HeldBy<'_, '_, L> {
     }
 }
 
-/// Batch 5's check of the plan's own order and captures against the traversal's: `Plans::order`
-/// holds every root once, each after the root holding it, and `Plans::captures` group and place
-/// the same roots as the traversal (names aside). `Err` describes the first difference.
-pub fn check_plan_order(plans: &Plans, order: &EmitOrder, mode: Mode) -> Result<(), String> {
+/// Batch 5's check of the source-order layout against the traversal's (C3): `Plans::order`
+/// holds every root once, each after the root holding it; the layout laid out exactly the roots
+/// the traversal reached; and its captures group and place the same roots (names aside). `Err`
+/// describes the first difference.
+pub fn check_layout<T>(
+    plans: &Plans,
+    order: &EmitOrder,
+    laid_out: &FxHashMap<RootKey, T>,
+    captures: &[Capture],
+) -> Result<(), String> {
     let mut seen = FxHashSet::default();
     for &key in &plans.order {
         if let Some(parent) = plans.root(key).parent
@@ -1727,41 +1733,36 @@ pub fn check_plan_order(plans: &Plans, order: &EmitOrder, mode: Mode) -> Result<
             plans.roots.len()
         ));
     }
-    let normalize = |roots: &[RootKey], placement: CapturePlacement| {
-        let mut roots: Vec<String> = roots.iter().map(|key| format!("{key:?}")).collect();
+    let reached: FxHashSet<RootKey> = order.roots.iter().copied().collect();
+    if reached.len() != laid_out.len() || !reached.iter().all(|key| laid_out.contains_key(key)) {
+        let mut missing: Vec<String> = reached
+            .iter()
+            .filter(|key| !laid_out.contains_key(key))
+            .map(|key| format!("{:?}", plans.root(*key).span))
+            .collect();
+        let mut extra: Vec<String> = laid_out
+            .keys()
+            .filter(|key| !reached.contains(key))
+            .map(|key| format!("{:?}", plans.root(*key).span))
+            .collect();
+        missing.sort();
+        extra.sort();
+        return Err(format!(
+            "reach differs: not laid out {missing:?}, not reached {extra:?}"
+        ));
+    }
+    let normalize = |capture: &Capture| {
+        let mut roots: Vec<String> = capture.roots.iter().map(|key| format!("{key:?}")).collect();
         roots.sort();
-        (format!("{placement:?}"), roots)
+        (format!("{:?}", capture.placement), roots)
     };
-    let mut planned: Vec<_> = plans
-        .captures
-        .iter()
-        .map(|capture| {
-            let placement = match capture.site {
-                crate::CaptureSite::FunctionTop(node) => CapturePlacement::FunctionTop(node),
-                crate::CaptureSite::BeforeStatement(node) => {
-                    CapturePlacement::BeforeStatement(node)
-                }
-                crate::CaptureSite::Wrap(root) => CapturePlacement::Wrap(root),
-                crate::CaptureSite::ClassArrowBody { root, .. } if mode == Mode::Dom => {
-                    CapturePlacement::ArrowField(root)
-                }
-                crate::CaptureSite::ClassArrowBody { arrow, .. } => {
-                    CapturePlacement::FunctionTop(arrow)
-                }
-            };
-            normalize(&capture.roots, placement)
-        })
-        .collect();
-    let mut traversed: Vec<_> = order
-        .captures
-        .iter()
-        .map(|capture| normalize(&capture.roots, capture.placement))
-        .collect();
+    let mut planned: Vec<_> = captures.iter().map(normalize).collect();
+    let mut traversed: Vec<_> = order.captures.iter().map(normalize).collect();
     planned.sort();
     traversed.sort();
     if planned != traversed {
         return Err(format!(
-            "captures differ: plan {planned:?}, traversal {traversed:?}"
+            "captures differ: layout {planned:?}, traversal {traversed:?}"
         ));
     }
     Ok(())

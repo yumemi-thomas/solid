@@ -39,6 +39,52 @@ enum PlanValue<'p> {
     NoInline(Box<PlanValue<'p>>),
 }
 
+impl PlanValue<'_> {
+    /// The source subtrees the value writes when it is written: none for a literal or a folded
+    /// value, which replaces its expression.
+    fn sources(&self, found: &mut impl FnMut(oxc_syntax::node::NodeId)) {
+        match self {
+            PlanValue::None | PlanValue::Literal(_) | PlanValue::Folded(..) => {}
+            PlanValue::Slot(slot) => slot_source(slot, found),
+            PlanValue::Object {
+                object,
+                container,
+                keep,
+                ..
+            } => match keep {
+                None => found(container.0),
+                Some(keep) => {
+                    for &index in keep {
+                        found(object.properties[index as usize].value.0);
+                    }
+                }
+            },
+            PlanValue::Part { property, .. } => found(property.value.0),
+            PlanValue::NoInline(inner) => inner.sources(found),
+        }
+    }
+}
+
+/// The source subtree an attribute slot's value is, if it has one.
+pub(crate) fn slot_source(slot: &AttrSlot, found: &mut impl FnMut(oxc_syntax::node::NodeId)) {
+    let value = match slot {
+        AttrSlot::Inline { expression, .. } => {
+            if let Some((value, _)) = expression {
+                found(value.0);
+            }
+            return;
+        }
+        AttrSlot::Write { value, .. } => value,
+        AttrSlot::Event { handler, .. } => &handler.value,
+        AttrSlot::Ref(reference) => &reference.value,
+        // Content, which the DOM renders from the element's children.
+        AttrSlot::Children(_) => return,
+    };
+    if let solid_plan::PlanExpr::Source(value) = value {
+        found(value.0);
+    }
+}
+
 /// What a planned attribute was synthesized as (Babel's `_styleProperty` / `_classProperty`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Synthesized {
@@ -348,6 +394,11 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
             return Ok((false, None));
         }
         let (plans, content) = emitter.plan_attributes(element, skip_xmlns)?;
+        // An attribute's value the planning or the template drops is dropped with the roots in
+        // it; those written keep theirs.
+        for slot in &element.attrs {
+            slot_source(slot, &mut |node| self.drop_source(node));
+        }
         let slots_before = self.effect_slots.len();
         let mut writes = Vec::new();
         let mut events = Vec::new();
@@ -361,15 +412,18 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
             match emitter.disposition(plan, &element.tag) {
                 Disposition::Skip => {}
                 Disposition::Inline(value) => emitter.append_inline(html, &plan.key, value),
-                Disposition::Runtime => self.runtime_attribute(
-                    plan,
-                    element,
-                    element_id,
-                    &mut writes,
-                    &mut events,
-                    &mut refs,
-                    &mut placeholder,
-                )?,
+                Disposition::Runtime => {
+                    plan.value.sources(&mut |node| self.keep_source(node));
+                    self.runtime_attribute(
+                        plan,
+                        element,
+                        element_id,
+                        &mut writes,
+                        &mut events,
+                        &mut refs,
+                        &mut placeholder,
+                    )?;
+                }
             }
         }
         // Each event group is unshifted, so the last comes first.
@@ -428,6 +482,13 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                 let solid_plan::PlanExpr::Source(value) = &handler.value else {
                     unreachable!("handlers come from source");
                 };
+                // The elements after a bound handler's data are dropped.
+                if let Some(extra) = handler.bound.and_then(|bound| bound.extra) {
+                    self.cx
+                        .layout
+                        .dropped
+                        .push_tail(self.cx.extents, extra, value.0);
+                }
                 let event = plan.key[2..].to_ascii_lowercase();
                 let strict = |plain: bool| options.dev && !plain;
                 let delegated = options.delegate_events

@@ -42,6 +42,9 @@ const KNOWN_LEGACY: &[(u64, &str)] = &[
     (1704, "5eed-1704-folded-text.tsx"),
     // Batch 4: a boolean textarea default value is empty content.
     (1819, "5eed-1819-textarea.tsx"),
+    // Batch 5: roots are laid out in source order, so the first error is the first in source
+    // order.
+    (852, "5eed-852-first-error.tsx"),
 ];
 
 #[test]

@@ -48,8 +48,9 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     let tsrx_shadowing =
         input.kind == InputKind::Tsrx && input.filename.starts_with("tsrx-shadow-");
     // Step 5: legacy's DOM and universal transforms report the last of several errors; the
-    // rebuild stops at the first.
-    let first_error = !task.name.starts_with("jsx/ssr")
+    // rebuild stops at the first. Batch 5: the first in source order, in every mode (legacy
+    // lowered a root nested in a declaration's root after the next statement's roots).
+    let first_error = (!task.name.starts_with("jsx/ssr")
         && [
             "dom-error-call-declarator.tsx",
             "dom-error-last-class-field.tsx",
@@ -57,7 +58,8 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             "dom-error-wrapped-declarator.tsx",
             "dynamic-error-declarators.tsx",
         ]
-        .contains(&input.filename.as_str());
+        .contains(&input.filename.as_str()))
+        || input.filename == "dom-removed-nested.tsx";
     // Step 6: a fragment class arrow's `this` capture goes in the arrow (legacy never declared
     // it, or declared it in a later method).
     let fragment_arrow = task.name.starts_with("jsx/dom") || task.name == "vite/client-dev";

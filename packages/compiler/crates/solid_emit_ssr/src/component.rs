@@ -43,6 +43,12 @@ impl<'p> Lowering<'_, '_, '_, '_, 'p> {
         let mut ref_ids = Vec::new();
         for prop in &component.props {
             match prop {
+                // A ref Babel drops is never written, nor the roots in it.
+                PropEntry::Ref {
+                    value,
+                    kind: ComponentRef::Dropped,
+                    ..
+                } => self.drop_source(value.0),
                 PropEntry::Value {
                     form: PropForm::Condition(_),
                     ..

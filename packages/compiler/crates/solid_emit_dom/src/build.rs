@@ -293,6 +293,11 @@ impl<'a, 'n> Sources<'a, 'n> {
         (Vec::new(), expression)
     }
 
+    /// The span of an expression a folded value replaces, its roots never lowered.
+    pub(crate) fn span_of(&mut self, value: ExprRef) -> Span {
+        oxc_span::GetSpan::span(&self.remove_raw(value))
+    }
+
     /// Whether `value` is a root lowered to an arrow called in place.
     pub(crate) fn lowered_call(&self, value: ExprRef) -> bool {
         self.roots
@@ -1260,8 +1265,8 @@ pub(crate) fn attr_value<'a>(
         AttrValue::Text(text) => string(ast, span, text),
         AttrValue::True => Expression::new_boolean_literal(span, true, ast),
         AttrValue::Folded(value, source) => {
-            // A folded value replaces its expression, keeping its span.
-            let span = oxc_span::GetSpan::span(&take(sources, *source));
+            // A folded value replaces its expression (and the roots in it), keeping its span.
+            let span = sources.span_of(*source);
             folded(ast, span, value)
         }
         AttrValue::Object {
