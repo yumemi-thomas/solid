@@ -600,19 +600,14 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 parts.push_str(&text);
                 return Ok(());
             }
-            ChildPropertyValue::Folded(Confident::Bool(_)) => {
-                return Err(Unsupported::new(SPAN, "SSR boolean child property").into());
-            }
+            // A boolean renders nothing, as a boolean child does.
+            ChildPropertyValue::Folded(Confident::Bool(_)) => return Ok(()),
             // Babel evaluates `value || " "` itself: a nullish value is the space.
             ChildPropertyValue::Hole(_, true, _) if text_node => {
                 parts.push_str(" ");
                 return Ok(());
             }
             ChildPropertyValue::Hole(insert, _, object) => {
-                // `value || " "` would be a condition of its own.
-                if text_node && matches!(insert.hole, Hole::Condition(_)) {
-                    return Err(Unsupported::new(insert.span, "SSR hydratable textContent").into());
-                }
                 let value = match (&insert.value, text_node) {
                     (PlanExpr::Source(value), true) => ChildValue::TextNode(*value),
                     (PlanExpr::Source(value), false) => ChildValue::Source(*value),
@@ -691,6 +686,14 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
         let form = match (&insert.hole, insert.kind) {
             (_, InsertKind::Static | InsertKind::Once) => ChildForm::Raw,
             (Hole::Raw | Hole::Thunk | Hole::Callee, InsertKind::Dynamic) => ChildForm::Thunk,
+            // A text node's `value || " "` is the logical expression Babel's
+            // `transformCondition` sees, and leaves as it is: the condition inside is not
+            // lowered on its own (the caller imports the memo, as Babel does).
+            (Hole::Condition(_), InsertKind::Dynamic)
+                if matches!(value, ChildValue::TextNode(_)) =>
+            {
+                ChildForm::Thunk
+            }
             (Hole::Condition(condition), InsertKind::Dynamic) => {
                 // Babel's `transformCondition` imports the memo before it knows it needs one;
                 // the memo of an outermost test is named before the hole.
@@ -699,11 +702,6 @@ impl<'e, 'o, 'n, 't, 'p> Lowering<'e, 'o, 'n, 't, 'p> {
                 ChildForm::Condition { condition, memo }
             }
         };
-        // Under a bound select, a function value is unwrapped into `_$ssrIn`'s thunk, where the
-        // roots in it would lower differently.
-        if select.is_some() && matches!(form, ChildForm::Raw) && insert.function {
-            return Err(Unsupported::new(insert.span, "SSR function hole in a select").into());
-        }
         self.select_in(select);
         Ok(Init::Child {
             value,

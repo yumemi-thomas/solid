@@ -178,6 +178,23 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     // Batch 6, step 1: a value that folds to the empty string is no child, in every mode
     // (legacy inserted it as a hole, out of source order).
     let empty_value = input.filename == "dom-child-order-empty-folded.tsx";
+    // Batch 6, step 2: SSR writes as they are a bound select's object value and a hydratable
+    // `textContent`'s `value || " "`; a boolean child property writes no content (legacy
+    // folded, lowered or wrote them).
+    let ssr_values = (task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
+        && [
+            "ssr-select-written-values.tsx",
+            "ssr-child-property-forms.tsx",
+        ]
+        .contains(&input.filename.as_str());
+    // Batch 6, step 2: a class object with a key that has no text is written whole, and a
+    // written arrow call is not split out of a getter (legacy dropped the key, and split the
+    // call).
+    let kept_as_written = [
+        "dom-attrs-object-key-without-text.tsx",
+        "ssr-component-fragment-arrow-call.tsx",
+    ]
+    .contains(&input.filename.as_str());
     // Step 19: dynamic mode's DOM half compiles as `generate: "dom"` does: dev checks without
     // hydration, and source names in dev (legacy wrote neither).
     let dynamic_dev = task.name.starts_with("jsx/dynamic") && task.name.contains("dev");
@@ -266,6 +283,8 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         || fuzz_defects
         || folded_text
         || empty_value
+        || ssr_values
+        || kept_as_written
 }
 
 /// Step 4: legacy's DOM spans a fragment's array like its first child, the rebuild like the

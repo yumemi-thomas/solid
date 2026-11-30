@@ -370,12 +370,6 @@ impl Builder<'_, '_> {
                 },
                 JSXChild::Fragment(source) => {
                     let fragment = self.fragment(source, in_dom)?;
-                    if splits_a_written_call(&fragment) && writes_an_arrow_call(source) {
-                        return Err(Unsupported::new(
-                            fragment.span,
-                            "fragment of a called arrow",
-                        ));
-                    }
                     planned.push(ComponentChild::Node(PlanNode::Fragment(fragment)));
                 }
                 JSXChild::Spread(spread) => {
@@ -512,35 +506,4 @@ pub(crate) fn is_zero_arg_arrow_call(expression: &Expression<'_>) -> bool {
         && !call.optional
         && matches!(&call.callee, Expression::ArrowFunctionExpression(arrow)
             if arrow.params.items.is_empty() && arrow.params.rest.is_none() && !arrow.r#async)
-}
-
-/// Whether a fragment's one significant child is a written zero-argument arrow call (through
-/// nested fragments): legacy splits it as if it had built that call.
-fn writes_an_arrow_call(fragment: &JSXFragment<'_>) -> bool {
-    let mut significant = fragment.children.iter().filter(|child| match child {
-        JSXChild::Text(text) => !trim_jsx_text(&text.value).is_empty(),
-        JSXChild::ExpressionContainer(container) => {
-            !matches!(container.expression, JSXExpression::EmptyExpression(_))
-        }
-        JSXChild::Element(_) | JSXChild::Fragment(_) | JSXChild::Spread(_) => true,
-    });
-    match (significant.next(), significant.next()) {
-        (Some(JSXChild::ExpressionContainer(container)), None) => container
-            .expression
-            .as_expression()
-            .is_some_and(is_zero_arg_arrow_call),
-        (Some(JSXChild::Fragment(inner)), None) => writes_an_arrow_call(inner),
-        _ => false,
-    }
-}
-
-/// Whether a component's fragment child lowers to one value written as it is. Legacy splits a
-/// fragment child that is a zero-argument arrow call into its setup and value, assuming it built
-/// that call; a source call of that shape would be split too, which is not reproduced.
-fn splits_a_written_call(fragment: &Fragment) -> bool {
-    match fragment.children.as_slice() {
-        [FragmentChild::Node(PlanNode::Fragment(inner))] => splits_a_written_call(inner),
-        [FragmentChild::Expression { hole: None, .. }] => true,
-        _ => false,
-    }
 }

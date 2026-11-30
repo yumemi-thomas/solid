@@ -1,7 +1,7 @@
 //! What used to fall back to legacy and now compiles, or is a compile error: the paths no
 //! `solid-diff` task reaches (simplification batch 6).
 
-use solid_compile::{Generate, Passes, SsrOptions, TransformOptions, Unsupported};
+use solid_compile::{Generate, Passes, SsrOptions, TransformOptions, Transformed, Unsupported};
 
 fn options<'o>(generate: Generate<'o>, tsrx: bool, passes: Passes<'o>) -> TransformOptions<'o> {
     TransformOptions {
@@ -29,6 +29,21 @@ fn ssr(memo_wrapper: Option<&str>) -> Generate<'_> {
         hoist_props: false,
         dev: false,
     })
+}
+
+/// Simplification step 15: without a memo helper, the getter of one child Babel wraps (more
+/// children survive its `filterChildren`) returns the child as written. Legacy took the body of
+/// the call's function argument (`return b;`).
+#[test]
+fn ssr_one_wrapped_child_without_a_memo_is_returned_as_written() {
+    let source = "export const a = <C> \n  {foo(() => b)}</C>;";
+    let code = match solid_compile::transform(source, &options(ssr(None), false, Passes::default()))
+    {
+        Ok(Transformed::Output(output)) => output.code,
+        Ok(Transformed::Unsupported(unsupported)) => panic!("refused: {unsupported:?}"),
+        Err(error) => panic!("error: {}", error.message),
+    };
+    assert!(code.contains("return foo(() => b);"), "{code}");
 }
 
 /// `passes` on a TSRX module is a configuration error (lazy and refresh do not read TSRX).

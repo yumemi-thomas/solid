@@ -213,8 +213,9 @@ fn unintended(differences: Vec<Difference>) -> Vec<Difference> {
 
 /// Whether the input holds a shape the rebuild compiles differently from legacy on purpose:
 /// a JSX attribute whose value is an object literal the rebuild passes as written (JSX, a method
-/// or an accessor inside, here or in a nested object), or an `&&` whose non-boolean left holds
-/// JSX (not memoized: legacy read the left twice).
+/// or an accessor inside, here or in a nested object), an `&&` whose non-boolean left holds
+/// JSX (not memoized: legacy read the left twice), or a child property (`textContent`,
+/// `innerText`, `innerHTML`) whose value is a boolean, a logical or a conditional expression.
 fn intended_shape(input: &Input) -> bool {
     use oxc_ast::ast::{
         BinaryOperator, Expression, JSXAttribute, JSXAttributeValue, LogicalExpression,
@@ -248,6 +249,28 @@ fn intended_shape(input: &Input) -> bool {
     struct Find(bool);
     impl<'a> Visit<'a> for Find {
         fn visit_jsx_attribute(&mut self, attribute: &JSXAttribute<'a>) {
+            // Batch 6: SSR writes no content for a boolean child property, and a hydratable
+            // `textContent`'s `value || " "` lowers no condition inside it.
+            if let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
+                && matches!(
+                    &attribute.name,
+                    oxc_ast::ast::JSXAttributeName::Identifier(name)
+                        if matches!(name.name.as_str(), "textContent" | "innerText" | "innerHTML")
+                )
+                && matches!(
+                    container
+                        .expression
+                        .as_expression()
+                        .map(Expression::get_inner_expression),
+                    Some(
+                        Expression::BooleanLiteral(_)
+                            | Expression::LogicalExpression(_)
+                            | Expression::ConditionalExpression(_)
+                    )
+                )
+            {
+                self.0 = true;
+            }
             if let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
                 && let Some(expression) = container.expression.as_expression()
             {

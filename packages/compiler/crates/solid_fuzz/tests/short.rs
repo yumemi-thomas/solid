@@ -16,8 +16,8 @@ const KNOWN: &[(u64, &str)] = &[];
 /// The same for the comparison with legacy, which also differs on the intended output changes of
 /// `docs/simplification.md`. Goes with legacy.
 const KNOWN_LEGACY: &[(u64, &str)] = &[
-    // Step 5: the first compile error stops the walk.
-    (89, "5eed-89-first-error.tsx"),
+    // Step 6: a fragment class arrow's `this` capture goes in the arrow.
+    (179, "5eed-179-this-fragment-arrow.tsx"),
     // Step 8: a hole claims no node inside its run as its marker.
     (340, "5eed-340-claimed-marker.tsx"),
     // Step 9: a nested one-part SSR template keeps its ref temp.
@@ -26,21 +26,20 @@ const KNOWN_LEGACY: &[(u64, &str)] = &[
     (1218, "5eed-1218-nested-ref.tsx"),
     (1338, "5eed-1338-nested-ref.tsx"),
     (1392, "5eed-1392-nested-ref.tsx"),
-    (1709, "5eed-1709-nested-ref.tsx"),
     // Step 16: an SSR statement root's temps are declared before its statement.
-    (139, "5eed-139-ssr-temps.tsx"),
-    (457, "5eed-457-ssr-temps.tsx"),
+    (281, "5eed-281-ssr-temps.tsx"),
+    (421, "5eed-421-ssr-temps.tsx"),
     (706, "5eed-706-ssr-temps.tsx"),
+    // Batch 3, step 2: the printer keeps the parentheses of a comparison operand.
+    (1567, "5eed-1567-parenthesized.tsx"),
     // Batch 3, step 3: a value folded through a binding is template text.
     (1184, "5eed-1184-folded-text.tsx"),
     (1320, "5eed-1320-folded-text.tsx"),
     (1372, "5eed-1372-folded-text.tsx"),
     (1626, "5eed-1626-folded-text.tsx"),
     (1704, "5eed-1704-folded-text.tsx"),
-    // Batch 4: an SSR `children` object is written as it is.
-    (1299, "5eed-1299-children-object.tsx"),
-    // Batch 6, step 1: a value that folds to the empty string is no child.
-    (695, "5eed-695-empty-value.tsx"),
+    // Batch 4: a nested root reads a later `const` through scoping.
+    (1475, "5eed-1475-late-binding.tsx"),
 ];
 
 #[test]
