@@ -246,6 +246,7 @@ config/refresh-jsx	packages/compiler/crates/solid_diff/probes/dom-child-order-fo
 config/refresh-jsx	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	af64724c8602eb6e - - - - 4436c9232fdb12db
 config/refresh-jsx	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	af64724c8602eb6e - - - - 4436c9232fdb12db
 config/refresh-jsx	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	af64724c8602eb6e - - - - 4436c9232fdb12db
+config/refresh-jsx	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	af64724c8602eb6e - - - - 4436c9232fdb12db
 config/refresh-jsx	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	af64724c8602eb6e - - - - 4436c9232fdb12db
 config/refresh-jsx	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	af64724c8602eb6e - - - - 4436c9232fdb12db
 config/refresh-jsx	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	af64724c8602eb6e - - - - 4436c9232fdb12db
@@ -1849,6 +1850,7 @@ jsx/dom	packages/compiler/crates/solid_diff/probes/dom-child-order-folded.tsx	a4
 jsx/dom	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -3172,6 +3174,7 @@ jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-child-order-fo
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	66c10bfbae6e1ad6 - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	38263ec5d4383b64 - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	aae7a56e729bb687 - - - - -
+jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	e71cd9a3572bc91b - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	6009e4f7117e248e - - - - -
 jsx/dom-hydratable	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	ba66bb92835f863e - - - - -
@@ -4495,6 +4498,7 @@ jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-child-orde
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	81aed69c2724cb05 - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	43ed999aa8367fa2 - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	369adae5709bef07 - - - - -
+jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	ac1311ce1c6dcd8e - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	391236c4d37f83b4 - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	bd640835ba72ea12 - - - - -
 jsx/dom-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	865d35051bc4471a - - - - -
@@ -5818,6 +5822,7 @@ jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-child-order-fol
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	c9c551cbe6b38d5c - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom/built-ins	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -7141,6 +7146,7 @@ jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-child-or
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom/delegated-events	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -8464,6 +8470,7 @@ jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-child-order-folded.ts
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	4acb5e4783913932 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	9a096845bf6f0b18 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	391236c4d37f83b4 - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	61fa06c2fd52540a - - - - -
 jsx/dom/dev	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	e589fbac488b0a3d - - - - -
@@ -9787,6 +9794,7 @@ jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-chil
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	709a397db950c6c5 - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	6580d88c741dbcb2 - - - - -
 jsx/dom/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	37e510a290f3a219 - - - - -
@@ -11110,6 +11118,7 @@ jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-child-
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	a4480ba002d5c918 - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	f4b50e711c0457f1 - - - - -
 jsx/dom/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	adc2ed041043b1ba - - - - -
@@ -12433,6 +12442,7 @@ jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-child-ord
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -13756,6 +13766,7 @@ jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-chi
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	13d0296f68f0b00c - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	200e30538df939e6 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	e7ab52f805312ed7 - - - - -
+jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	687360dda10b3c64 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	864a60025fed2776 - - - - -
 jsx/dom/keep-last-closing-tag	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	f4fad552ad7bbc26 - - - - -
@@ -15079,6 +15090,7 @@ jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-child-orde
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -16402,6 +16414,7 @@ jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-child-
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	65f11317380ade38 - - - - -
 jsx/dom/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -17725,6 +17738,7 @@ jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-child-or
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	4240ece861191269 - - - - -
 jsx/dom/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -19048,6 +19062,7 @@ jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-child-order-f
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	67b5a8728dac5fe2 - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	d712f8aacd360850 - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	7ef26e652cfcde03 - - - - -
+jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	a93cfb9cab7bc24f - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	0eb5722bc8aeda1a - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	e428bb6c687bbb84 - - - - -
 jsx/dom/module-name	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	0c6211b9e9dcaa43 - - - - -
@@ -20371,6 +20386,7 @@ jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/do
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom/no-context-custom-elements	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -21694,6 +21710,7 @@ jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-child-
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	b7c00888a6d15602 - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom/no-delegate-events	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -23017,6 +23034,7 @@ jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-child-or
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom/no-inline-styles	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -24340,6 +24358,7 @@ jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-chil
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	41ff6407d4a41592 - - - - -
 jsx/dom/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -25663,6 +25682,7 @@ jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/do
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom/omit-attribute-spacing-off	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -26986,6 +27006,7 @@ jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom/omit-nested-closing-tags	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -28309,6 +28330,7 @@ jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-child-ord
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom/omit-quotes-off	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -29632,6 +29654,7 @@ jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-chi
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 jsx/dom/require-import-source	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -30955,6 +30978,7 @@ jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-child-order-fo
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a 93af8cbb4253564d - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 7f58f4f506887452 - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 f9def842dad331ae - - - -
+jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 c8f17fcb63897d31 - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 5364aaf7a6777daa - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c f9bde812ebefb73b - - - -
 jsx/dom/source-map	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b 5428e1fba59368d4 - - - -
@@ -32278,6 +32302,7 @@ jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-child-order-
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	4acb5e4783913932 - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	9a096845bf6f0b18 - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	391236c4d37f83b4 - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	61fa06c2fd52540a - - - - -
 jsx/dom/source-names	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	e589fbac488b0a3d - - - - -
@@ -33601,6 +33626,7 @@ jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-child-order
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	7f5fbdbc6a9c9bdf - - - - -
 jsx/dom/static-marker	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -34924,6 +34950,7 @@ jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-child-order-fo
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom/syntax-jsx	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -36247,6 +36274,7 @@ jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-child-order-
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	fb2230444bcaf69a - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	fc11c0b440c506f3 - - - - -
+jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	366bb4242ce9d057 - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	123065798f8f5982 - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0d70734372d4878c - - - - -
 jsx/dom/validate-off	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	772a2c9651c99e0b - - - - -
@@ -37570,6 +37598,7 @@ jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-child-order-folded.ts
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	af64724c8602eb6e - - - - 9193cfd042a9ef0c
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	ba5c5b6eedd31440 - - - - -
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 - - - - -
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0fde7b176cf71b80 - - - - -
 jsx/dynamic	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a11d5ea14ebbc39c - - - - -
@@ -38893,6 +38922,7 @@ jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-child-orde
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	af64724c8602eb6e - - - - 9193cfd042a9ef0c
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	38263ec5d4383b64 - - - - -
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	caf0c1c6124cd608 - - - - -
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 - - - - -
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	c4c1707041436732 - - - - -
 jsx/dynamic-hydratable	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	b1cebe029c17b511 - - - - -
@@ -40216,6 +40246,7 @@ jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-child-
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	af64724c8602eb6e - - - - 9193cfd042a9ef0c
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	43ed999aa8367fa2 - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	c4ad5bb72ce13998 - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	e7be70e8ef0143a8 - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	f3a4fb769bf1445e - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	53dba30ab2269529 - - - - -
@@ -40261,7 +40292,7 @@ jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-marker
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-attrs.tsx	484c3095189f2fc7 - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-bindings.tsx	b183b3a4380a1679 - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-class-fields.tsx	a5ea8f41fc077d22 - - - - -
-jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-class.tsx	c9802446f50e8917 - - - - -
+jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-class.tsx	55b12c2e58235e4c - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-copied.tsx	e93e9f45a325d69f - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-dropped.tsx	87f2dbb6c8a80c66 - - - - -
 jsx/dynamic-hydratable-dev	packages/compiler/crates/solid_diff/probes/dom-nested-functions.tsx	035108634a4f08d7 - - - - -
@@ -41539,6 +41570,7 @@ jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-child-order-folde
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	af64724c8602eb6e - - - - 9193cfd042a9ef0c
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	bfe986326a0ccfbc - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	e7be70e8ef0143a8 - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	f0f28138aea739a6 - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	601b348b02392d2a - - - - -
@@ -41584,7 +41616,7 @@ jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-marker-claim-run.
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-attrs.tsx	53b2565fc8d9f9e3 - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-bindings.tsx	16b6c21a36689992 - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-class-fields.tsx	5dd48c661e16054d - - - - -
-jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-class.tsx	1c89a78755c55447 - - - - -
+jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-class.tsx	05413e141a168f7c - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-copied.tsx	1e6c449dde7d2487 - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-dropped.tsx	2b4aeca83dfebd4f - - - - -
 jsx/dynamic/dev	packages/compiler/crates/solid_diff/probes/dom-nested-functions.tsx	dfa8f921f45fb9e5 - - - - -
@@ -42862,6 +42894,7 @@ jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-child
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	6b9167981f9c2dca - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	fd5f6c02284e2c1c - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	8abb9f96fa4ba00b - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	53aa028a16f372af - - - - -
 jsx/dynamic/no-dom-renderer	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	3de8c8fbc74563c3 - - - - -
@@ -44185,6 +44218,7 @@ jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/d
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	af64724c8602eb6e - - - - 9193cfd042a9ef0c
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	51fce3ff250d2ed1 - - - - -
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	717e72b1472b175c - - - - -
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 - - - - -
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	41283c05ffb8bf88 - - - - -
 jsx/dynamic/renderer-module-default	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	5aae9ba67c4c7190 - - - - -
@@ -45508,6 +45542,7 @@ jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-child-orde
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	af64724c8602eb6e - - - - 9193cfd042a9ef0c
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	643ed522a5acf170 7f58f4f506887452 - - - -
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e 376a399d01f49410 - - - -
+jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	ba5c5b6eedd31440 a99b8a09a0231249 - - - -
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 9ec66d6b92b1eb68 - - - -
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	0fde7b176cf71b80 f9bde812ebefb73b - - - -
 jsx/dynamic/source-map	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a11d5ea14ebbc39c 5428e1fba59368d4 - - - -
@@ -46831,6 +46866,7 @@ jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-child-order-folded.tsx	da
 jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	a910d12119db7ca4 - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	a5b79af85876747d - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	d8704396da7489a8 - - - - -
+jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	970d36a45419e46f - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	5a88ccf03f41cae8 - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	41041d351c5a6e4a - - - - -
 jsx/ssr	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	9cbd4f9e490cccb7 - - - - -
@@ -48154,6 +48190,7 @@ jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-child-order-fo
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	1f45dad3b57aefc7 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	5f079d3414d7c029 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	87bf160e1db55caf - - - - -
+jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	885b548238ef438c - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	5a88ccf03f41cae8 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	19ca3f7fe9ebf575 - - - - -
 jsx/ssr-hydratable	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	3c23ff0b35cd7d37 - - - - -
@@ -49477,6 +49514,7 @@ jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-chi
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	1f45dad3b57aefc7 69798b7acb1dff00 - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	5f079d3414d7c029 f127cd21d90041dc - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	87bf160e1db55caf f668dcf04c6603bb - - - -
+jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	885b548238ef438c 88ab8fe5c666b1d6 - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	5a88ccf03f41cae8 7bd6f53f69e322a1 - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	19ca3f7fe9ebf575 c451f494dc127193 - - - -
 jsx/ssr-hydratable/source-map	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	3c23ff0b35cd7d37 a80c1c4c86ffdef5 - - - -
@@ -50800,6 +50838,7 @@ jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-child-order-folded.ts
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	f4c3ec0b1ae1c316 - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	a5b79af85876747d - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	d8704396da7489a8 - - - - -
+jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	3eee984bc9b6a34e - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	43b45dd4d858f2ae - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	68e0a98f9ca3fe17 - - - - -
 jsx/ssr/dev	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	85c5857c21e5930b - - - - -
@@ -52123,6 +52162,7 @@ jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-child-ord
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	a910d12119db7ca4 - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	a5b79af85876747d - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	d8704396da7489a8 - - - - -
+jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	970d36a45419e46f - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	c90da5c467132510 - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	518a9e5eda896048 - - - - -
 jsx/ssr/hoist-props-off	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	9cbd4f9e490cccb7 - - - - -
@@ -53446,6 +53486,7 @@ jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/do
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	a910d12119db7ca4 9a86212904817f24 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	a5b79af85876747d 267ccc96639a1938 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	d8704396da7489a8 d46609030470415d - - - -
+jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	970d36a45419e46f e3067dbec0b51960 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	c90da5c467132510 da77e358363fb6a0 - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	518a9e5eda896048 71c59a6a72770fcf - - - -
 jsx/ssr/hoist-props-off/source-map	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	9cbd4f9e490cccb7 682bb15365d3a346 - - - -
@@ -54769,6 +54810,7 @@ jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	f4c3ec0b1ae1c316 - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	a5b79af85876747d - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	d8704396da7489a8 - - - - -
+jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	3eee984bc9b6a34e - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	391236c4d37f83b4 - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	e3c8c3ef50db1737 - - - - -
 jsx/ssr/hoist-props-off/source-names	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	85c5857c21e5930b - - - - -
@@ -56092,6 +56134,7 @@ jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-chil
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	a910d12119db7ca4 - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	a5b79af85876747d - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	d8704396da7489a8 - - - - -
+jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	970d36a45419e46f - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	5a88ccf03f41cae8 - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	8223a1f6ccc36184 - - - - -
 jsx/ssr/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	9cbd4f9e490cccb7 - - - - -
@@ -57415,6 +57458,7 @@ jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-child-order-fo
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	a910d12119db7ca4 9a86212904817f24 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	a5b79af85876747d 267ccc96639a1938 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	d8704396da7489a8 d46609030470415d - - - -
+jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	970d36a45419e46f e3067dbec0b51960 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	5a88ccf03f41cae8 7bd6f53f69e322a1 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	41041d351c5a6e4a 9581604ef0639e99 - - - -
 jsx/ssr/source-map	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	9cbd4f9e490cccb7 682bb15365d3a346 - - - -
@@ -58738,6 +58782,7 @@ jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-child-order-
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	f4c3ec0b1ae1c316 - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	a5b79af85876747d - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	d8704396da7489a8 - - - - -
+jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	3eee984bc9b6a34e - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	43b45dd4d858f2ae - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	68e0a98f9ca3fe17 - - - - -
 jsx/ssr/source-names	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	85c5857c21e5930b - - - - -
@@ -60061,6 +60106,7 @@ jsx/universal	packages/compiler/crates/solid_diff/probes/dom-child-order-folded.
 jsx/universal	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	6b9167981f9c2dca - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	fd5f6c02284e2c1c - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/universal	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	8abb9f96fa4ba00b - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	53aa028a16f372af - - - - -
 jsx/universal	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	3de8c8fbc74563c3 - - - - -
@@ -61384,6 +61430,7 @@ jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-child-ord
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	6b9167981f9c2dca - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	fd5f6c02284e2c1c - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	8abb9f96fa4ba00b - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	e52861cec7c89232 - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	53aa028a16f372af - - - - -
 jsx/universal/built-ins	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	3de8c8fbc74563c3 - - - - -
@@ -62707,6 +62754,7 @@ jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/do
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	6b9167981f9c2dca - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	fd5f6c02284e2c1c - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	f88907b4f8336d21 - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	d9aece7d52646cad - - - - -
 jsx/universal/effect-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	67de3af57550e291 - - - - -
@@ -64030,6 +64078,7 @@ jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	6b9167981f9c2dca - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	fd5f6c02284e2c1c - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	d38c76bdcdfe5fd0 - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	f50a6802a19f885f - - - - -
 jsx/universal/effect-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	8ab7f5facaf26c8d - - - - -
@@ -65353,6 +65402,7 @@ jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-chil
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	6b9167981f9c2dca - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	fd5f6c02284e2c1c - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	8abb9f96fa4ba00b - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	53aa028a16f372af - - - - -
 jsx/universal/lower-show-off	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	3de8c8fbc74563c3 - - - - -
@@ -66676,6 +66726,7 @@ jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	6b9167981f9c2dca - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	fd5f6c02284e2c1c - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	8abb9f96fa4ba00b - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	7a24558ae40be403 - - - - -
 jsx/universal/memo-wrapper-named	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	3de8c8fbc74563c3 - - - - -
@@ -67999,6 +68050,7 @@ jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-ch
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	6b9167981f9c2dca - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	fd5f6c02284e2c1c - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	8abb9f96fa4ba00b - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	b2a7fc46e8dd6e03 - - - - -
 jsx/universal/memo-wrapper-off	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	3de8c8fbc74563c3 - - - - -
@@ -69322,6 +69374,7 @@ jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/do
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	6b9167981f9c2dca - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	fd5f6c02284e2c1c - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	8abb9f96fa4ba00b - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	c1b8d4dc36ae5679 - - - - -
 jsx/universal/no-wrap-conditionals	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	3de8c8fbc74563c3 - - - - -
@@ -70645,6 +70698,7 @@ jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-child-or
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	2faf5e1b79d88aef 9fcd1b62abef8721 - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	484758101634c14d c7fbbe699b9c9237 - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	57b9ac18afe1d9ff 376a399d01f49410 - - - -
+jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	a73cd829ff71c605 1388e4698048169f - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	d346ca951cb8acb2 9ec66d6b92b1eb68 - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	20519ebafbf6a972 6a651225aaf85f91 - - - -
 jsx/universal/source-map	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	82ae603b0156e1c3 7b15a4a8d9c559ca - - - -
@@ -71968,6 +72022,7 @@ jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-child
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	6b9167981f9c2dca - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	fd5f6c02284e2c1c - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76ad404bcbb6c26e - - - - -
+jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	8abb9f96fa4ba00b - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	ad40ac47a8fc7dd4 - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	3835cc48181d11c2 - - - - -
 jsx/universal/static-marker	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	3de8c8fbc74563c3 - - - - -
@@ -73291,6 +73346,7 @@ jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/dom-child-or
 jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	af64724c8602eb6e - - - - c17af60a2546d42a
 jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	af64724c8602eb6e - - - - c17af60a2546d42a
 jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	af64724c8602eb6e - - - - c17af60a2546d42a
+jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	af64724c8602eb6e - - - - c17af60a2546d42a
 jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	af64724c8602eb6e - - - - c17af60a2546d42a
 jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	af64724c8602eb6e - - - - c17af60a2546d42a
 jsx/unsupported-generate	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	af64724c8602eb6e - - - - c17af60a2546d42a
@@ -74667,6 +74723,7 @@ lazy	packages/compiler/crates/solid_diff/probes/dom-child-order-folded.tsx	4e975
 lazy	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+lazy	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 lazy	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -76116,6 +76173,7 @@ lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-child-order-folde
 lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 lazy/source-map	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -77474,6 +77532,7 @@ refresh/esm	packages/compiler/crates/solid_diff/probes/dom-child-order-folded.ts
 refresh/esm	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	af64724c8602eb6e - - - - cdf6f2789db53357
 refresh/esm	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	af64724c8602eb6e - - - - cdf6f2789db53357
 refresh/esm	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	af64724c8602eb6e - - - - cdf6f2789db53357
+refresh/esm	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	af64724c8602eb6e - - - - cdf6f2789db53357
 refresh/esm	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	af64724c8602eb6e - - - - cdf6f2789db53357
 refresh/esm	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	af64724c8602eb6e - - - - cdf6f2789db53357
 refresh/esm	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	af64724c8602eb6e - - - - cdf6f2789db53357
@@ -78718,6 +78777,7 @@ refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-child-order-f
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 refresh/no-filename	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -79962,6 +80022,7 @@ refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-child-order
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 refresh/no-fix-render	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -81206,6 +81267,7 @@ refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-child-order-
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 refresh/not-granular	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -82450,6 +82512,7 @@ refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-child-order-fo
 refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 refresh/source-map	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -83694,6 +83757,7 @@ refresh/standard	packages/compiler/crates/solid_diff/probes/dom-child-order-fold
 refresh/standard	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+refresh/standard	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 refresh/standard	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -84938,6 +85002,7 @@ refresh/vite	packages/compiler/crates/solid_diff/probes/dom-child-order-folded.t
 refresh/vite	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+refresh/vite	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 refresh/vite	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -86182,6 +86247,7 @@ refresh/webpack5	packages/compiler/crates/solid_diff/probes/dom-child-order-fold
 refresh/webpack5	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	af64724c8602eb6e - - - - 150908041c060664
 refresh/webpack5	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	af64724c8602eb6e - - - - 150908041c060664
 refresh/webpack5	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	af64724c8602eb6e - - - - 150908041c060664
+refresh/webpack5	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	af64724c8602eb6e - - - - 150908041c060664
 refresh/webpack5	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	af64724c8602eb6e - - - - 150908041c060664
 refresh/webpack5	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	af64724c8602eb6e - - - - 150908041c060664
 refresh/webpack5	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	af64724c8602eb6e - - - - 150908041c060664
@@ -88228,6 +88294,7 @@ source-names	packages/compiler/crates/solid_diff/probes/dom-child-order-folded.t
 source-names	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+source-names	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 source-names	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -89598,6 +89665,7 @@ source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-child-order
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 source-names/cwd-root	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -90968,6 +91036,7 @@ source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-child-or
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 source-names/no-filename	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -92338,6 +92407,7 @@ source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-child-o
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 source-names/no-locations	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -93708,6 +93778,7 @@ source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-child-ord
 source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	74cc81c7c16ef447 - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	2b0b8ba5cfcf8d1d - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	76595772bd22fded - - - - -
+source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	87d84bc69ac09da4 - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	f26ae3581a253dca - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	aa465e50b8885c21 - - - - -
 source-names/source-map	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	a8d99c16dd8a9164 - - - - -
@@ -95142,6 +95213,7 @@ vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-child-order-folde
 vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	81aed69c2724cb05 37879d2b7ab5b446 - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	43ed999aa8367fa2 4b150dc17d9d1ee5 - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	369adae5709bef07 1c7bd75a0e9414c8 - - - -
+vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	ac1311ce1c6dcd8e ede7282f23538419 - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	391236c4d37f83b4 413352dea8bdaafb - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	bd640835ba72ea12 f2187d4e0d8ab554 - - - -
 vite/client-dev	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	865d35051bc4471a e53eb9afe82114db - - - -
@@ -96465,6 +96537,7 @@ vite/ssr	packages/compiler/crates/solid_diff/probes/dom-child-order-folded.tsx	6
 vite/ssr	packages/compiler/crates/solid_diff/probes/dom-children-attribute-folded-walk.jsx	1f45dad3b57aefc7 37bb65d4fb9e32f8 - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/dom-children-attribute-void.tsx	5f079d3414d7c029 ef8240e80505b714 - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/dom-children-attribute-walk.jsx	87bf160e1db55caf 023bc8b1464f5a63 - - - -
+vite/ssr	packages/compiler/crates/solid_diff/probes/dom-class-inside-root.tsx	885b548238ef438c 14a8d5dba841b0ae - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/dom-components-callees.tsx	5a88ccf03f41cae8 3f1c3c61f01d2319 - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/dom-components-children.tsx	19ca3f7fe9ebf575 a36f536c6f3b0f6b - - - -
 vite/ssr	packages/compiler/crates/solid_diff/probes/dom-components-in-elements.tsx	3c23ff0b35cd7d37 0e4843e4ab65b8ad - - - -
