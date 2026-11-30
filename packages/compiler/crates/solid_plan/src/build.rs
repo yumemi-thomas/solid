@@ -865,9 +865,10 @@ impl Builder<'_, '_> {
             });
         if matches!(&element.opening_element.name, JSXElementName::Identifier(tag) if tag.name == "select")
         {
+            // Of several, the last one wins, as it does in the markup.
             return attributes
-                .into_iter()
-                .find(|(name, _)| *name == "value")
+                .filter(|(name, _)| *name == "value")
+                .last()
                 .map(|(_, attribute)| {
                     Ok(Selection::Select {
                         slot,
@@ -891,13 +892,7 @@ impl Builder<'_, '_> {
             } else {
                 &mut selected
             };
-            // Legacy reads one of several as written and another as its value.
-            if slot.is_some() {
-                return Err(Unsupported::new(
-                    attribute.span,
-                    "option with several values",
-                ));
-            }
+            // Of several, the last one wins, as it does in the markup.
             *slot = Some(written);
         }
         let value = match value {

@@ -135,9 +135,15 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             "ssr-import-in-function-hoist-props.tsx",
         ]
         .contains(&input.filename.as_str());
+    // Step 12: of several `value` (or `selected`) attributes on an `<option>`, or `value`s on a
+    // `<select>`, SSR selection reads the last, as its markup does (legacy read one as written
+    // and another as the value).
+    let several_values =
+        task.name.starts_with("jsx/ssr") && input.filename == "ssr-option-several-values.tsx";
     tsrx_spans
         || tsrx_shadowing
         || module_declaration
+        || several_values
         || first_error
         || fragment_arrow
         || ssr_temps
