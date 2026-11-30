@@ -1348,12 +1348,22 @@ pub(crate) fn call_named<'a>(
     call(ast, span, identifier(ast, span, callee), list)
 }
 
+/// `object.name`, or `object["name"]` when the name is not an identifier (`prop:max-length`).
 fn member_target<'a>(
     ast: &AstBuilder<'a>,
     span: Span,
     object: Expression<'a>,
     name: &str,
 ) -> AssignmentTarget<'a> {
+    if !oxc_syntax::identifier::is_identifier_name(name) {
+        return AssignmentTarget::ComputedMemberExpression(ComputedMemberExpression::boxed(
+            span,
+            object,
+            string(ast, span, name),
+            false,
+            ast,
+        ));
+    }
     AssignmentTarget::StaticMemberExpression(StaticMemberExpression::boxed(
         span,
         object,
@@ -2022,8 +2032,8 @@ fn spread_statement<'a>(
     spread: &crate::SpreadCall<'_>,
     sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
-    use crate::build_component::{getter, init_property};
     use solid_plan::{SpreadEntry, SpreadForm, SpreadValue};
+    use solid_props::{getter, init_property};
     let mut objects: Vec<Expression<'a>> = Vec::new();
     let mut running = ArenaVec::new_in(ast);
     let mut keys = spread.keys.iter();

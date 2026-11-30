@@ -100,7 +100,11 @@ fn run(source: &str, path: &str, run: Run<'_>) -> Result<Output, Diagnostic> {
             css: None,
         });
     }
-    let printed = solid_kernel::print(&module.program, run.source_map.then_some(path));
+    let printed = solid_kernel::print(
+        &allocator,
+        &mut module.program,
+        run.source_map.then_some(path),
+    );
     Ok(Output {
         code: printed.code,
         map: printed.map,
@@ -471,7 +475,8 @@ pub fn transform_module<'a>(
         }
         // What the passes left, as their own export would print it.
         let printed = solid_kernel::print(
-            &module.program,
+            allocator,
+            &mut module.program,
             options
                 .source_map
                 .then_some(options.filename.unwrap_or("module.tsx")),
@@ -586,7 +591,11 @@ pub fn transform_module<'a>(
     } else {
         "input.jsx"
     });
-    let printed = solid_kernel::print(&module.program, options.source_map.then_some(map_path));
+    let printed = solid_kernel::print(
+        allocator,
+        &mut module.program,
+        options.source_map.then_some(map_path),
+    );
     Ok(Transformed::Output(Output {
         code: printed.code,
         map: printed.map,

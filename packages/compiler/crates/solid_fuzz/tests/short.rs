@@ -16,8 +16,9 @@ const KNOWN: &[(u64, &str)] = &[];
 /// The same for the comparison with legacy, which also differs on the intended output changes of
 /// `docs/simplification.md`. Goes with legacy.
 const KNOWN_LEGACY: &[(u64, &str)] = &[
-    // Step 6: a fragment class arrow's `this` capture goes in the arrow.
-    (539, "5eed-539-fragment-arrow.tsx"),
+    // Step 5: the first compile error stops the walk.
+    (1999, "5eed-1999-first-error.tsx"),
+    // Step 7: a bare `this` ref is the captured value.
     // Step 8: a hole claims no node inside its run as its marker.
     (340, "5eed-340-claimed-marker.tsx"),
     (1366, "5eed-1366-claimed-marker.tsx"),
@@ -29,8 +30,13 @@ const KNOWN_LEGACY: &[(u64, &str)] = &[
     (1392, "5eed-1392-nested-ref.tsx"),
     // Step 16: an SSR statement root's temps are declared before its statement.
     (706, "5eed-706-ssr-temps.tsx"),
-    (857, "5eed-857-ssr-temps.tsx"),
-    (1831, "5eed-1831-ssr-temps.tsx"),
+    // Batch 3, step 2: the printer keeps the parentheses of a comparison operand.
+    // Batch 3, step 3: a value folded through a binding is template text.
+    (1184, "5eed-1184-folded-text.tsx"),
+    (1320, "5eed-1320-folded-text.tsx"),
+    (1372, "5eed-1372-folded-text.tsx"),
+    (1626, "5eed-1626-folded-text.tsx"),
+    (1704, "5eed-1704-folded-text.tsx"),
 ];
 
 #[test]

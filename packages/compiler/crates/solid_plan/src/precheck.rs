@@ -5,16 +5,16 @@
 //! analysis.
 //!
 //! It only ever refuses what the builder refuses too (the builder checks everything again), so
-//! a refusal changes no outcome, only how fast it comes. It also finds the one compile error
-//! that is a matter of syntax alone: an `import` or `export` outside the module top, which oxc
-//! parses but which is not JavaScript ([`MODULE_DECLARATION_POSITION`]). The builder never sees
-//! such a module.
+//! a refusal changes no outcome, only how fast it comes. The errors it raises are syntactic: a
+//! member tag that does not start with a value (`<class.v>`), which no mode can write as an
+//! expression, and an `import` or `export` outside the module top, which oxc parses but which is
+//! not JavaScript ([`MODULE_DECLARATION_POSITION`]). They are reported even where the module
+//! would be refused, so no fallback writes it; the builder never sees such a module.
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
-use solid_syntax::Module;
-
 use solid_kernel::Diagnostic;
+use solid_syntax::Module;
 
 use crate::{PlanOptions, Unsupported};
 
@@ -22,15 +22,6 @@ use crate::{PlanOptions, Unsupported};
 /// body, a label's or a branch's body: anywhere but the program's list or a TypeScript module
 /// block's. Public surface.
 pub const MODULE_DECLARATION_POSITION: &str = "solid/module-declaration-position";
-
-/// Why the precheck stops a module.
-#[derive(Debug)]
-pub enum Rejected {
-    /// Something the rebuild does not implement (the builder refuses it too).
-    Unsupported(Unsupported),
-    /// A compile error.
-    Error(Diagnostic),
-}
 
 /// What the walk saw that an output mode may refuse on syntax alone.
 #[derive(Debug, Default)]
@@ -41,57 +32,120 @@ pub struct Prechecked {
     pub boolean_textarea: Option<oxc_span::Span>,
 }
 
-/// The first misplaced module declaration, else the first construct the builder will refuse on
-/// syntax alone, else what the walk saw.
+/// Why the precheck stops a module.
+#[derive(Debug)]
+pub enum Rejected {
+    /// The first construct the builder will refuse on syntax alone.
+    Unsupported(Unsupported),
+    /// A compile error: the first member tag that does not start with a value, or module
+    /// declaration outside the module top.
+    Error(Diagnostic),
+}
+
+/// The first construct the builder will reject on syntax alone, or what the walk saw.
 pub fn precheck(module: &Module<'_>, _options: &PlanOptions<'_>) -> Result<Prechecked, Rejected> {
     let mut check = Precheck {
+        source: module.source(),
         lists: 0,
         module_block: false,
         module_item: false,
-        misplaced: None,
         found: None,
+        error: None,
         seen: Prechecked::default(),
     };
     check.visit_program(&module.program);
-    if let Some(span) = check.misplaced {
-        return Err(Rejected::Error(Diagnostic::error(
-            MODULE_DECLARATION_POSITION,
-            span,
-            "import and export declarations are only allowed at the top level of a module",
-        )));
-    }
-    match check.found {
-        Some(unsupported) => Err(Rejected::Unsupported(unsupported)),
-        None => Ok(check.seen),
+    match (check.error, check.found) {
+        (Some(error), _) => Err(Rejected::Error(error)),
+        (None, Some(unsupported)) => Err(Rejected::Unsupported(unsupported)),
+        (None, None) => Ok(check.seen),
     }
 }
 
-struct Precheck {
+/// The compile error for the first member tag that does not start with a value (`<class.v>`),
+/// for passes that print JSX without running [`precheck`] (refresh keeps JSX as written).
+pub fn member_tag_error(module: &Module<'_>) -> Option<Diagnostic> {
+    struct MemberTags<'s>(Precheck<'s>);
+    impl<'a> Visit<'a> for MemberTags<'_> {
+        fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
+            if self.0.error.is_none() {
+                self.0.member_tag(&element.opening_element.name);
+                oxc_ast_visit::walk::walk_jsx_element(self, element);
+            }
+        }
+    }
+    let mut check = MemberTags(Precheck {
+        source: module.source(),
+        lists: 0,
+        module_block: false,
+        module_item: false,
+        found: None,
+        error: None,
+        seen: Prechecked::default(),
+    });
+    check.visit_program(&module.program);
+    check.0.error
+}
+
+struct Precheck<'s> {
+    source: &'s str,
     /// How many statement lists the walk is inside.
     lists: u32,
     /// The next list walked is a TypeScript module block's.
     module_block: bool,
     /// The next statement walked is an item of the program's or a module block's list.
     module_item: bool,
-    /// The first import or export outside the module top. The walk goes on through the
-    /// statements after a refusal, to find it.
-    misplaced: Option<oxc_span::Span>,
     found: Option<Unsupported>,
+    error: Option<Diagnostic>,
     seen: Prechecked,
 }
 
-impl Precheck {
+impl Precheck<'_> {
     fn fail(&mut self, span: oxc_span::Span, reason: &'static str) {
         if self.found.is_none() {
             self.found = Some(Unsupported::new(span, reason));
         }
     }
 
-    /// The structural checks of `Builder::element` and `Builder::component`.
+    /// A member tag whose object is a reserved word or not an identifier (`<class.v>`,
+    /// `<a-b.c>`): no output can read it as a value. Oxc rejects a dashed property itself.
+    fn member_tag(&mut self, name: &JSXElementName<'_>) {
+        let JSXElementName::MemberExpression(member) = name else {
+            return;
+        };
+        let mut member: &JSXMemberExpression<'_> = member;
+        let object = loop {
+            match &member.object {
+                JSXMemberExpressionObject::MemberExpression(inner) => member = inner,
+                JSXMemberExpressionObject::IdentifierReference(object) => break object,
+                JSXMemberExpressionObject::ThisExpression(_) => return,
+            }
+        };
+        let name = object.name.as_str();
+        let why = if oxc_syntax::keyword::is_reserved_keyword(name) {
+            "is a reserved word"
+        } else if !oxc_syntax::identifier::is_identifier_name(name) {
+            "is not an identifier"
+        } else {
+            return;
+        };
+        let (line, column) = solid_kernel::location::line_column(self.source, object.span.start);
+        self.error = Some(Diagnostic::error(
+            "solid/parse",
+            object.span,
+            format!(
+                "A JSX member tag must start with an identifier or `this`: `{name}` {why} ({line}:{})",
+                column + 1
+            ),
+        ));
+    }
+
+    /// The structural checks of `Builder::element` and `Builder::component`. After a refusal,
+    /// the walk goes on for the member tag error alone.
     fn element(&mut self, element: &JSXElement<'_>) {
-        if self.found.is_some() {
+        if self.error.is_some() {
             return;
         }
+        self.member_tag(&element.opening_element.name);
         let attributes = &element.opening_element.attributes;
         if self.seen.boolean_textarea.is_none()
             && matches!(&element.opening_element.name,
@@ -196,7 +250,7 @@ impl<'a> Visit<'a> for Find {
     }
 }
 
-impl<'a> Visit<'a> for Precheck {
+impl<'a> Visit<'a> for Precheck<'_> {
     fn visit_ts_module_block(&mut self, block: &TSModuleBlock<'a>) {
         self.module_block = true;
         oxc_ast_visit::walk::walk_ts_module_block(self, block);
@@ -218,10 +272,17 @@ impl<'a> Visit<'a> for Precheck {
     fn visit_statement(&mut self, statement: &Statement<'a>) {
         // An import or export anywhere else (another list, a label's or a branch's body) is a
         // compile error.
-        if !std::mem::take(&mut self.module_item) && statement.is_module_declaration() {
-            self.misplaced = Some(oxc_span::GetSpan::span(statement));
+        if !std::mem::take(&mut self.module_item)
+            && statement.is_module_declaration()
+            && self.error.is_none()
+        {
+            self.error = Some(Diagnostic::error(
+                MODULE_DECLARATION_POSITION,
+                oxc_span::GetSpan::span(statement),
+                "import and export declarations are only allowed at the top level of a module",
+            ));
         }
-        if self.misplaced.is_none() {
+        if self.error.is_none() {
             oxc_ast_visit::walk::walk_statement(self, statement);
         }
     }
@@ -231,7 +292,7 @@ impl<'a> Visit<'a> for Precheck {
     }
 
     fn visit_jsx_fragment(&mut self, fragment: &JSXFragment<'a>) {
-        if self.found.is_none() {
+        if self.error.is_none() {
             self.children(&fragment.children);
         }
     }

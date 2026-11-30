@@ -479,9 +479,10 @@ names depend on changes; it decides only whether `_$escape` is imported, which t
 as it wraps (imports print in a fixed rank order, so when a request comes does not matter). It
 leaves a native element as it is (Babel's `wontEscape`: the element is a root of its own, lowered
 later) and so a fragment of one native element; it records the elements it left, and a template of
-one part is built there as its name alone, `_tmpl$N`, with no `_$ssr` call; its temps (a ref's)
-are assigned in a sequence before the name and declared bare in the scope around it, as any root's
-in an expression (`var _ref$; … (_ref$ = r, _tmpl$2)`, simplification step 9). That
+one part is built there as its name alone, `_tmpl$N`, with no `_$ssr` call; its temps (a ref's, a
+select value's) are assigned in a sequence before the name and declared bare in the scope around
+it, as any root's in an expression (`var _ref$; … (_ref$ = r, _tmpl$2)`, simplification step 9;
+legacy wrote the name before placing them, and dropped them with the roots in them). That
 answer is still the builder's, not the layout's: the template is registered either way, so only the
 `ssr` import depends on it, and the builder requests that import as it writes a call.
 
@@ -621,11 +622,13 @@ component's or a fragment's element), and a spread element in a template is a ho
 neither escaped nor boxed. Its source objects are props sites for `hoistProps`, like a
 component's. Escaping leaves it as it is (a native element), and it has no temps.
 
-The props object builders (`build_component.rs`) mirror `solid_emit_dom`'s rather than share a
-crate with it: a crate below both emitters would turn the DOM's small builders into cross-crate
-calls on its hot path (the workspace builds without LTO). Universal output, the third user,
-writes the DOM's text exactly, so it lives in `solid_emit_dom` and calls them there (see
-**Universal output**).
+The props object's leaf builders (keys, `name: value`, getters, the component ref method and its
+callable test) are one copy in `solid_props`, a crate below both emitters; each is `#[inline]`,
+so the DOM's hot path keeps them inlined without LTO (measured: no change, `simplification.md`
+step 27). Each emitter's `build_component.rs` keeps what differs: the walk over the layout, the
+callee (SSR keeps a tag's reference id), memo wrapping, and SSR's temps and hoisting. Universal
+output, the third user, writes the DOM's text exactly, so it lives in `solid_emit_dom` and calls
+them there (see **Universal output**).
 
 `hoistProps` (on by default; `hoist.rs`) turns each component props object with a getter, inside
 a function in the output, into a module-level constructor whose getters are shared and read what

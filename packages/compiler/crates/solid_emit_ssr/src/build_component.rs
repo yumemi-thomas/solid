@@ -14,6 +14,10 @@ use oxc_ast::builder::AstBuilder;
 use oxc_span::{GetSpan, SPAN, Span};
 use oxc_str::Ident;
 use solid_plan::{Callee, ComponentChild, ComponentRef, FragmentChild, Hole, PropEntry, PropForm};
+use solid_props::{
+    apply_ref, callable_test, getter, getter_with_statements, init_property, is_identifier_key,
+    ref_method, statement, without_ts,
+};
 
 use crate::build::{
     Cx, arrow, call_expression as call, identifier, show_ternary, string, template_in_place,
@@ -80,11 +84,11 @@ pub(crate) fn component<'a>(cx: &mut Cx<'_, 'a>, layout: &ComponentLayout<'_>) -
                 getters |= *form != PropForm::Static;
                 running.push(match form {
                     PropForm::Static => init_property(ast, *span, name, value),
-                    PropForm::Getter => getter(ast, *span, name, value),
+                    PropForm::Getter => getter(ast, *span, name, Vec::new(), value),
                     PropForm::Condition(condition) => {
                         let value_span = value.span();
                         let value = condition_value(ast, value_span, value, condition, cx.memo);
-                        getter(ast, *span, name, value)
+                        getter(ast, *span, name, Vec::new(), value)
                     }
                     PropForm::InlinedCall => {
                         getter_with_statements(ast, *span, name, inlined(ast, *span, value))
@@ -546,19 +550,6 @@ fn build_callee<'a>(
     }
 }
 
-/// A ref's target as written, TypeScript wrappers dropped.
-#[allow(clippy::wildcard_enum_match_arm)]
-fn without_ts(mut value: Expression<'_>) -> Expression<'_> {
-    loop {
-        value = match value {
-            Expression::TSAsExpression(inner) => inner.unbox().expression,
-            Expression::TSNonNullExpression(inner) => inner.unbox().expression,
-            Expression::TSSatisfiesExpression(inner) => inner.unbox().expression,
-            other => return other,
-        };
-    }
-}
-
 /// `target = r$` for an assignable ref, guarded when the member is optional.
 #[allow(clippy::wildcard_enum_match_arm)]
 fn assignment_fallback<'a>(
@@ -641,10 +632,6 @@ fn reference_to<'a>(
     ))
 }
 
-fn statement<'a>(ast: &AstBuilder<'a>, span: Span, expression: Expression<'a>) -> Statement<'a> {
-    Statement::new_expression_statement(span, expression, ast)
-}
-
 /// `var name = init;`, every node spanned `span`.
 fn var_statement<'a>(
     ast: &AstBuilder<'a>,
@@ -656,39 +643,6 @@ fn var_statement<'a>(
         ast,
         span,
         [(Ident::from_str_in(name, ast).as_str(), Some(init))],
-    )
-}
-
-/// `typeof id === "function" || Array.isArray(id)`.
-fn callable_test<'a>(ast: &AstBuilder<'a>, span: Span, id: &str) -> Expression<'a> {
-    let typeof_ref = Expression::new_binary_expression(
-        span,
-        Expression::new_unary_expression(
-            span,
-            UnaryOperator::Typeof,
-            identifier(ast, span, id),
-            ast,
-        ),
-        BinaryOperator::StrictEquality,
-        string(ast, span, "function"),
-        ast,
-    );
-    let is_array = call(
-        ast,
-        span,
-        member(ast, span, identifier(ast, span, "Array"), "isArray"),
-        ArenaVec::from_value_in(Argument::from(identifier(ast, span, id)), ast),
-    );
-    Expression::new_logical_expression(span, typeof_ref, LogicalOperator::Or, is_array, ast)
-}
-
-/// `_$applyRef(id, r$)`.
-fn apply_ref<'a>(ast: &AstBuilder<'a>, span: Span, id: &str) -> Expression<'a> {
-    call_named(
-        ast,
-        span,
-        "_$applyRef",
-        vec![identifier(ast, span, id), identifier(ast, span, "r$")],
     )
 }
 
@@ -742,19 +696,6 @@ fn block_arrow<'a>(
     )
 }
 
-fn key<'a>(ast: &AstBuilder<'a>, span: Span, name: &str, identifier: bool) -> PropertyKey<'a> {
-    if identifier {
-        PropertyKey::new_static_identifier(span, Ident::from_str_in(name, ast), ast)
-    } else {
-        PropertyKey::new_static_string_literal(
-            span,
-            oxc_str::Str::from_str_in(name, ast),
-            None,
-            ast,
-        )
-    }
-}
-
 /// `name: value`.
 pub(crate) fn property<'a>(
     ast: &AstBuilder<'a>,
@@ -764,174 +705,3 @@ pub(crate) fn property<'a>(
 ) -> ObjectPropertyKind<'a> {
     init_property(ast, span, name, value)
 }
-
-pub(crate) fn init_property<'a>(
-    ast: &AstBuilder<'a>,
-    span: Span,
-    name: &str,
-    value: Expression<'a>,
-) -> ObjectPropertyKind<'a> {
-    ObjectPropertyKind::new_object_property(
-        span,
-        PropertyKind::Init,
-        key(ast, span, name, is_identifier_key(name)),
-        value,
-        false,
-        false,
-        ast,
-    )
-}
-
-fn function<'a>(
-    ast: &AstBuilder<'a>,
-    span: Span,
-    params: Vec<FormalParameter<'a>>,
-    statements: Vec<Statement<'a>>,
-) -> Expression<'a> {
-    let params = FormalParameters::boxed(
-        span,
-        FormalParameterKind::FormalParameter,
-        ArenaVec::from_iter_in(params, ast),
-        None,
-        ast,
-    );
-    let body = FunctionBody::boxed(
-        span,
-        ArenaVec::new_in(ast),
-        ArenaVec::from_iter_in(statements, ast),
-        ast,
-    );
-    Expression::new_function_expression(
-        span,
-        FunctionType::FunctionExpression,
-        None,
-        false,
-        false,
-        false,
-        None,
-        None,
-        params,
-        None,
-        Some(body),
-        ast,
-    )
-}
-
-/// `get name() { return value; }`.
-pub(crate) fn getter<'a>(
-    ast: &AstBuilder<'a>,
-    span: Span,
-    name: &str,
-    value: Expression<'a>,
-) -> ObjectPropertyKind<'a> {
-    let statements = vec![Statement::new_return_statement(span, Some(value), ast)];
-    getter_with_statements(ast, span, name, statements)
-}
-
-/// `get name() { ...statements }`: a key that is a reserved word is written as a string.
-fn getter_with_statements<'a>(
-    ast: &AstBuilder<'a>,
-    span: Span,
-    name: &str,
-    statements: Vec<Statement<'a>>,
-) -> ObjectPropertyKind<'a> {
-    let identifier = is_identifier_key(name) && !RESERVED_WORDS.contains(&name);
-    ObjectPropertyKind::new_object_property(
-        span,
-        PropertyKind::Get,
-        key(ast, span, name, identifier),
-        function(ast, span, Vec::new(), statements),
-        false,
-        false,
-        ast,
-    )
-}
-
-/// `ref(r$) { ...statements }`.
-fn ref_method<'a>(
-    ast: &AstBuilder<'a>,
-    span: Span,
-    statements: Vec<Statement<'a>>,
-) -> ObjectPropertyKind<'a> {
-    let pattern = BindingPattern::new_binding_identifier(span, Ident::from_str_in("r$", ast), ast);
-    let param = FormalParameter::new(
-        span,
-        ArenaVec::new_in(ast),
-        pattern,
-        None,
-        None,
-        false,
-        None,
-        false,
-        false,
-        ast,
-    );
-    ObjectPropertyKind::new_object_property(
-        span,
-        PropertyKind::Init,
-        key(ast, span, "ref", true),
-        function(ast, span, vec![param], statements),
-        true,
-        false,
-        ast,
-    )
-}
-
-/// An ASCII identifier: what legacy writes as a bare property key.
-fn is_identifier_key(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|first| first == '_' || first == '$' || first.is_ascii_alphabetic())
-        && chars.all(|c| c == '_' || c == '$' || c.is_ascii_alphanumeric())
-}
-
-/// Babel's reserved words, which `t.isValidIdentifier` rejects as getter names.
-const RESERVED_WORDS: &[&str] = &[
-    "break",
-    "case",
-    "catch",
-    "class",
-    "const",
-    "continue",
-    "debugger",
-    "default",
-    "delete",
-    "do",
-    "else",
-    "enum",
-    "export",
-    "extends",
-    "false",
-    "finally",
-    "for",
-    "function",
-    "if",
-    "import",
-    "in",
-    "instanceof",
-    "new",
-    "null",
-    "return",
-    "super",
-    "switch",
-    "this",
-    "throw",
-    "true",
-    "try",
-    "typeof",
-    "var",
-    "void",
-    "while",
-    "with",
-    "yield",
-    "let",
-    "static",
-    "implements",
-    "interface",
-    "package",
-    "private",
-    "protected",
-    "public",
-    "await",
-];

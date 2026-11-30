@@ -148,6 +148,29 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         "dom-attrs-object-handler-fold.tsx",
     ]
     .contains(&input.filename.as_str());
+    // Batch 3, step 1 (`docs/simplification-batch-3.md`): a `prop:` name that is not an
+    // identifier is written as a computed member; legacy wrote `_el$.max-length`.
+    let dashed_prop = input.filename == "dom-prop-dashed-names.tsx";
+    // Batch 3, step 2: a member tag that does not start with a value is a compile error, and the
+    // printer keeps the parentheses legacy dropped.
+    let fuzz_defects = [
+        "dom-error-keyword-member-tag.tsx",
+        "dom-error-dashed-member-tag.tsx",
+        "print-parenthesized-operands.tsx",
+    ]
+    .contains(&input.filename.as_str());
+    // Batch 3, step 3: a value that folds to text through a binding is template text and ends a
+    // run of holes (legacy inserted it as a hole with no marker, out of source order).
+    let folded_text = (task.name.starts_with("jsx/dom")
+        || task.name.starts_with("jsx/dynamic")
+        || task.name == "vite/client-dev")
+        && [
+            "dom-child-order-folded.tsx",
+            "dom-holes-values.tsx",
+            "dom-marker-claim-component.tsx",
+            "dom-static-child-marker-reused.tsx",
+        ]
+        .contains(&input.filename.as_str());
     tsrx_spans
         || tsrx_shadowing
         || module_declaration
@@ -160,6 +183,9 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         || claimed_marker
         || nested_ref
         || generated_globals
+        || dashed_prop
+        || fuzz_defects
+        || folded_text
 }
 
 /// Step 4: legacy's DOM spans a fragment's array like its first child, the rebuild like the
@@ -277,6 +303,9 @@ fn rebuilt_refresh_rewrites_real_inputs() {
         let mut errors = 0;
         for input in inputs.iter().filter(|input| task.applies_to(input)) {
             let rebuilt = solid_diff::Rebuilt.run(&task, input);
+            if intended_change(&task, input) {
+                continue;
+            }
             assert_eq!(
                 rebuilt,
                 Legacy.run(&task, input),
@@ -357,6 +386,9 @@ fn rebuilt_directives_extract_functions_from_real_inputs() {
         let mut rejected = 0;
         for input in inputs.iter().filter(|input| task.applies_to(input)) {
             let rebuilt = solid_diff::Rebuilt.run(&task, input);
+            if intended_change(&task, input) {
+                continue;
+            }
             assert_eq!(
                 rebuilt,
                 Legacy.run(&task, input),
@@ -707,6 +739,7 @@ fn precheck_refuses_only_what_the_builder_refuses() {
         let Ok(module) = solid_syntax::parse(&allocator, &document) else {
             continue;
         };
+        // A compile error (`Rejected::Error`) is not a refusal.
         if !matches!(
             solid_plan::precheck(&module, &options),
             Err(solid_plan::Rejected::Unsupported(_))
