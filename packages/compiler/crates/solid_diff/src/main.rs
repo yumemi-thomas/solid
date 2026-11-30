@@ -2,14 +2,20 @@
 //!
 //! ```sh
 //! solid-diff [--filter <path text>] [--task <prefix>] [--show <n>]   # legacy vs rebuilt, in-process
-//! solid-diff --record <file>                                         # snapshot this build's outputs
-//! solid-diff --against <file>                                        # compare this build with a snapshot
+//! solid-diff --record [<file>]                                       # snapshot this build's outputs
+//! solid-diff --against [<file>]                                      # compare this build with a snapshot
 //! solid-diff --dump <task> <path>                                    # print one outcome
 //! solid-diff --coverage [--why]                                      # inputs the rebuilt `transform` compiles, per task, and why `jsx/dom`, `jsx/ssr`, `jsx/ssr/hoist-props-off`, `jsx/universal` and `jsx/dynamic` fall back
 //! solid-diff --bench [--task <prefix>] [--plain]                      # time rebuilt vs legacy `transform` where the rebuild compiles
 //! solid-diff --try <file> [--task <prefix>]                          # legacy's output and the rebuild's verdict, per DOM task
 //! solid-diff --errors                                                # errors by kind: raised by the rebuild, or left to legacy
 //! ```
+//!
+//! Without a file, `--record` and `--against` use the default snapshots: the committed
+//! `crates/solid_diff/snapshot.tsv` for the in-repo inputs and `corpus/.cache/snapshot.tsv` for
+//! the fetched corpus. Snapshot keys are paths relative to the repository root, and the working
+//! directory is `/` (what a relative `filename` and `source-names/cwd-root` resolve against), so
+//! a snapshot holds in every checkout.
 //!
 //! `--inputs-from <file>` keeps only the inputs whose paths the file lists, one per line;
 //! `--list` prints the paths of the inputs `jsx/dom` applies to.
@@ -34,13 +40,20 @@ fn main() -> ExitCode {
     let task_prefix = value("--task");
     let show: usize = value("--show").and_then(|n| n.parse().ok()).unwrap_or(10);
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
+    // Source names and server-function ids resolve a relative `filename` (and
+    // `source-names/cwd-root` its root) against the working directory: pin it to `/`, so an
+    // outcome is the same wherever the harness starts and in every checkout. File arguments
+    // resolve against the directory it started in.
+    let started_in = std::env::current_dir().expect("the working directory");
+    let file_arg = |file: &str| started_in.join(file).display().to_string();
+    std::env::set_current_dir("/").expect("enter /");
 
     let mut inputs = inputs::discover();
     if let Some(filter) = &filter {
         inputs.retain(|input| input.path.to_string_lossy().contains(filter.as_str()));
     }
     if let Some(list) = value("--inputs-from") {
-        let list = std::fs::read_to_string(list).expect("read the input list");
+        let list = std::fs::read_to_string(file_arg(&list)).expect("read the input list");
         let paths: std::collections::HashSet<&str> = list.lines().collect();
         inputs.retain(|input| paths.contains(input.path.to_string_lossy().as_ref()));
     }
@@ -60,7 +73,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    if let Some(path) = value("--try") {
+    if let Some(path) = value("--try").map(|path| file_arg(&path)) {
         // One file outside the discovered inputs: legacy's output, then whether the rebuild
         // compiles it and agrees, for each transform task.
         let source = std::fs::read_to_string(&path).expect("read the file");
@@ -387,43 +400,71 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    if let Some(file) = value("--record") {
-        let text = snapshot::record(&Legacy, &inputs, &tasks, threads);
-        std::fs::write(&file, &text).expect("write snapshot");
-        println!("recorded {} outcomes to {file}", text.lines().count());
+    let filtered =
+        filter.is_some() || task_prefix.is_some() || args.iter().any(|a| a == "--inputs-from");
+    // `--record` / `--against` with no file use the default snapshots: the committed one for
+    // the in-repo inputs and the cache's for the corpus.
+    let snapshot_files = |flag: &str| -> Option<Vec<(String, Vec<solid_diff::Input>)>> {
+        let i = args.iter().position(|arg| arg == flag)?;
+        Some(
+            match args.get(i + 1).filter(|next| !next.starts_with("--")) {
+                Some(file) => vec![(file_arg(file), inputs.clone())],
+                None => {
+                    let (corpus, repo): (Vec<_>, Vec<_>) = inputs
+                        .iter()
+                        .cloned()
+                        .partition(solid_diff::Input::in_corpus);
+                    let mut files = vec![(snapshot::repo_file().display().to_string(), repo)];
+                    if !corpus.is_empty() {
+                        files.push((snapshot::corpus_file().display().to_string(), corpus));
+                    }
+                    files
+                }
+            },
+        )
+    };
+
+    if let Some(files) = snapshot_files("--record") {
+        if filtered
+            && args
+                .iter()
+                .position(|a| a == "--record")
+                .and_then(|i| args.get(i + 1))
+                .is_none_or(|next| next.starts_with("--"))
+        {
+            eprintln!(
+                "--record without a file writes the default snapshots, which a filter would cut short"
+            );
+            return ExitCode::from(2);
+        }
+        for (file, inputs) in files {
+            let text = snapshot::record(&Legacy, &inputs, &tasks, threads);
+            std::fs::write(&file, &text).expect("write snapshot");
+            println!("recorded {} outcomes to {file}", text.lines().count());
+        }
         return ExitCode::SUCCESS;
     }
 
-    if let Some(file) = value("--against") {
-        let before = std::fs::read_to_string(&file).expect("read snapshot");
-        let after = snapshot::record(&Legacy, &inputs, &tasks, threads);
-        let moved = snapshot::compare(&before, &after);
-        let mut by_task: BTreeMap<(&str, String), usize> = BTreeMap::new();
-        for entry in &moved {
-            *by_task
-                .entry((entry.task.as_str(), entry.fields.join("+")))
-                .or_default() += 1;
+    if let Some(files) = snapshot_files("--against") {
+        let mut failed = false;
+        for (file, inputs) in files {
+            let Ok(mut before) = std::fs::read_to_string(&file) else {
+                eprintln!("no snapshot at {file} (--record writes it)");
+                failed = true;
+                continue;
+            };
+            let after = snapshot::record(&Legacy, &inputs, &tasks, threads);
+            if filtered {
+                before = snapshot::restrict(&before, &after);
+            }
+            let moved = snapshot::compare(&before, &after);
+            failed |= !moved.is_empty();
+            report_moved(&file, &moved, after.lines().count(), show);
         }
-        println!(
-            "{} of {} outcomes moved",
-            moved.len(),
-            after.lines().count()
-        );
-        for ((task, fields), count) in &by_task {
-            println!("  {count:>6}  {task} [{fields}]");
-        }
-        for entry in moved.iter().take(show) {
-            println!(
-                "  e.g. {} [{}] {}",
-                entry.task,
-                entry.fields.join("+"),
-                entry.path
-            );
-        }
-        return if moved.is_empty() {
-            ExitCode::SUCCESS
-        } else {
+        return if failed {
             ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
         };
     }
 
@@ -460,6 +501,28 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+/// What moved against one snapshot, per task and field, with a few examples.
+fn report_moved(file: &str, moved: &[snapshot::Moved], outcomes: usize, show: usize) {
+    let mut by_task: BTreeMap<(&str, String), usize> = BTreeMap::new();
+    for entry in moved {
+        *by_task
+            .entry((entry.task.as_str(), entry.fields.join("+")))
+            .or_default() += 1;
+    }
+    println!("{file}: {} of {outcomes} outcomes moved", moved.len());
+    for ((task, fields), count) in &by_task {
+        println!("  {count:>6}  {task} [{fields}]");
+    }
+    for entry in moved.iter().take(show) {
+        println!(
+            "  e.g. {} [{}] {}",
+            entry.task,
+            entry.fields.join("+"),
+            entry.path
+        );
     }
 }
 

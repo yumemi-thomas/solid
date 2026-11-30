@@ -1,12 +1,28 @@
 //! Snapshots: every outcome of one build, hashed, so a later build (another oxc or Rust
 //! version, say) can be compared with it. The hash is FNV-1a, stable across toolchains.
+//!
+//! Keys are paths relative to the repository root ([`Input::key`]), so a snapshot recorded in
+//! one checkout holds in another. The in-repo inputs' snapshot is committed ([`repo_file`]);
+//! the fetched corpus's lives beside it under the ignored cache ([`corpus_file`]).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::{Compiler, Input, Outcome, Task};
+use crate::{Compiler, Input, Outcome, Task, compiler_dir};
+
+/// The committed snapshot of the in-repo inputs: fixtures, probes, pass fixtures,
+/// `packages/web/test` and `examples`.
+pub fn repo_file() -> PathBuf {
+    compiler_dir().join("crates/solid_diff/snapshot.tsv")
+}
+
+/// The snapshot of the fetched corpus, next to the checkouts (ignored by git).
+pub fn corpus_file() -> PathBuf {
+    compiler_dir().join("corpus/.cache/snapshot.tsv")
+}
 
 pub fn fnv1a(parts: &[&str]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -50,7 +66,7 @@ pub fn record(compiler: &dyn Compiler, inputs: &[Input], tasks: &[Task], threads
                     };
                     let mut local = Vec::new();
                     for task in tasks.iter().filter(|task| task.applies_to(input)) {
-                        let key = format!("{}\t{}", task.name, input.path.display());
+                        let key = format!("{}\t{}", task.name, input.key());
                         local.push((key, hash_outcome(&compiler.run(task, input))));
                     }
                     lines.lock().unwrap().extend(local);
@@ -69,6 +85,24 @@ pub struct Moved {
     pub task: String,
     pub path: String,
     pub fields: Vec<&'static str>,
+}
+
+/// The lines of `snapshot` whose (task, key) is among `recorded`'s: a snapshot cut to what a
+/// filtered run recorded, so the inputs and tasks it left out do not show as moved.
+pub fn restrict(snapshot: &str, recorded: &str) -> String {
+    let keys: std::collections::HashSet<&str> = recorded.lines().filter_map(key_of).collect();
+    snapshot
+        .lines()
+        .filter(|line| key_of(line).is_some_and(|key| keys.contains(key)))
+        .flat_map(|line| [line, "\n"])
+        .collect()
+}
+
+/// `task \t path`, the part of a line before the hashes.
+fn key_of(line: &str) -> Option<&str> {
+    let task = line.find('\t')?;
+    let path = line[task + 1..].find('\t')?;
+    Some(&line[..task + 1 + path])
 }
 
 /// Entries whose hashes differ, plus entries present on one side only (field `*`).

@@ -232,6 +232,18 @@ pub fn compiler_dir() -> PathBuf {
         .expect("compiler dir")
 }
 
+/// The repository root, which snapshot keys are relative to.
+pub fn repo_dir() -> &'static Path {
+    static REPO: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    REPO.get_or_init(|| {
+        compiler_dir()
+            .parent()
+            .and_then(Path::parent)
+            .expect("the repository root")
+            .to_path_buf()
+    })
+}
+
 pub(crate) fn read(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }

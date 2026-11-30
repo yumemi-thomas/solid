@@ -10,6 +10,15 @@ for refusals and the rollback.
 `crates/solid_diff/tests/legacy_transform.rs` at lane 2 host (1a590ec5e), and everything else at
 c54037103. Legacy is 34,478 lines of Rust (`crates/solid_legacy/src`, tests included).
 
+## Progress
+
+Branch `rebuild-14-legacy-removal`, from `rebuild-13-cutover` (afcfaa98d) with
+`rebuild-lane3-refusals` (5608cb507) merged in.
+
+| Step | State |
+| --- | --- |
+| 1. Portable snapshot | done. Keys are paths relative to the repository root (`Input::key`), the harness pins its working directory to `/` (not `packages/compiler`, as §3 first said: a relative `filename` resolves against it too, in the source-name and server-function tasks, so any checkout directory leaks into those hashes; file arguments resolve against the directory the harness started in), and `--record` / `--against` without a file use two default snapshots: `crates/solid_diff/snapshot.tsv` (committed: the in-repo inputs, 95,632 outcomes over 1,423 inputs, 11 MB, 2.1 MB gzipped) and `corpus/.cache/snapshot.tsv` (the fetched corpus, 263,735 outcomes, 43 MB; ignored, never committed: CI records it on `main` as an artifact). `S0` was recorded with `Legacy`. Gate: a second checkout of the same commit, with its own target directory, records a byte-identical `snapshot.tsv` and shows 0 moved against this one. A filtered `--against` (`--filter`, `--task`, `--inputs-from`) compares only the lines it recorded; a filtered `--record` needs an explicit file. |
+
 ## 1. Preconditions
 
 1. The cutover has shipped. The default has been the rebuild for at least one minor release, and
