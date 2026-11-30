@@ -3,7 +3,7 @@
 
 use oxc_span::{SPAN, Span};
 use solid_kernel::Diagnostic;
-use solid_plan::{Element, Hole, Inline, Insert, InsertKind, PlanNode, Unsupported};
+use solid_plan::{Element, Hole, Insert, InsertKind, PlanNode, Unsupported};
 use solid_semantic::static_value::StaticValue;
 
 use crate::html::*;
@@ -11,13 +11,6 @@ use crate::{
     Declaration, DeclarationInit, DomEmitter, EffectSlot, InsertCall, Label, Marker, NodeInsert,
     NodeLayout, Operation, Refusal, RootLayout, RootLowering, Shape, Walk, register,
 };
-
-/// The traversal's re-entry hook, for as long as `inline` is borrowed.
-pub(crate) fn reborrow<'s, L: solid_plan::Lower>(
-    inline: &'s mut (dyn Inline<L> + '_),
-) -> &'s mut (dyn Inline<L> + 's) {
-    inline
-}
 
 /// Where an element sits, for closing-tag omission.
 #[derive(Clone, Default)]
@@ -69,9 +62,6 @@ pub(crate) struct Lowering<'r, 'e, 'o, 'n, 't, 'p> {
     /// The module's names, imports, templates and delegated events, and the roots laid out so
     /// far.
     pub(crate) cx: &'r mut RootLowering<'e, 'o, 'n, 't, 'p>,
-    /// Universal output, for a root that holds other roots: the traversal, re-entered for one of
-    /// the root's expressions while the root is laid out (legacy lowers the roots in it first).
-    pub(crate) inline: Option<&'r mut dyn Inline<RootLowering<'e, 'o, 'n, 't, 'p>>>,
     pub(crate) declarations: Vec<Declaration>,
     pub(crate) operations: Vec<Operation<'p>>,
     /// The root's dynamic attribute bindings, for its one effect.
@@ -105,16 +95,12 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
         format!("{base}:{line}:{}", column + 1)
     }
 
-    pub(crate) fn new(
-        cx: &'r mut RootLowering<'e, 'o, 'n, 't, 'p>,
-        inline: Option<&'r mut dyn Inline<RootLowering<'e, 'o, 'n, 't, 'p>>>,
-    ) -> Self {
+    pub(crate) fn new(cx: &'r mut RootLowering<'e, 'o, 'n, 't, 'p>) -> Self {
         Self {
             universal: cx.emitter.is_universal(),
             emitter: cx.emitter,
             source: cx.source,
             cx,
-            inline,
             declarations: Vec::new(),
             operations: Vec::new(),
             effect_slots: Vec::new(),
@@ -152,8 +138,7 @@ impl<'r, 'e, 'o, 'n, 't, 'p> Lowering<'r, 'e, 'o, 'n, 't, 'p> {
 
     /// A lowering for another template root, sharing this one's module state.
     pub(crate) fn fresh(&mut self) -> Lowering<'_, 'e, 'o, 'n, 't, 'p> {
-        let inline = self.inline.as_mut().map(|inline| reborrow(&mut **inline));
-        Lowering::new(self.cx, inline)
+        Lowering::new(self.cx)
     }
 
     /// Lays out a node lowered in place: a template root, a universal root, a component call

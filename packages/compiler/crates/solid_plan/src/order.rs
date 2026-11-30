@@ -285,9 +285,6 @@ impl<L: Lower> Inline<L> for InlineWalk<'_, '_, '_, '_, '_, L> {
 pub struct EmitOrder {
     pub roots: Vec<RootKey>,
     pub captures: Vec<Capture>,
-    /// The roots of [`Plans::this_tags`] whose own tag's `this` was captured: those lowered
-    /// inline.
-    pub captured_tags: Vec<RootKey>,
 }
 
 /// One `const _self$ = this;` (Babel's `transformThis`): the roots that write it, and where it
@@ -354,7 +351,6 @@ pub fn traverse<L: Lower>(
         return Ok(EmitOrder {
             roots: plans.top_level.clone(),
             captures: Vec::new(),
-            captured_tags: Vec::new(),
         });
     }
     let mut state = State {
@@ -377,7 +373,6 @@ pub fn traverse<L: Lower>(
         captures: Vec::new(),
         class_method: false,
         inline: 0,
-        captured_tags: Vec::new(),
         error: None,
     };
     Walker {
@@ -408,7 +403,6 @@ pub fn traverse<L: Lower>(
                 placement: placement.expect("every capture is placed"),
             })
             .collect(),
-        captured_tags: state.captured_tags,
     })
 }
 
@@ -646,7 +640,6 @@ struct State<'p, L: Lower> {
     class_method: bool,
     /// How many inline walks ([`Inline`]) are under way.
     inline: u32,
-    captured_tags: Vec<RootKey>,
     error: Option<L::Error>,
 }
 
@@ -840,12 +833,7 @@ impl<'p, L: Lower> State<'p, L> {
             self.unsupported(span, "unplanned root");
             return None;
         }
-        // A nested root lowered inline captures its own `this` tag too.
-        let tag = self.inline > 0 && self.plans.this_tags.contains_key(&key);
-        if tag {
-            self.captured_tags.push(key);
-        }
-        if tag || self.plans.this_capturers.contains(&key) {
+        if self.plans.this_capturers.contains(&key) {
             // Its pre-pass replaces `this` before anything else is named: the pending capture,
             // or a new one.
             let index = match self.pending {
@@ -1738,11 +1726,6 @@ pub fn check_plan_order(plans: &Plans, order: &EmitOrder, mode: Mode) -> Result<
             seen.len(),
             plans.roots.len()
         ));
-    }
-    // Universal output captures a nested root's own `this` tag when it lays the root out inline,
-    // and that root's other captures join its parent's (batch 5's step C2 drops both).
-    if mode == Mode::Universal && !order.captured_tags.is_empty() {
-        return Ok(());
     }
     let normalize = |roots: &[RootKey], placement: CapturePlacement| {
         let mut roots: Vec<String> = roots.iter().map(|key| format!("{key:?}")).collect();

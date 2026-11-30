@@ -16,8 +16,6 @@ const KNOWN: &[(u64, &str)] = &[];
 /// The same for the comparison with legacy, which also differs on the intended output changes of
 /// `docs/simplification.md`. Goes with legacy.
 const KNOWN_LEGACY: &[(u64, &str)] = &[
-    // Step 5: the first compile error stops the walk.
-    (781, "5eed-781-first-error.tsx"),
     // Step 8: a hole claims no node inside its run as its marker.
     (340, "5eed-340-claimed-marker.tsx"),
     // Step 9: a nested one-part SSR template keeps its ref temp.

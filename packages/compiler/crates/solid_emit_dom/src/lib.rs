@@ -733,12 +733,6 @@ impl<'o> DomEmitter<'o> {
                 .this_sites
                 .iter()
                 .filter_map(|(&node, owner)| Some((node, (*names.get(owner)?).to_owned())))
-                .chain(
-                    order
-                        .captured_tags
-                        .iter()
-                        .map(|key| (plans.this_tags[key], names[key].to_owned())),
-                )
                 .collect();
             layout.captures = order.captures;
         }
@@ -779,14 +773,11 @@ impl Lower for RootLowering<'_, '_, '_, '_, '_> {
         key: RootKey,
         _placement: solid_plan::Placement,
         shape: bool,
-        inline: &mut dyn solid_plan::Inline<Self>,
+        _inline: &mut dyn solid_plan::Inline<Self>,
     ) -> Result<solid_plan::Shape, Refusal> {
         let plans = self.plans;
         let root = plans.root(key);
-        // Universal output lowers some of a root's nested roots while it lays the root out.
-        let inline = (self.emitter.is_universal() && !root.nested.is_empty())
-            .then(|| lower::reborrow(inline));
-        let laid_out = Lowering::new(self, inline).node(&root.node)?;
+        let laid_out = Lowering::new(self).node(&root.node)?;
         let shape = if shape {
             shape::node(&laid_out)
         } else {

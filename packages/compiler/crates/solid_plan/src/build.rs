@@ -2462,17 +2462,6 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
     fn visit_jsx_element(&mut self, element: &JSXElement<'a>) {
         if self.error.is_none() {
             let plan = self.root_plan(element);
-            // The universal transform captures a nested root's own `this` tag when it lowers the
-            // root inline, in the middle of its parent.
-            if self.options.universal
-                && !self.stack.is_empty()
-                && self.owns_this()
-                && let Some(this) = tag_this(&element.opening_element.name)
-            {
-                self.plans
-                    .this_tags
-                    .insert(RootKey::Jsx(element.node_id()), this);
-            }
             self.root(element.node_id(), element.span, plan);
             self.this_sites(RootKey::Jsx(element.node_id()), |sites| {
                 sites.visit_jsx_element(element);
@@ -2494,26 +2483,5 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
                 builder.children_expressions(&fragment.children);
             });
         }
-    }
-}
-
-/// The `this` a tag is or is a member of.
-pub(crate) fn tag_this(name: &JSXElementName<'_>) -> Option<NodeId> {
-    fn object(object: &JSXMemberExpressionObject<'_>) -> Option<NodeId> {
-        match object {
-            JSXMemberExpressionObject::ThisExpression(this) => Some(this.node_id()),
-            JSXMemberExpressionObject::MemberExpression(member) => object_of(member),
-            JSXMemberExpressionObject::IdentifierReference(_) => None,
-        }
-    }
-    fn object_of(member: &JSXMemberExpression<'_>) -> Option<NodeId> {
-        object(&member.object)
-    }
-    match name {
-        JSXElementName::ThisExpression(this) => Some(this.node_id()),
-        JSXElementName::MemberExpression(member) => object_of(member),
-        JSXElementName::Identifier(_)
-        | JSXElementName::IdentifierReference(_)
-        | JSXElementName::NamespacedName(_) => None,
     }
 }

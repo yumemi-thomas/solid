@@ -110,10 +110,6 @@ pub struct Plans {
     /// The roots whose pre-pass captures `this`: where the traversal allocates and places
     /// `_self$`.
     pub this_capturers: rustc_hash::FxHashSet<RootKey>,
-    /// Universal output: the `this` of a nested root's own tag, by the root. Legacy captures it
-    /// when it lowers the root inline, in the middle of its parent (inventory §1 item 4), and
-    /// keeps it otherwise; the traversal decides.
-    pub this_tags: FxHashMap<RootKey, NodeId>,
     /// A class property arrow's expression body (not an element) holds JSX, which the DOM
     /// transform lowers after the class statement, out of document order.
     pub deferred_class_arrows: bool,
@@ -732,9 +728,8 @@ pub enum Callee {
         property: String,
         span: Span,
     },
-    /// `this`, in the root's own tag (anywhere else it is captured), unless the traversal
-    /// captured it ([`Plans::this_tags`]).
-    This { node: NodeId, span: Span },
+    /// `this`, in the root's own tag (anywhere else it is captured).
+    This { span: Span },
     /// A captured `this` (the `ThisExpression` node, in [`Plans::this_sites`]): `_self$`.
     CapturedThis { node: NodeId, span: Span },
 }

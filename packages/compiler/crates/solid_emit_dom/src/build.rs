@@ -293,6 +293,13 @@ impl<'a, 'n> Sources<'a, 'n> {
         (Vec::new(), expression)
     }
 
+    /// Whether `value` is a root lowered to an arrow called in place.
+    pub(crate) fn lowered_call(&self, value: ExprRef) -> bool {
+        self.roots
+            .get(&solid_plan::RootKey::Jsx(value.0))
+            .is_some_and(crate::universal::lowered_call)
+    }
+
     /// The expression a generated function returns: a root returned this way is lowered with
     /// its setup in the function's body (`shape.rs` reports the same).
     pub(crate) fn take_returned(&mut self, value: ExprRef) -> (Vec<Statement<'a>>, Expression<'a>) {
@@ -569,7 +576,7 @@ fn build_template<'a>(
                 );
                 Statement::new_expression_statement(span, assignment, ast)
             }
-            Operation::Insert(insert) => insert_statement(ast, insert, memo, "", sources),
+            Operation::Insert(insert) => insert_statement(ast, insert, false, memo, "", sources),
             Operation::InsertNode(insert) => node_insert_statement(ast, insert, memo, "", sources),
             Operation::Write(write) => {
                 let value = attr_value(ast, write.span, &write.value, sources);
@@ -739,16 +746,23 @@ pub(crate) fn node_insert_statement<'a>(
 }
 
 /// `_$insert(parent, value, marker)` for a hole (`suffix` as [`node_insert_statement`] takes
-/// it).
+/// it); `lowered`: a thunk hole's value is a root lowered to an arrow called in place, handed on
+/// as that arrow ([`Shape::LoweredCallee`]).
 pub(crate) fn insert_statement<'a>(
     ast: &AstBuilder<'a>,
     insert: &InsertCall,
+    lowered: bool,
     memo: Option<&str>,
     suffix: &str,
     sources: &mut Sources<'a, '_>,
 ) -> Statement<'a> {
     let span = insert.span;
-    let value = match (insert.value, &insert.shape) {
+    let shape = if lowered {
+        &Shape::LoweredCallee
+    } else {
+        &insert.shape
+    };
+    let value = match (insert.value, shape) {
         (HoleValue::Source(value), Shape::Thunk) => {
             let (setup, value) = sources.take_returned(value);
             thunk_with(ast, insert.value_span, setup, value)
@@ -756,7 +770,7 @@ pub(crate) fn insert_statement<'a>(
         (
             HoleValue::Source(value),
             Shape::Raw | Shape::Callee | Shape::LoweredCallee | Shape::Condition { .. },
-        ) => hole_value(ast, insert, sources.take(value), memo),
+        ) => hole_value(ast, insert, shape, sources.take(value), memo),
         (HoleValue::Show(ternary), Shape::Thunk) => thunk(
             ast,
             insert.value_span,
@@ -767,7 +781,7 @@ pub(crate) fn insert_statement<'a>(
             Shape::Raw | Shape::Callee | Shape::LoweredCallee | Shape::Condition { .. },
         ) => {
             let value = show_ternary(ast, ternary, memo, sources);
-            hole_value(ast, insert, value, memo)
+            hole_value(ast, insert, shape, value, memo)
         }
     };
     let value = match insert.scope {
@@ -824,11 +838,12 @@ fn string_property<'a>(
 fn hole_value<'a>(
     ast: &AstBuilder<'a>,
     insert: &InsertCall,
+    shape: &Shape,
     value: Expression<'a>,
     memo: Option<&str>,
 ) -> Expression<'a> {
     let span = insert.value_span;
-    match &insert.shape {
+    match shape {
         Shape::Raw => value,
         Shape::Thunk => unreachable!("taken as returned"),
         Shape::Callee | Shape::LoweredCallee => {

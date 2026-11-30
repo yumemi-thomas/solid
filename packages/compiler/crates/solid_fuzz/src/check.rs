@@ -6,8 +6,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use solid_diff::{
-    Compiler, Coverage, Difference, Input, InputKind, Legacy, Rebuilt, Task, all_tasks, compare,
-    rebuild_coverage,
+    Canonicalized, Compiler, Coverage, Difference, Input, InputKind, Legacy, Rebuilt, Task,
+    all_tasks, compare, rebuild_coverage,
 };
 
 use crate::generate::{self, Rng};
@@ -136,8 +136,16 @@ fn check_counted(
         // Shapes the rebuild compiles differently from legacy on purpose, too common for
         // `KNOWN`; the property check still covers them.
         Check::Legacy if intended_shape(input) => Vec::new(),
+        // Up to numbering: the rebuild lays roots out in source order (batch 5).
         Check::Legacy => unintended(
-            compare(&Legacy, &Rebuilt, std::slice::from_ref(input), tasks, 1).differences,
+            compare(
+                &Canonicalized(&Legacy),
+                &Canonicalized(&Rebuilt),
+                std::slice::from_ref(input),
+                tasks,
+                1,
+            )
+            .differences,
         ),
     }))
     .map_err(|payload| {

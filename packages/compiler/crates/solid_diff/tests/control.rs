@@ -56,7 +56,6 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             "dom-error-last-declarator.tsx",
             "dom-error-wrapped-declarator.tsx",
             "dynamic-error-declarators.tsx",
-            "dynamic-error-inline-then-own.tsx",
         ]
         .contains(&input.filename.as_str());
     // Step 6: a fragment class arrow's `this` capture goes in the arrow (legacy never declared
@@ -93,6 +92,12 @@ fn intended_change(task: &Task, input: &Input) -> bool {
                 "universal-this.tsx",
             ]
             .contains(&input.filename.as_str()));
+    // Batch 5, C2: universal output keeps a nested root's own `this` tag as the DOM does, and
+    // the root's other captures do not join its parent's (legacy captured both with the parent's
+    // `_self$` when it lowered the root inline, in the middle of its parent).
+    let universal_this_tag = (task.name.starts_with("jsx/universal")
+        || task.name.starts_with("jsx/dynamic"))
+        && ["universal-this-tags.tsx", "universal-this.tsx"].contains(&input.filename.as_str());
     // Step 7: a bare `this` as a ref or handler is the captured value, a callable ref (legacy
     // read its `_self$` as an assignable binding, and assigned the `const`).
     let this_ref =
@@ -256,6 +261,7 @@ fn intended_change(task: &Task, input: &Input) -> bool {
         || fragment_arrow
         || ssr_temps
         || this_ref
+        || universal_this_tag
         || claimed_marker
         || nested_ref
         || generated_globals
@@ -271,8 +277,9 @@ fn fragment_array_spans(task: &Task) -> bool {
     task.name == "jsx/dom/source-map" || task.name == "vite/client-dev"
 }
 
-/// The rebuild's outcome is legacy's, except where [`intended_change`] says it moved, and except
-/// for the maps of [`fragment_array_spans`].
+/// The rebuild's outcome is legacy's up to numbering (`solid_diff::canonical`: batch 5 lays
+/// roots out in source order, legacy in its walks' order), except where [`intended_change`] says
+/// it moved, and except for the maps of [`fragment_array_spans`].
 fn assert_agrees(task: &Task, input: &Input) {
     if intended_change(task, input) {
         return;
@@ -283,7 +290,15 @@ fn assert_agrees(task: &Task, input: &Input) {
         rebuilt.map = None;
         legacy.map = None;
     }
-    assert_eq!(rebuilt, legacy, "{} on {:?}", task.name, input.path);
+    if rebuilt != legacy {
+        assert_eq!(
+            solid_diff::canonical(&rebuilt, &input.filename),
+            solid_diff::canonical(&legacy, &input.filename),
+            "{} on {:?}",
+            task.name,
+            input.path
+        );
+    }
 }
 
 fn differences(mutant: Mutant) -> Vec<(String, &'static str)> {
