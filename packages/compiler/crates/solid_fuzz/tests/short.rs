@@ -17,9 +17,7 @@ const KNOWN: &[(u64, &str)] = &[];
 /// `docs/simplification.md`. Goes with legacy.
 const KNOWN_LEGACY: &[(u64, &str)] = &[
     // Step 5: the first compile error stops the walk (batch 5: the first in source order).
-    (433, "5eed-433-first-error.tsx"),
     (852, "5eed-852-first-error.tsx"),
-    (1499, "5eed-1499-first-error.tsx"),
     // Step 8: a hole claims no node inside its run as its marker.
     (340, "5eed-340-claimed-marker.tsx"),
     // Step 9: a nested one-part SSR template keeps its ref temp.
@@ -30,17 +28,15 @@ const KNOWN_LEGACY: &[(u64, &str)] = &[
     (1392, "5eed-1392-nested-ref.tsx"),
     // Step 16: an SSR statement root's temps are declared before its statement.
     (706, "5eed-706-ssr-temps.tsx"),
-    (1451, "5eed-1451-ssr-temps.tsx"),
-    // Batch 3, step 2: the printer keeps the parentheses of a comparison operand.
-    (1695, "5eed-1695-parenthesized.tsx"),
     // Batch 3, step 3: a value folded through a binding is template text.
     (1184, "5eed-1184-folded-text.tsx"),
     (1320, "5eed-1320-folded-text.tsx"),
     (1372, "5eed-1372-folded-text.tsx"),
     (1626, "5eed-1626-folded-text.tsx"),
     (1704, "5eed-1704-folded-text.tsx"),
-    // Batch 6, step 2c: a marked `<Show>` keeps the component.
-    (1455, "5eed-1455-marked-show.tsx"),
+    // Batch 5: a fragment in a condition branch's object is a value of its own.
+    (863, "5eed-863-branch-fragment.tsx"),
+    (1309, "5eed-1309-branch-fragment.tsx"),
 ];
 
 #[test]

@@ -1347,8 +1347,10 @@ impl Builder<'_, '_> {
                 self.lowered_fragment_dynamic(fragment, dynamic.marked)
             }
             // Elsewhere the tagless answer skips the JSX: an element inside lowers to a call, a
-            // fragment to its value, read with no marker (one only passes values on: a
-            // condition, a logical expression, an array, a sequence; anywhere else is refused).
+            // fragment to its value, read with no marker. A fragment where values are only passed
+            // on (a condition, a logical expression, an array, a sequence) is as reactive as its
+            // value; anywhere else (an object, a call's argument) it is a value of its own, as
+            // reactive as an element's call, as in a test.
             _ if contains_fragment(branch) => {
                 if dynamic.marked {
                     return Ok(false);
@@ -1357,10 +1359,7 @@ impl Builder<'_, '_> {
                     return Ok(true);
                 }
                 let Some(fragments) = fragments(branch) else {
-                    return Err(Unsupported::new(
-                        branch.span(),
-                        "fragment inside a condition branch",
-                    ));
+                    return Ok(true);
                 };
                 for fragment in fragments {
                     if self.nested_fragment_dynamic(fragment)? {

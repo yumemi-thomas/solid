@@ -275,9 +275,20 @@ fn intended_change(task: &Task, input: &Input) -> bool {
     // (legacy lowered its property values with the deferred walk, out of source order, and read
     // a `_self$` declared elsewhere or not at all).
     let class_inside_root = input.filename == "dom-class-inside-root.tsx";
+    // A fragment in a condition branch that does more than pass its value on is a value of its
+    // own, so the universal test is memoized, as in DOM output and Babel's (legacy's universal
+    // walk read the fragment's lowered value as static).
+    let branch_fragment_value = (task.name.starts_with("jsx/universal")
+        || task.name.starts_with("jsx/dynamic"))
+        && [
+            "universal-conditions-deep-object.tsx",
+            "universal-condition-branch-fragment-value.tsx",
+        ]
+        .contains(&input.filename.as_str());
     tsrx_spans
         || tsrx_shadowing
         || class_inside_root
+        || branch_fragment_value
         || ref_optional
         || show_kept
         || children_object
@@ -1235,14 +1246,12 @@ fn rebuilt_universal_transform_probes() {
         "universal-declarators.tsx",
         "universal-conditions-deep.tsx",
         "universal-conditions-deep-cases.tsx",
+        // A fragment deeper inside a condition branch under an object: a value of its own.
+        "universal-conditions-deep-object.tsx",
+        "universal-condition-branch-fragment-value.tsx",
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
-    // A fragment deeper inside a condition branch under an object: its value is not described.
-    assert_eq!(
-        coverage("universal-conditions-deep-object.tsx"),
-        Coverage::Fallback("fragment inside a condition branch")
-    );
 }
 
 /// Error parity: over the probes, the rebuild raises every kind of error it implements itself,
