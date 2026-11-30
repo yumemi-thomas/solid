@@ -27,6 +27,7 @@ const KNOWN_LEGACY: &[(u64, &str)] = &[
     (1338, "5eed-1338-nested-ref.tsx"),
     (1392, "5eed-1392-nested-ref.tsx"),
     // Step 16: an SSR statement root's temps are declared before its statement.
+    (459, "5eed-459-ssr-temps.tsx"),
     (706, "5eed-706-ssr-temps.tsx"),
     // Batch 3, step 3: a value folded through a binding is template text.
     (1184, "5eed-1184-folded-text.tsx"),
@@ -34,9 +35,8 @@ const KNOWN_LEGACY: &[(u64, &str)] = &[
     (1372, "5eed-1372-folded-text.tsx"),
     (1626, "5eed-1626-folded-text.tsx"),
     (1704, "5eed-1704-folded-text.tsx"),
-    // Batch 5: a fragment in a condition branch's object is a value of its own.
-    (863, "5eed-863-branch-fragment.tsx"),
-    (1309, "5eed-1309-branch-fragment.tsx"),
+    // Batch 5, C5a: JSX in a declaration pattern compiles.
+    (1115, "5eed-1115-pattern-jsx.tsx"),
 ];
 
 #[test]

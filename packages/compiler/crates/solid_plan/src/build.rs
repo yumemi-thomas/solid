@@ -153,18 +153,6 @@ impl Builder<'_, '_> {
         if !any_jsx {
             return;
         }
-        // The transform walks only the initializers; JSX in a pattern waits for the deferred
-        // walk, out of source order.
-        if declaration
-            .declarations
-            .iter()
-            .any(|declarator| contains_jsx(|find| find.visit_binding_pattern(&declarator.id)))
-        {
-            return self.fail(Unsupported::new(
-                declaration.span,
-                "JSX in a declaration pattern",
-            ));
-        }
         for (index, declarator) in declaration.declarations.iter().enumerate() {
             let node = match &declarator.init {
                 Some(Expression::JSXElement(element)) => element.node_id(),
@@ -2394,41 +2382,20 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
     }
 
     fn visit_property_definition(&mut self, property: &PropertyDefinition<'a>) {
-        // The transform lowers a class property's value on its own, and reaches JSX in its key
-        // or decorators only after the class statement, out of source order.
-        let elsewhere = contains_jsx(|find| {
-            find.visit_property_key(&property.key);
-            for decorator in &property.decorators {
-                find.visit_decorator(decorator);
-            }
-        });
-        if elsewhere {
-            self.fail(Unsupported::new(
-                property.span,
-                "JSX in a class property key",
-            ));
-            return;
-        }
-        let Some(value) = &property.value else {
-            return;
-        };
-        let site = match value {
-            Expression::JSXElement(element) => Some((element.node_id(), false)),
-            Expression::JSXFragment(fragment) => Some((fragment.node_id(), false)),
-            Expression::ArrowFunctionExpression(arrow) if !arrow.is_expression() => None,
-            Expression::ArrowFunctionExpression(arrow) => match arrow.get_expression() {
-                Some(Expression::JSXElement(element)) => Some((element.node_id(), true)),
+        // A root in a decorator or a computed key is an expression root like any other, laid
+        // out in source order before the value's.
+        let site = match property.value.as_ref() {
+            None => None,
+            Some(value) => match value {
+                Expression::JSXElement(element) => Some((element.node_id(), false)),
+                Expression::JSXFragment(fragment) => Some((fragment.node_id(), false)),
+                Expression::ArrowFunctionExpression(arrow) if !arrow.is_expression() => None,
+                Expression::ArrowFunctionExpression(arrow) => match arrow.get_expression() {
+                    Some(Expression::JSXElement(element)) => Some((element.node_id(), true)),
+                    _ => None,
+                },
                 _ => None,
-            }
-            .inspect(|_| {
-                if contains_jsx(|find| find.visit_formal_parameters(&arrow.params)) {
-                    self.fail(Unsupported::new(
-                        arrow.span,
-                        "JSX in a class property arrow",
-                    ));
-                }
-            }),
-            _ => None,
+            },
         };
         if let Some((node, arrow)) = site {
             let property = property.node_id();
@@ -2441,7 +2408,7 @@ impl<'a> Visit<'a> for Builder<'_, '_> {
                 },
             );
         }
-        self.visit_expression(value);
+        oxc_ast_visit::walk::walk_property_definition(self, property);
     }
 
     fn visit_function(&mut self, function: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {

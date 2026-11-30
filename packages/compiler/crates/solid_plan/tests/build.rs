@@ -38,10 +38,6 @@ fn plans_with(source: &str, lower_show: Option<&str>) -> Result<Plans, Unsupport
     build(&module, &facts, &options)
 }
 
-fn reason(source: &str) -> &'static str {
-    plans(source).unwrap_err().reason
-}
-
 /// The tags of the roots in the order they are laid out: `Plans::order`.
 fn laid_out_tags(source: &str) -> Vec<String> {
     let plans = plans(source).unwrap();
@@ -129,11 +125,10 @@ fn values_fold_into_the_plan() {
 }
 
 #[test]
-fn anything_dynamic_is_unsupported() {
-    assert_eq!(
-        reason("const { a = <b /> } = x, c = <p />;"),
-        "JSX in a declaration pattern"
-    );
+fn jsx_anywhere_plans() {
+    // Batch 5, C5a-d: with roots laid out in source order, JSX in a declaration pattern, a class
+    // property's key or arrow parameters, and a class inside a root are roots like any other.
+    plans("const { a = <b /> } = x, c = <p />;").expect("a declaration pattern holding JSX plans");
     plans("const a = <p ref={r[<b />]} />;").expect("a ref holding JSX plans");
     plans("const a = <p>{new (class { x = <b />; })().x}</p>;")
         .expect("a class inside a root plans");
@@ -159,13 +154,47 @@ fn anything_dynamic_is_unsupported() {
     }
     // A JSX attribute value is the expression container it means.
     plans("const a = <p {...x} title=<b /> />;").expect("planned");
+    plans("class K { x = (a = <p />) => <b />; }").expect("a class arrow's parameters plan");
+    plans("class K { [(<p />).x] = 1; @d(<i />) y = 2; }").expect("a class key and decorator plan");
+}
+
+/// A function's parameters do not see its body: a root there never joins a capture at the top
+/// of that body. In a function's own parameters it captures around its value; in an arrow's it
+/// belongs to the frame outside the arrow.
+#[test]
+fn a_root_in_parameters_captures_where_they_see_it() {
+    use solid_plan::CaptureSite;
+    let sites = |source: &str| -> Vec<(usize, &'static str)> {
+        plans(source)
+            .unwrap()
+            .captures
+            .iter()
+            .map(|capture| {
+                let site = match capture.site {
+                    CaptureSite::FunctionTop(_) => "function top",
+                    CaptureSite::BeforeStatement(_) => "before statement",
+                    CaptureSite::Wrap(_) => "wrap",
+                    CaptureSite::ClassArrowBody { .. } => "class arrow body",
+                };
+                (capture.roots.len(), site)
+            })
+            .collect()
+    };
     assert_eq!(
-        reason("class K { x = (a = <p />) => <b />; }"),
-        "JSX in a class property arrow"
+        sites("function f(a = <b>{this.x}</b>) { return <p>{this.y}</p>; }"),
+        [(1, "wrap"), (1, "function top")]
     );
     assert_eq!(
-        reason("class K { [(<p />).x] = 1; }"),
-        "JSX in a class property key"
+        sites("class K { m(a = <b>{this.x}</b>) { return a; } }"),
+        [(1, "wrap")]
+    );
+    assert_eq!(
+        sites("function f() { const g = (a = <b>{this.x}</b>) => <p>{this.y}</p>; return g; }"),
+        [(2, "function top")]
+    );
+    assert_eq!(
+        sites("class K { r = (a = <b>{this.x}</b>) => <p>{this.y}</p>; }"),
+        [(1, "wrap"), (1, "class arrow body")]
     );
 }
 

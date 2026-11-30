@@ -285,9 +285,31 @@ fn intended_change(task: &Task, input: &Input) -> bool {
             "universal-condition-branch-fragment-value.tsx",
         ]
         .contains(&input.filename.as_str());
+    // A root in a function's parameters captures `this` where the parameters see it: around
+    // its value in a function's own parameters, outside an arrow's (legacy, like Babel, wrote
+    // the capture at the top of the body, which the parameters do not see).
+    let this_parameters = [
+        "dom-this-parameter-default.tsx",
+        "dom-class-arrow-param-jsx.tsx",
+    ]
+    .contains(&input.filename.as_str());
+    // Batch 5, C5a-b: JSX in a declaration pattern, a class property key or decorator compiles.
+    // SSR declares a pattern default's temps where the module reads them (legacy declared the
+    // next declarator's in the default's arrow); in dynamic output legacy also named the
+    // renderer's `createElement` import `_$createElement2`.
+    let c5_positions = ((task.name.starts_with("jsx/ssr") || task.name == "vite/ssr")
+        && input.filename == "dom-declaration-pattern-jsx.tsx")
+        || (task.name.starts_with("jsx/dynamic")
+            && [
+                "dom-declaration-pattern-jsx.tsx",
+                "dom-class-property-key-jsx.tsx",
+            ]
+            .contains(&input.filename.as_str()));
     tsrx_spans
         || tsrx_shadowing
         || class_inside_root
+        || this_parameters
+        || c5_positions
         || branch_fragment_value
         || ref_optional
         || show_kept
@@ -834,8 +856,16 @@ fn rebuilt_transform_falls_back_per_module() {
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
-    // C5d: a class inside a root compiles.
-    for probe in ["dom-nested-class.tsx", "dom-class-inside-root.tsx"] {
+    // C5a-d: JSX in a declaration pattern, a class property key, decorator or arrow parameters,
+    // and a class inside a root compile.
+    for probe in [
+        "dom-nested-class.tsx",
+        "dom-class-inside-root.tsx",
+        "dom-declaration-pattern-jsx.tsx",
+        "dom-class-property-key-jsx.tsx",
+        "dom-class-arrow-param-jsx.tsx",
+        "dom-this-parameter-default.tsx",
+    ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
     // Batch 5: with roots laid out in source order, a function in a computed method key is a
@@ -848,89 +878,6 @@ fn rebuilt_transform_falls_back_per_module() {
     ] {
         assert_eq!(coverage(probe), Coverage::Templates, "{probe}");
     }
-}
-
-/// The syntactic precheck only refuses what the plan builder refuses: on every input it rejects,
-/// building the plans after a full analysis is unsupported too, with the DOM's facts and with
-/// SSR's, and for universal output.
-#[test]
-fn precheck_refuses_only_what_the_builder_refuses() {
-    use solid_semantic::{CollectAt, Needs, Options};
-    let inputs = solid_diff::inputs::discover();
-    let built_ins = solid_compile::default_built_ins();
-    let options = solid_plan::PlanOptions {
-        wrap_conditionals: true,
-        built_ins: &built_ins,
-        lower_show: Some("@solidjs/web"),
-        universal: false,
-        memo_wrapper: true,
-        dom_elements: None,
-    };
-    // No real input reaches a precheck refusal any more: these handwritten ones do.
-    let handwritten: Vec<(std::path::PathBuf, String)> = [
-        "class K { [(<p />).x] = 1; }",
-        "export const a = <div>{new (class { [(<i />).k] = 1; })()}</div>;",
-    ]
-    .iter()
-    .enumerate()
-    .map(|(index, source)| {
-        (
-            format!("handwritten-{index}.tsx").into(),
-            (*source).to_owned(),
-        )
-    })
-    .collect();
-    let sources = inputs
-        .iter()
-        .filter(|input| input.kind == InputKind::Jsx)
-        .map(|input| (input.path.clone(), input.source.clone()))
-        .chain(handwritten);
-    let mut refused = 0;
-    for (path, source) in sources {
-        let filename = path.file_name().unwrap().to_string_lossy().into_owned();
-        let allocator = oxc_allocator::Allocator::default();
-        let document = solid_kernel::Document::new(&source, &filename);
-        let Ok(mut module) = solid_syntax::parse(&allocator, &document) else {
-            continue;
-        };
-        solid_syntax::normalize_jsx_attribute_values(&allocator, &mut module.program);
-        // A compile error (`Rejected::Error`) is not a refusal.
-        if !matches!(
-            solid_plan::precheck(&module, &options),
-            Err(solid_plan::Rejected::Unsupported(_))
-        ) {
-            continue;
-        }
-        refused += 1;
-        let built_ins = solid_compile::DEFAULT_BUILT_INS;
-        // The DOM's static-value timing and SSR's, and the universal plan (the DOM's timing).
-        for (collect_at, universal) in [
-            (CollectAt::StatementEnd, false),
-            (CollectAt::StatementStart, false),
-            (CollectAt::StatementEnd, true),
-        ] {
-            let options = solid_plan::PlanOptions {
-                universal,
-                ..options.clone()
-            };
-            let facts = solid_semantic::analyze(
-                &module,
-                Needs::JSX | Needs::STATIC_VALUES | Needs::BUILTIN_SHADOWING | Needs::SHOW,
-                &Options {
-                    built_ins: &built_ins,
-                    lower_show: Some("@solidjs/web"),
-                    collect_at,
-                    ..Options::default()
-                },
-            );
-            assert!(
-                solid_plan::build(&module, &facts, &options).is_err(),
-                "precheck refused {path:?}, the builder did not ({collect_at:?}, universal {universal})",
-            );
-        }
-    }
-    eprintln!("precheck refused {refused}");
-    assert!(refused >= 2, "only {refused} refused");
 }
 
 /// Nested roots are exercised: the rebuild compiles real inputs whose roots hold roots in their

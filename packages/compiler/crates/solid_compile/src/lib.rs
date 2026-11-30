@@ -581,13 +581,8 @@ pub fn transform_module<'a>(
     };
     // `a=<b />` means `a={<b />}`.
     solid_syntax::normalize_jsx_attribute_values(allocator, &mut module.program);
-    // Refuse before analysis what the plan would refuse on syntax alone, and fail on what is
-    // not JavaScript.
-    match solid_plan::precheck(&module, &plan_options) {
-        Ok(_) => {}
-        Err(solid_plan::Rejected::Unsupported(unsupported)) => return refused(unsupported),
-        Err(solid_plan::Rejected::Error(error)) => return Err(error),
-    }
+    // Fail before analysis on what is not JavaScript.
+    solid_plan::precheck(&module, &plan_options)?;
     let jsx = Jsx {
         generate: match &options.generate {
             Generate::Dom(dom) => Generate::Dom(DomOptions { ..*dom }),

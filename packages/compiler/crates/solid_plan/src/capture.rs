@@ -7,6 +7,11 @@
 //! function), after the statement of a class method it was made in (before that statement), at
 //! once around a root with no function around it, and at once in the body of the class
 //! property arrow whose expression body is the root.
+//!
+//! A function's parameters do not see its body, so a root in them never joins a capture at the
+//! top of that body. In an arrow's parameters `this` is the `this` around the arrow: the root
+//! belongs to the frame outside. In a function's own parameters `this` is the function's, which
+//! nothing outside reaches: the root captures around its value.
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{Visit, walk};
@@ -60,6 +65,8 @@ pub(crate) fn captures(program: &Program<'_>, plans: &Plans) -> Vec<CapturePlan>
 enum Frame {
     ClassMethod,
     Function,
+    /// A non-arrow function's parameters.
+    Parameters,
 }
 
 struct Walk<'p> {
@@ -112,7 +119,9 @@ impl Walk<'_> {
             (RootSite::ArrowClassField { .. }, Some(arrow)) if root.parent.is_none() => {
                 self.place(CaptureSite::ClassArrowBody { arrow, root: key });
             }
-            _ if self.frames.is_empty() => self.place(CaptureSite::Wrap(key)),
+            _ if matches!(self.frames.last(), None | Some(Frame::Parameters)) => {
+                self.place(CaptureSite::Wrap(key));
+            }
             _ => {}
         }
     }
@@ -128,14 +137,19 @@ impl<'a> Visit<'a> for Walk<'_> {
         }
     }
 
-    fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
+    fn visit_function(&mut self, function: &Function<'a>, _: ScopeFlags) {
         let frame = if std::mem::take(&mut self.class_method) {
             Frame::ClassMethod
         } else {
             Frame::Function
         };
+        self.frames.push(Frame::Parameters);
+        self.visit_formal_parameters(&function.params);
+        self.frames.pop();
         self.function(frame, function.node_id(), false, |walk| {
-            walk::walk_function(walk, function, flags);
+            if let Some(body) = &function.body {
+                walk.visit_function_body(body);
+            }
         });
     }
 
@@ -149,9 +163,10 @@ impl<'a> Visit<'a> for Walk<'_> {
 
     fn visit_arrow_function_expression(&mut self, arrow: &ArrowFunctionExpression<'a>) {
         let class_arrow = self.class_arrow.take();
+        self.visit_formal_parameters(&arrow.params);
         self.function(Frame::Function, arrow.node_id(), true, |walk| {
             walk.class_arrow = class_arrow;
-            walk::walk_arrow_function_expression(walk, arrow);
+            walk.visit_arrow_function_body(&arrow.body);
             walk.class_arrow = None;
         });
     }

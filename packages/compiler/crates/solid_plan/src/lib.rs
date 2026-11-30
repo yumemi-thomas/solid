@@ -32,8 +32,7 @@ pub use component::{guarded_ref_member, is_component_tag};
 pub use coverage::Coverage;
 pub use layout::{Capture, CapturePlacement, Dropped, LayOut, lay_out};
 pub use precheck::{
-    MODULE_DECLARATION_POSITION, Prechecked, REF_OPTIONAL_TARGET, Rejected, member_tag_error,
-    precheck,
+    MODULE_DECLARATION_POSITION, Prechecked, REF_OPTIONAL_TARGET, member_tag_error, precheck,
 };
 
 /// Options that change what a root means (not how a mode prints it).
