@@ -69,7 +69,11 @@ pub fn build(
     builder.visit_program(&module.program);
     match builder.error {
         Some(error) => Err(error),
-        None => Ok(builder.plans),
+        None => {
+            let mut plans = builder.plans;
+            plans.captures = crate::capture::captures(&module.program, &plans);
+            Ok(plans)
+        }
     }
 }
 
@@ -230,6 +234,7 @@ impl Builder<'_, '_> {
                         .push(key),
                     None => self.plans.top_level.push(key),
                 }
+                self.plans.order.push(key);
                 self.plans.roots.insert(
                     key,
                     Root {

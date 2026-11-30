@@ -1716,3 +1716,70 @@ impl<'a, L: Lower> Visit<'a> for HeldBy<'_, '_, L> {
         walk::walk_jsx_fragment(self, fragment);
     }
 }
+
+/// Batch 5's check of the plan's own order and captures against the traversal's: `Plans::order`
+/// holds every root once, each after the root holding it, and `Plans::captures` group and place
+/// the same roots as the traversal (names aside). `Err` describes the first difference.
+pub fn check_plan_order(plans: &Plans, order: &EmitOrder, mode: Mode) -> Result<(), String> {
+    let mut seen = FxHashSet::default();
+    for &key in &plans.order {
+        if let Some(parent) = plans.root(key).parent
+            && !seen.contains(&parent)
+        {
+            return Err(format!("{key:?} comes before its parent {parent:?}"));
+        }
+        if !seen.insert(key) {
+            return Err(format!("{key:?} twice"));
+        }
+    }
+    if seen.len() != plans.roots.len() {
+        return Err(format!(
+            "{} roots in order, {} planned",
+            seen.len(),
+            plans.roots.len()
+        ));
+    }
+    // Universal output captures a nested root's own `this` tag when it lays the root out inline,
+    // and that root's other captures join its parent's (batch 5's step C2 drops both).
+    if mode == Mode::Universal && !order.captured_tags.is_empty() {
+        return Ok(());
+    }
+    let normalize = |roots: &[RootKey], placement: CapturePlacement| {
+        let mut roots: Vec<String> = roots.iter().map(|key| format!("{key:?}")).collect();
+        roots.sort();
+        (format!("{placement:?}"), roots)
+    };
+    let mut planned: Vec<_> = plans
+        .captures
+        .iter()
+        .map(|capture| {
+            let placement = match capture.site {
+                crate::CaptureSite::FunctionTop(node) => CapturePlacement::FunctionTop(node),
+                crate::CaptureSite::BeforeStatement(node) => {
+                    CapturePlacement::BeforeStatement(node)
+                }
+                crate::CaptureSite::Wrap(root) => CapturePlacement::Wrap(root),
+                crate::CaptureSite::ClassArrowBody { root, .. } if mode == Mode::Dom => {
+                    CapturePlacement::ArrowField(root)
+                }
+                crate::CaptureSite::ClassArrowBody { arrow, .. } => {
+                    CapturePlacement::FunctionTop(arrow)
+                }
+            };
+            normalize(&capture.roots, placement)
+        })
+        .collect();
+    let mut traversed: Vec<_> = order
+        .captures
+        .iter()
+        .map(|capture| normalize(&capture.roots, capture.placement))
+        .collect();
+    planned.sort();
+    traversed.sort();
+    if planned != traversed {
+        return Err(format!(
+            "captures differ: plan {planned:?}, traversal {traversed:?}"
+        ));
+    }
+    Ok(())
+}

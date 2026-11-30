@@ -713,6 +713,10 @@ impl<'o> DomEmitter<'o> {
             solid_plan::Mode::Dom
         };
         let order = solid_plan::traverse(program, plans, extents, &mut lowering, mode)?;
+        // Batch 5 (C1): the plan's order and captures agree with the traversal's.
+        if let Err(difference) = solid_plan::check_plan_order(plans, &order, mode) {
+            panic!("the plan's order or captures differ from the traversal's: {difference}");
+        }
         let mut layout = lowering.layout;
         if !order.captures.is_empty() {
             let names: FxHashMap<RootKey, &str> = order

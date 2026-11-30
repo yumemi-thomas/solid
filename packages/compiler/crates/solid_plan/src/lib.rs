@@ -16,6 +16,7 @@ use rustc_hash::FxHashMap;
 pub use solid_semantic::StaticValue;
 
 mod build;
+mod capture;
 mod component;
 pub mod confident;
 mod coverage;
@@ -26,11 +27,12 @@ pub mod show;
 pub mod text;
 
 pub use build::build;
+pub use capture::{CapturePlan, CaptureSite};
 pub use component::{guarded_ref_member, is_component_tag};
 pub use coverage::Coverage;
 pub use order::{
     Body, Capture, CapturePlacement, EmitOrder, Inline, Lower, Mode, Out, Placement, Shape, Step,
-    Stmt, Stop, traverse,
+    Stmt, Stop, check_plan_order, traverse,
 };
 pub use precheck::{
     MODULE_DECLARATION_POSITION, Prechecked, REF_OPTIONAL_TARGET, Rejected, member_tag_error,
@@ -89,6 +91,13 @@ impl Unsupported {
 #[derive(Debug, Default)]
 pub struct Plans {
     pub roots: FxHashMap<RootKey, Root>,
+    /// Every root, in the order the plan made it: source pre-order (a root before the roots in
+    /// its expressions, a lowered `<Show>`'s consequent after the roots in the `<Show>`'s
+    /// attributes). Roots are laid out, and their names allocated, in this order.
+    pub order: Vec<RootKey>,
+    /// Each `const _self$ = this;`: the roots that write it and where it goes, in the order the
+    /// captures are made.
+    pub captures: Vec<CapturePlan>,
     /// The coverage pragmas legacy moves onto `children` getters (`coverage`).
     pub coverage: Coverage,
     /// The roots not nested in another root's expressions, in source order.
