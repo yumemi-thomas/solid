@@ -5,9 +5,12 @@
 //! analysis.
 //!
 //! It only ever refuses what the builder refuses too (the builder checks everything again), so
-//! a refusal changes no outcome, only how fast it comes. The one error it raises is syntactic: a
+//! a refusal changes no outcome, only how fast it comes. The errors it raises are syntactic: a
 //! member tag that does not start with a value (`<class.v>`), which no mode can write as an
-//! expression. It is reported even where the module would be refused, so no fallback writes it.
+//! expression, an `import` or `export` outside the module top, which oxc parses but which is
+//! not JavaScript ([`MODULE_DECLARATION_POSITION`]), and a component `ref` that is an optional
+//! chain with no assignment ([`REF_OPTIONAL_TARGET`]). They are reported even where the module
+//! would be refused, so no fallback writes it; the builder never sees such a module.
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
@@ -16,21 +19,30 @@ use solid_syntax::Module;
 
 use crate::{PlanOptions, Unsupported};
 
-/// What the walk saw that an output mode may refuse on syntax alone.
+/// The code of the compile error for an `import` or `export` declaration in a block, a function
+/// body, a label's or a branch's body: anywhere but the program's list or a TypeScript module
+/// block's. Public surface.
+pub const MODULE_DECLARATION_POSITION: &str = "solid/module-declaration-position";
+
+/// The code of the compile error for a component `ref` whose value is an optional chain other
+/// than `object?.property` (`ref={a?.[k]}`, `ref={a.b?.c}`, `ref={a?.b.c}`, `ref={a?.()}`):
+/// no assignment exists for it, and Babel drops such a prop without a word. `ref={a?.b}` keeps
+/// Babel's `!!a && (a.b = r$)`, and a native element applies any chain when it is callable.
+/// Public surface.
+pub const REF_OPTIONAL_TARGET: &str = "solid/ref-optional-target";
+
+/// What the walk saw that an output mode may refuse on syntax alone: nothing today (the DOM's
+/// boolean textarea value was the last).
 #[derive(Debug, Default)]
-pub struct Prechecked {
-    /// The first native textarea without a spread whose default value (the first
-    /// `defaultValue`, else the first `value`) is bare or a boolean as written: content the DOM
-    /// moves out of its attributes as a hole.
-    pub boolean_textarea: Option<oxc_span::Span>,
-}
+pub struct Prechecked {}
 
 /// Why the precheck stops a module.
 #[derive(Debug)]
 pub enum Rejected {
     /// The first construct the builder will refuse on syntax alone.
     Unsupported(Unsupported),
-    /// A compile error: the first member tag that does not start with a value.
+    /// A compile error: the first member tag that does not start with a value, module
+    /// declaration outside the module top, or component ref with no assignment.
     Error(Diagnostic),
 }
 
@@ -138,17 +150,7 @@ impl Precheck<'_> {
             return;
         }
         self.member_tag(&element.opening_element.name);
-        let attributes = &element.opening_element.attributes;
-        if self.seen.boolean_textarea.is_none()
-            && matches!(&element.opening_element.name,
-                JSXElementName::Identifier(tag) if tag.name.eq_ignore_ascii_case("textarea"))
-            && !attributes
-                .iter()
-                .any(|item| matches!(item, JSXAttributeItem::SpreadAttribute(_)))
-            && boolean_textarea_value(attributes)
-        {
-            self.seen.boolean_textarea = Some(element.span);
-        }
+        let component = crate::is_component_tag(&element.opening_element.name);
         for item in &element.opening_element.attributes {
             let attribute = match item {
                 JSXAttributeItem::Attribute(attribute) => attribute,
@@ -160,11 +162,24 @@ impl Precheck<'_> {
             match &attribute.value {
                 Some(JSXAttributeValue::ExpressionContainer(container)) => {
                     if let Some(expression) = container.expression.as_expression() {
+                        if component
+                            && self.error.is_none()
+                            && matches!(&attribute.name, JSXAttributeName::Identifier(name) if name.name == "ref")
+                            && unassignable_chain(expression)
+                        {
+                            self.error = Some(Diagnostic::error(
+                                REF_OPTIONAL_TARGET,
+                                oxc_span::GetSpan::span(expression),
+                                "A component ref cannot be an optional chain other than `object?.property`: \
+                                 nothing can be assigned to it",
+                            ));
+                        }
                         self.expression(expression, container.span);
                     }
                 }
                 Some(JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)) => {
-                    self.fail(attribute.span, "JSX attribute value");
+                    // Wrapped before the precheck (`solid_syntax::normalize_jsx_attribute_values`); the
+                    // builder refuses one that was not.
                 }
                 Some(JSXAttributeValue::StringLiteral(_)) | None => {}
             }
@@ -198,34 +213,20 @@ impl Precheck<'_> {
     }
 }
 
-/// Whether a textarea's default value is bare or a boolean as written: the first
-/// `defaultValue`, or the first `value` when there is no `defaultValue`.
-fn boolean_textarea_value(attributes: &[JSXAttributeItem<'_>]) -> bool {
-    let first = |key: &str| {
-        attributes.iter().find_map(|item| match item {
-            JSXAttributeItem::Attribute(attribute) => matches!(
-                &attribute.name,
-                JSXAttributeName::Identifier(name) if name.name == key
-            )
-            .then_some(&**attribute),
-            JSXAttributeItem::SpreadAttribute(_) => None,
-        })
-    };
-    let boolean = |attribute: Option<&JSXAttribute<'_>>| {
-        attribute.is_some_and(|attribute| match &attribute.value {
-            None => true,
-            Some(JSXAttributeValue::ExpressionContainer(container)) => {
-                matches!(container.expression, JSXExpression::BooleanLiteral(_))
+/// Whether a component ref's value, through `!`, `as` and `satisfies`, is an optional chain
+/// other than `identifier?.property` ([`crate::guarded_ref_member`]).
+fn unassignable_chain(mut expression: &Expression<'_>) -> bool {
+    loop {
+        expression = match expression {
+            Expression::TSNonNullExpression(inner) => &inner.expression,
+            Expression::TSAsExpression(inner) => &inner.expression,
+            Expression::TSSatisfiesExpression(inner) => &inner.expression,
+            Expression::ChainExpression(chain) => {
+                return crate::guarded_ref_member(chain).is_none();
             }
-            Some(
-                JSXAttributeValue::StringLiteral(_)
-                | JSXAttributeValue::Element(_)
-                | JSXAttributeValue::Fragment(_),
-            ) => false,
-        })
-    };
-    let default = first("defaultValue");
-    boolean(default) || (default.is_none() && boolean(first("value")))
+            _ => return false,
+        };
+    }
 }
 
 #[derive(Default)]
@@ -262,13 +263,17 @@ impl<'a> Visit<'a> for Precheck<'_> {
     }
 
     fn visit_statement(&mut self, statement: &Statement<'a>) {
-        // An import or export anywhere else (another list, a label's or a branch's body) is
-        // refused.
-        if !std::mem::take(&mut self.module_item) && statement.is_module_declaration() {
-            self.fail(
+        // An import or export anywhere else (another list, a label's or a branch's body) is a
+        // compile error.
+        if !std::mem::take(&mut self.module_item)
+            && statement.is_module_declaration()
+            && self.error.is_none()
+        {
+            self.error = Some(Diagnostic::error(
+                MODULE_DECLARATION_POSITION,
                 oxc_span::GetSpan::span(statement),
-                "module declaration outside the module top",
-            );
+                "import and export declarations are only allowed at the top level of a module",
+            ));
         }
         if self.error.is_none() {
             oxc_ast_visit::walk::walk_statement(self, statement);

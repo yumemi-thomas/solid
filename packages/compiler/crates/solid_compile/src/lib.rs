@@ -390,8 +390,8 @@ pub enum Transformed {
 }
 
 /// The JSX transform (`transform` with `generate: "dom"`, `"ssr"`, `"universal"` or `"dynamic"`), for the modules the
-/// rebuild implements. A parse error is the compile error the parser reports; a configuration
-/// failure (an unknown extension) is [`Transformed::Unsupported`], whose message legacy owns.
+/// rebuild implements. A parse error is the compile error the parser reports, and an unknown
+/// extension is a configuration error (`solid/configuration`).
 pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transformed, Diagnostic> {
     let unsupported = |reason| {
         Ok(Transformed::Unsupported(Unsupported::new(
@@ -410,13 +410,48 @@ pub fn transform(source: &str, options: &TransformOptions<'_>) -> Result<Transfo
         return unsupported("TSRX syntax");
     }
     let path = options.filename.unwrap_or("");
-    let Ok(source_type) = solid_syntax::source_type(path) else {
-        return unsupported("file extension");
-    };
+    let source_type = solid_syntax::source_type(path)?;
     let allocator = Allocator::default();
     let document = Document::new(source, path);
     let module = solid_syntax::parse_as(&allocator, &document, source_type)?;
     transform_module(&allocator, module, options)
+}
+
+/// The message of the error for a `generate` mode `transform` does not implement.
+pub const UNKNOWN_GENERATE: &str =
+    "The @solidjs/compiler backend implements DOM, SSR, universal, and dynamic modes only";
+
+/// `transform` with a `generate` mode it does not implement: the module's extension or parse
+/// error first, then the module as written when `require_import_source` skips it, then
+/// [`UNKNOWN_GENERATE`] (`solid/configuration`). A TSRX module (`tsrx`) is not parsed: the error
+/// is the mode's.
+pub fn transform_unknown_generate(
+    source: &str,
+    filename: Option<&str>,
+    tsrx: bool,
+    require_import_source: Option<&str>,
+) -> Result<Output, Diagnostic> {
+    let unknown = || {
+        Diagnostic::error(
+            "solid/configuration",
+            solid_kernel::Span::default(),
+            UNKNOWN_GENERATE,
+        )
+    };
+    if tsrx {
+        return Err(unknown());
+    }
+    let path = filename.unwrap_or("");
+    let source_type = solid_syntax::source_type(path)?;
+    let allocator = Allocator::default();
+    let document = Document::new(source, path);
+    let module = solid_syntax::parse_as(&allocator, &document, source_type)?;
+    if let Some(required) = require_import_source
+        && !module.has_jsx_import_source(required)
+    {
+        return Ok(Output::source(source));
+    }
+    Err(unknown())
 }
 
 /// A TSRX module, lowered by the TSRX frontend. The frontend's errors are legacy's. The tree
@@ -532,18 +567,16 @@ pub fn transform_module<'a>(
             Generate::Dom(_) | Generate::Ssr(_) | Generate::Universal(_) => None,
         },
     };
-    // Refuse before analysis what the plan would refuse on syntax alone.
-    let prechecked = match solid_plan::precheck(&module, &plan_options) {
-        Ok(prechecked) => prechecked,
+    // `a=<b />` means `a={<b />}`.
+    solid_syntax::normalize_jsx_attribute_values(allocator, &mut module.program);
+    // Refuse before analysis what the plan would refuse on syntax alone, and fail on what is
+    // not JavaScript.
+    match solid_plan::precheck(&module, &plan_options) {
+        Ok(_) => {}
         Err(solid_plan::Rejected::Unsupported(unsupported)) => {
             return Ok(Transformed::Unsupported(unsupported));
         }
         Err(solid_plan::Rejected::Error(error)) => return Err(error),
-    };
-    if let Generate::Dom(_) = &options.generate
-        && let Err(unsupported) = solid_emit_dom::precheck(&prechecked)
-    {
-        return Ok(Transformed::Unsupported(unsupported));
     }
     let jsx = Jsx {
         generate: match &options.generate {

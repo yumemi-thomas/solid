@@ -29,7 +29,8 @@ const modes = {
     moduleName: "./renderer",
     renderers: [{ name: "dom", moduleName: "@solidjs/web", elements: ["ul"] }]
   },
-  // Dev dynamic output without hydration is not ported: legacy compiles it.
+  // Dev dynamic output without hydration: its DOM half has dev checks, as `generate: "dom"`
+  // does (simplification step 19).
   "dynamic-dev": {
     generate: "dynamic",
     moduleName: "./renderer",
@@ -79,8 +80,9 @@ describe("SOLID_COMPILER_PIPELINE routing of transform", () => {
   });
 
   // Legacy differs from the rebuild where `docs/simplification.md` changes the output on
-  // purpose. Here that is only step 18: in dynamic mode legacy suffixes the universal
-  // renderer's helpers the DOM has no helper of that name for (`_$createElement2`).
+  // purpose. Here that is step 18: in dynamic mode legacy suffixes the universal renderer's
+  // helpers the DOM has no helper of that name for (`_$createElement2`); and step 19: legacy's
+  // dynamic DOM half writes no dev checks (`dynamic-dev`).
   const unsuffixed = results =>
     Object.fromEntries(
       Object.entries(results).map(([name, result]) => [
@@ -104,9 +106,12 @@ describe("SOLID_COMPILER_PIPELINE routing of transform", () => {
     // (`docs/legacy-removal.md` step 2).
     if (pipeline === "both") {
       expect(results.dynamic.error).toMatch(/output differs from legacy/);
+      expect(results["dynamic-dev"].error).toMatch(/output differs from legacy/);
       results.dynamic = unset.dynamic;
+    } else {
+      expect(results["dynamic-dev"].code).not.toEqual(unset["dynamic-dev"].code);
     }
-    // A mode the rebuild still refuses (`dynamic-dev`) is legacy's in every pipeline.
+    results["dynamic-dev"] = unset["dynamic-dev"];
     expect(unsuffixed(results)).toEqual(unsuffixed(unset));
   });
 });
@@ -138,9 +143,9 @@ describeNative("SOLID_COMPILER_STATS", () => {
           ssr: { rebuilt: 1, fallback: 0 },
           "ssr-hydratable": { rebuilt: 1, fallback: 0 },
           universal: { rebuilt: 1, fallback: 0 },
-          dynamic: { rebuilt: 1, fallback: 1 }
+          dynamic: { rebuilt: 2, fallback: 0 }
         });
-        expect(refusals).toEqual([{ mode: "dynamic", reason: "dynamic option", count: 1 }]);
+        expect(refusals).toEqual([]);
       }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -149,7 +154,7 @@ describeNative("SOLID_COMPILER_STATS", () => {
 
   it("prints to stderr for 1, and nothing when unset or on legacy", () => {
     expect(spawn("new", "1").stderr).toContain(
-      "[@solidjs/compiler stats] transform: 8 rebuilt, 1 legacy fallback"
+      "[@solidjs/compiler stats] transform: 9 rebuilt, 0 legacy fallback"
     );
     expect(spawn("new", undefined).stderr).not.toContain("@solidjs/compiler stats");
     expect(spawn("legacy", "1").stderr).not.toContain("@solidjs/compiler stats");

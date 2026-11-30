@@ -8,7 +8,9 @@ pub mod babel;
 pub mod tsrx;
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{Comment, Program};
+use oxc_ast::ast::{
+    Comment, JSXAttribute, JSXAttributeValue, JSXExpression, JSXExpressionContainer, Program,
+};
 use oxc_parser::{ParseOptions, Parser};
 use oxc_span::{SourceType, Span};
 use oxc_syntax::{identifier::is_white_space, line_terminator::is_line_terminator};
@@ -126,6 +128,62 @@ pub fn source_type(path: &str) -> Result<SourceType, Diagnostic> {
 /// (`.tsrx` included) reads as TSX instead of failing.
 pub fn lenient_source_type(path: &str) -> SourceType {
     SourceType::from_path(path).unwrap_or_else(|_| SourceType::tsx())
+}
+
+/// Rewrites every JSX element or fragment written bare as an attribute value (`a=<b />`) as
+/// the expression container it means (`a={<b />}`), for the JSX transform. A byte scan for
+/// `=` then `<` skips the walk in modules without one.
+pub fn normalize_jsx_attribute_values<'a>(allocator: &'a Allocator, program: &mut Program<'a>) {
+    let source = program.source_text.as_bytes();
+    let mut candidate = false;
+    for (index, byte) in source.iter().enumerate() {
+        if *byte == b'=' {
+            let next = source[index + 1..]
+                .iter()
+                .find(|byte| !byte.is_ascii_whitespace());
+            if next == Some(&b'<') {
+                candidate = true;
+                break;
+            }
+        }
+    }
+    if !candidate {
+        return;
+    }
+    struct Normalize<'a> {
+        ast: oxc_ast::builder::AstBuilder<'a>,
+    }
+    impl<'a> oxc_ast_visit::VisitMut<'a> for Normalize<'a> {
+        fn visit_jsx_attribute(&mut self, attribute: &mut JSXAttribute<'a>) {
+            if let Some(value) = &mut attribute.value
+                && matches!(
+                    value,
+                    JSXAttributeValue::Element(_) | JSXAttributeValue::Fragment(_)
+                )
+            {
+                let span = oxc_span::GetSpan::span(&*value);
+                let placeholder =
+                    JSXAttributeValue::ExpressionContainer(JSXExpressionContainer::boxed(
+                        span,
+                        JSXExpression::new_empty_expression(span, &self.ast),
+                        &self.ast,
+                    ));
+                let expression = match std::mem::replace(value, placeholder) {
+                    JSXAttributeValue::Element(element) => JSXExpression::JSXElement(element),
+                    JSXAttributeValue::Fragment(fragment) => JSXExpression::JSXFragment(fragment),
+                    _ => unreachable!(),
+                };
+                *value = JSXAttributeValue::ExpressionContainer(JSXExpressionContainer::boxed(
+                    span, expression, &self.ast,
+                ));
+            }
+            oxc_ast_visit::walk_mut::walk_jsx_attribute(self, attribute);
+        }
+    }
+    let mut normalize = Normalize {
+        ast: oxc_ast::builder::AstBuilder::new(allocator),
+    };
+    oxc_ast_visit::VisitMut::visit_program(&mut normalize, program);
 }
 
 /// Parses a TSX/JSX/JS/TS document. Parentheses are not kept as nodes.

@@ -354,6 +354,8 @@ pub struct RefCall {
     pub kind: solid_plan::RefKind,
     /// `_ref$` when the ref is not applied directly.
     pub ref_id: Option<String>,
+    /// The temps of a target holding JSX (`RefKind::AssignableOnce`), else none.
+    pub temp_ids: Vec<String>,
 }
 
 /// One attribute an effect keeps up to date.
@@ -812,15 +814,4 @@ pub(crate) fn register(
         span,
     });
     name
-}
-
-/// Refuses, before any analysis, what the DOM emitter refuses on syntax alone: a textarea's
-/// bare or boolean default value (which the DOM would move into its content as a hole), which
-/// the plan's precheck saw. Every JSX element belongs to a planned root, so this changes no
-/// outcome, only how fast the refusal comes.
-pub fn precheck(prechecked: &solid_plan::Prechecked) -> Result<(), solid_plan::Unsupported> {
-    match prechecked.boolean_textarea {
-        Some(span) => Err(solid_plan::Unsupported::new(span, "textarea value")),
-        None => Ok(()),
-    }
 }

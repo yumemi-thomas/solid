@@ -1,5 +1,5 @@
-// A module mixing implemented roots with one the rebuild does not implement (JSX in an
-// expression legacy copies): it falls back whole.
+// A module mixing roots of every kind, with JSX in an `&&`'s left (`copied`), which legacy
+// copied and the rebuild keeps as written.
 declare const Comp: (props: any) => any;
 export const supported = <div class="static">static</div>;
 export const alsoSupported = <my-element>setup</my-element>;

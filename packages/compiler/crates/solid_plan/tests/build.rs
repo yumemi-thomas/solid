@@ -24,7 +24,8 @@ fn with_plans<T>(
     then: impl FnOnce(&oxc_ast::ast::Program<'_>, &Extents, Result<Plans, Unsupported>) -> T,
 ) -> T {
     let allocator = Allocator::default();
-    let module = solid_syntax::parse(&allocator, &Document::new(source, "t.tsx")).unwrap();
+    let mut module = solid_syntax::parse(&allocator, &Document::new(source, "t.tsx")).unwrap();
+    solid_syntax::normalize_jsx_attribute_values(&allocator, &mut module.program);
     let facts = analyze(
         &module,
         Needs::STATIC_VALUES | Needs::JSX | Needs::BUILTIN_SHADOWING | Needs::SHOW,
@@ -187,7 +188,7 @@ fn anything_dynamic_is_unsupported() {
         reason("const { a = <b /> } = x, c = <p />;"),
         "JSX in a declaration pattern"
     );
-    assert_eq!(reason("const a = <p ref={r[<b />]} />;"), "JSX in a ref");
+    plans("const a = <p ref={r[<b />]} />;").expect("a ref holding JSX plans");
     assert_eq!(
         reason("const a = <p>{new (class { x = <b />; })().x}</p>;"),
         "JSX in a class inside a root"
@@ -204,18 +205,16 @@ fn anything_dynamic_is_unsupported() {
         let plans = plans(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));
         assert_eq!(plans.this_capturers.len(), 1, "{source}");
     }
-    assert_eq!(
-        reason("const a = <p title={{ a: <b /> }} />;"),
-        "JSX in an object attribute"
-    );
-    assert_eq!(
-        reason("const a = <p style={{ a() {} }} />;"),
-        "object method attribute"
-    );
-    assert_eq!(
-        reason("const a = <p {...x} title=<b /> />;"),
-        "JSX attribute value"
-    );
+    // An object with JSX, a method or an accessor inside is a value, not split.
+    for source in [
+        "const a = <p title={{ a: <b /> }} />;",
+        "const a = <p style={{ a() {} }} />;",
+        "const a = <p style={{ a: { get b() { return 1; } } }} />;",
+    ] {
+        plans(source).unwrap_or_else(|error| panic!("{source}: {error:?}"));
+    }
+    // A JSX attribute value is the expression container it means.
+    plans("const a = <p {...x} title=<b /> />;").expect("planned");
     assert_eq!(
         reason("class K { x = (a = <p />) => <b />; }"),
         "JSX in a class property arrow"

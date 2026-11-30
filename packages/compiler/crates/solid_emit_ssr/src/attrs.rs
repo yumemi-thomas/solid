@@ -55,13 +55,13 @@ impl solid_html::NamedAttribute for Planned<'_> {
 /// The SSR attribute planning: `$key` becomes `_key` (server markup identity), the stateful
 /// properties' special case renames every default to its attribute (a textarea's default is
 /// its content, taken out), then the last attribute of a name wins. No style or class
-/// splitting. Also whether the element is a link-claim anchor. The slot at index `bound` (a
-/// bound select's `value`) is not planned at all.
+/// splitting. Also whether the element is a link-claim anchor. The slots at the indexes `bound`
+/// (a bound select's `value` attributes; the last is the value read) are not planned at all.
 #[allow(clippy::type_complexity)]
-pub(crate) fn plan(
-    element: &Element,
-    bound: Option<usize>,
-) -> Result<(Vec<Planned<'_>>, bool, Option<Planned<'_>>), Refusal> {
+pub(crate) fn plan<'e>(
+    element: &'e Element,
+    bound: &[usize],
+) -> Result<(Vec<Planned<'e>>, bool, Option<Planned<'e>>), Refusal> {
     let mut attributes = Vec::with_capacity(element.attrs.len());
     for (index, slot) in element.attrs.iter().enumerate() {
         let (key, span, value) = match slot {
@@ -90,12 +90,13 @@ pub(crate) fn plan(
                 },
             ),
         };
-        if bound == Some(index) {
+        if bound.contains(&index) {
             // Legacy folds an object's values into `_$ssrSelect`'s argument.
-            if let AttrSlot::Write {
-                object: Some(object),
-                ..
-            } = slot
+            if bound.last() == Some(&index)
+                && let AttrSlot::Write {
+                    object: Some(object),
+                    ..
+                } = slot
                 && object.folds()
             {
                 return Err(Unsupported::new(span, "SSR folded select value").into());
@@ -365,10 +366,8 @@ pub(crate) fn append<'p>(
                 ChildPropertyValue::Hole(insert, *nullish, object.as_deref()),
             );
         }
+        // An object is written as it is (legacy's server transform folded its values in place).
         Value::Runtime(AttrSlot::Children(children)) => {
-            if children.object {
-                return Err(Unsupported::new(children.span, "SSR children object").into());
-            }
             let insert = children
                 .child
                 .as_ref()

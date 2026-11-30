@@ -133,6 +133,9 @@ fn check_counted(
 ) -> Result<Vec<Difference>, String> {
     catch_unwind(AssertUnwindSafe(|| match check {
         Check::Properties => crate::properties::violations(input, tasks, checked),
+        // Shapes the rebuild compiles differently from legacy on purpose, too common for
+        // `KNOWN`; the property check still covers them.
+        Check::Legacy if intended_shape(input) => Vec::new(),
         Check::Legacy => unintended(
             compare(&Legacy, &Rebuilt, std::slice::from_ref(input), tasks, 1).differences,
         ),
@@ -155,7 +158,27 @@ fn check_counted(
 /// - Step 4: the DOM spans a fragment's array like the fragment, not like its first child. Only
 ///   the map moves: a map difference in `jsx/dom/source-map` or `vite/client-dev` whose code
 ///   agrees.
+/// - Step 13: an `import` or `export` outside the module top is a compile error, so every field
+///   of a task whose error is that one moves (mutation moves import lines into functions).
+/// - Batch 4 follow-up A: so is a component ref that is an optional chain other than `a?.b`
+///   (`solid/ref-optional-target`; mutation copies the probes' refs onto other tags).
 fn unintended(differences: Vec<Difference>) -> Vec<Difference> {
+    const ERRORS: [&str; 2] = [
+        "import and export declarations are only allowed at the top level of a module",
+        "A component ref cannot be an optional chain other than `object?.property`",
+    ];
+    let misplaced: Vec<String> = differences
+        .iter()
+        .filter(|difference| {
+            difference.field == "error"
+                && ERRORS.iter().any(|error| difference.actual.contains(error))
+        })
+        .map(|difference| difference.task.clone())
+        .collect();
+    let differences: Vec<Difference> = differences
+        .into_iter()
+        .filter(|difference| !misplaced.contains(&difference.task))
+        .collect();
     let renamed = |difference: &Difference| {
         difference.task.starts_with("jsx/dynamic")
             && difference.field == "code"
@@ -186,6 +209,112 @@ fn unintended(differences: Vec<Difference>) -> Vec<Difference> {
                 || difference.field == "map" && explained.contains(&difference.task))
         })
         .collect()
+}
+
+/// Whether the input holds a shape the rebuild compiles differently from legacy on purpose:
+/// a JSX attribute whose value is an object literal the rebuild passes as written (JSX, a method
+/// or an accessor inside, here or in a nested object), or an `&&` whose non-boolean left holds
+/// JSX (not memoized: legacy read the left twice).
+fn intended_shape(input: &Input) -> bool {
+    use oxc_ast::ast::{
+        BinaryOperator, Expression, JSXAttribute, JSXAttributeValue, LogicalExpression,
+        LogicalOperator, ObjectExpression, ObjectPropertyKind, PropertyKind, UnaryOperator,
+    };
+    use oxc_ast_visit::Visit;
+    fn plain(object: &ObjectExpression<'_>) -> bool {
+        object.properties.iter().all(|property| match property {
+            ObjectPropertyKind::SpreadProperty(_) => true,
+            ObjectPropertyKind::ObjectProperty(property) => {
+                !property.method
+                    && property.kind == PropertyKind::Init
+                    && match &property.value {
+                        Expression::ObjectExpression(nested) => plain(nested),
+                        _ => true,
+                    }
+            }
+        })
+    }
+    #[derive(Default)]
+    struct HasJsx(bool);
+    impl<'a> Visit<'a> for HasJsx {
+        fn visit_jsx_element(&mut self, _: &oxc_ast::ast::JSXElement<'a>) {
+            self.0 = true;
+        }
+        fn visit_jsx_fragment(&mut self, _: &oxc_ast::ast::JSXFragment<'a>) {
+            self.0 = true;
+        }
+    }
+    #[derive(Default)]
+    struct Find(bool);
+    impl<'a> Visit<'a> for Find {
+        fn visit_jsx_attribute(&mut self, attribute: &JSXAttribute<'a>) {
+            if let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
+                && let Some(expression) = container.expression.as_expression()
+            {
+                let objects: Vec<&ObjectExpression<'a>> = match expression.get_inner_expression() {
+                    Expression::ObjectExpression(object) => vec![object],
+                    Expression::ArrayExpression(array) => array
+                        .elements
+                        .iter()
+                        .filter_map(|element| match element {
+                            oxc_ast::ast::ArrayExpressionElement::ObjectExpression(object) => {
+                                Some(&**object)
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                for object in objects {
+                    let mut jsx = HasJsx::default();
+                    jsx.visit_object_expression(object);
+                    if jsx.0 || !plain(object) {
+                        self.0 = true;
+                    }
+                }
+            }
+            oxc_ast_visit::walk::walk_jsx_attribute(self, attribute);
+        }
+
+        fn visit_logical_expression(&mut self, logical: &LogicalExpression<'a>) {
+            let boolean = match &logical.left {
+                Expression::BinaryExpression(binary) => matches!(
+                    binary.operator,
+                    BinaryOperator::Equality
+                        | BinaryOperator::Inequality
+                        | BinaryOperator::StrictEquality
+                        | BinaryOperator::StrictInequality
+                        | BinaryOperator::LessThan
+                        | BinaryOperator::LessEqualThan
+                        | BinaryOperator::GreaterThan
+                        | BinaryOperator::GreaterEqualThan
+                        | BinaryOperator::Instanceof
+                        | BinaryOperator::In
+                ),
+                Expression::UnaryExpression(unary) => unary.operator == UnaryOperator::LogicalNot,
+                _ => false,
+            };
+            if logical.operator == LogicalOperator::And && !boolean {
+                let mut jsx = HasJsx::default();
+                jsx.visit_expression(&logical.left);
+                if jsx.0 {
+                    self.0 = true;
+                }
+            }
+            oxc_ast_visit::walk::walk_logical_expression(self, logical);
+        }
+    }
+    if input.kind == InputKind::Tsrx {
+        return false;
+    }
+    let allocator = oxc_allocator::Allocator::default();
+    let document = solid_kernel::Document::new(&input.source, &input.filename);
+    let Ok(module) = solid_syntax::parse(&allocator, &document) else {
+        return false;
+    };
+    let mut find = Find::default();
+    find.visit_program(&module.program);
+    find.0
 }
 
 /// Legacy's dynamic-mode code with `_$createElement2`, `_$createTextNode2`, `_$insertNode2` and

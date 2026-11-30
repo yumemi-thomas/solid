@@ -602,6 +602,12 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
             unreachable!("refs come from source");
         };
         let ref_id = (shape.kind != RefKind::Callable).then(|| self.cx.names.fresh("_ref$"));
+        let temp_ids = match shape.kind {
+            RefKind::AssignableOnce { computed } => {
+                solid_props::target_temp_ids(computed, |base| self.cx.names.fresh(base))
+            }
+            RefKind::Callable | RefKind::Assignable | RefKind::Other => Vec::new(),
+        };
         self.request("ref");
         Operation::Ref(RefCall {
             span: shape.span,
@@ -609,6 +615,7 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
             value: *value,
             kind: shape.kind,
             ref_id,
+            temp_ids,
         })
     }
 
@@ -908,7 +915,7 @@ impl solid_html::NamedAttribute for PlannedAttribute<'_> {
 /// The markup of a textarea's literal default value, which Babel makes its one child (a string
 /// as JSX text: escaped, then trimmed as JSX text; a number or string folded as a static
 /// expression), dropping its children (a promoted `children` attribute too: the roots in them
-/// are never lowered). Refused: a bare or boolean value (a `{true}` child is a hole).
+/// are never lowered). A bare or boolean value is a boolean child, which renders nothing.
 fn textarea_content(element: &Element, value: &PlannedAttribute<'_>) -> Result<String, Refusal> {
     Ok(match &value.value {
         PlanValue::Literal(text) => {
@@ -918,9 +925,8 @@ fn textarea_content(element: &Element, value: &PlannedAttribute<'_>) -> Result<S
         PlanValue::Folded(Confident::Num(number), ..) => {
             escape_text_value(&solid_semantic::static_value::format_number(*number))
         }
-        PlanValue::None
-        | PlanValue::Folded(Confident::Bool(_), ..)
-        | PlanValue::Slot(_)
+        PlanValue::None | PlanValue::Folded(Confident::Bool(_), ..) => String::new(),
+        PlanValue::Slot(_)
         | PlanValue::Object { .. }
         | PlanValue::Part { .. }
         | PlanValue::NoInline(_) => {

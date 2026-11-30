@@ -437,12 +437,19 @@ impl<'p> Lowering<'_, '_, '_, '_, '_, 'p> {
                 self.request("ref");
                 let ref_id =
                     (reference.kind != RefKind::Callable).then(|| self.cx.names.fresh("_ref$"));
+                let temp_ids = match reference.kind {
+                    RefKind::AssignableOnce { computed } => {
+                        solid_props::target_temp_ids(computed, |base| self.cx.names.fresh(base))
+                    }
+                    RefKind::Callable | RefKind::Assignable | RefKind::Other => Vec::new(),
+                };
                 return Ok(Attribute::Ref(RefCall {
                     span: reference.span,
                     element: element.to_owned(),
                     value,
                     kind: reference.kind,
                     ref_id,
+                    temp_ids,
                 }));
             }
             AttrSlot::Children(_) => unreachable!("never a prop"),

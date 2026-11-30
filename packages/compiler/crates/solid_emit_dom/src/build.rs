@@ -1717,6 +1717,11 @@ pub(crate) fn ref_statements<'a>(
             other => break value = other,
         };
     }
+    // A target holding JSX: its object and key into temps, the member of the temps read.
+    let mut temps = Vec::new();
+    if !reference.temp_ids.is_empty() {
+        (temps, value) = solid_props::target_temps(ast, span, value, &reference.temp_ids);
+    }
     let element = || identifier(ast, span, &reference.element);
     let local = format!("_$ref{suffix}");
     let apply = |target: Expression<'a>| {
@@ -1726,8 +1731,11 @@ pub(crate) fn ref_statements<'a>(
     let Some(ref_id) = &reference.ref_id else {
         return vec![statement(apply(value))];
     };
-    let fallback = (reference.kind == RefKind::Assignable)
-        .then(|| assignment_fallback(ast, span, &value, element()));
+    let fallback = matches!(
+        reference.kind,
+        RefKind::Assignable | RefKind::AssignableOnce { .. }
+    )
+    .then(|| assignment_fallback(ast, span, &value, element()));
     let declaration = var_statement(ast, span, ref_id, value);
     let typeof_ref = Expression::new_binary_expression(
         span,
@@ -1758,7 +1766,8 @@ pub(crate) fn ref_statements<'a>(
             Expression::new_logical_expression(span, callable, LogicalOperator::And, applied, ast)
         }
     };
-    vec![declaration, statement(test)]
+    temps.extend([declaration, statement(test)]);
+    temps
 }
 
 /// `target = element` for an assignable ref, guarded when the member is optional.
@@ -1810,7 +1819,7 @@ pub(crate) fn assignment_fallback<'a>(
         ),
         // `ref={a?.b}` on a component: `!!a && (a.b = r$)`.
         Expression::ChainExpression(chain) => {
-            let ChainElement::StaticMemberExpression(member) = &chain.expression else {
+            let Some(member) = solid_plan::guarded_ref_member(chain) else {
                 unreachable!("planned only for an optional member");
             };
             let Expression::Identifier(object) = &member.object else {

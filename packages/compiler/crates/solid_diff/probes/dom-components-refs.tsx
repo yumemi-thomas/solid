@@ -16,7 +16,7 @@ export const k = <Comp ref={holder.el satisfies unknown} />;
 export const l = <Comp ref="dropped" />;
 export const m = <Comp ref />;
 export const n = <Comp ref={holder.get().el} ref2={1} />;
-export const o = <Comp ref={holder?.a.b} />;
+// o: `ref={holder?.a.b}` is a compile error (dom-error-ref-optional-deep.tsx).
 function F() {
   const local = useRef();
   return <Comp ref={useRef()} x={local}><Inner ref={holder.inner} /></Comp>;

@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { transform } = require("../index");
+const { withoutRejectedRefs } = require("./parity/harness");
 
 const babelUniversalFixtures = path.resolve(
   __dirname,
@@ -20,7 +21,8 @@ const fixtureParity = {
 };
 
 function readFixture(name) {
-  return fs.readFileSync(path.join(babelUniversalFixtures, name, "code.js"), "utf8");
+  const source = fs.readFileSync(path.join(babelUniversalFixtures, name, "code.js"), "utf8");
+  return name === "components" ? withoutRejectedRefs(source) : source;
 }
 
 function transformDynamicUniversal(code, fixture) {
