@@ -15,6 +15,7 @@ use solidjs_compiler::{RendererOption, SourceNamesOption};
 pub mod errors;
 pub mod facts;
 pub mod inputs;
+pub mod passes;
 pub mod snapshot;
 pub mod tasks;
 
